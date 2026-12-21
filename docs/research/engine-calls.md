@@ -1,0 +1,161 @@
+# Engine calls
+
+- Game version: `release14` (string returned by `0x3be60`)
+- Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime.
+
+What the ids of the engine dispatcher (`0x16fd90`, see [game-state.md](game-state.md)) do. The engine is used as an API here: this maps the calls the game module makes, not the engine's internals.
+
+Names are descriptive, not symbols from the game. "Inferred" marks a meaning read from what the engine function does, with no other confirmation.
+
+## How the map was made
+
+- The game module has 744 one-line wrappers at `0x159620`–`0x165110`, one id each; 714 of them have callers. The "sites" counts below are callers of the wrapper (calling functions, counted once per wrapper).
+- Each id was followed through the jump table `jpt_14016FDFA` (`0x196d74`) to the engine function its case calls. Its subsystem was then read from what that function reaches in up to three calls: imports (OpenGL, Winsock, Steam, file functions), the vehicle lookup `0x1e90b0`, and strings.
+- Arguments are passed as variadic arguments, so a `float` arrives as a `double`. The game module's wrappers convert through `0x159640`.
+
+## Subsystems by id range
+
+The ids come in blocks, one per engine subsystem. Two blocks belong to vehicle types that Kart Racing Pro does not use: the engine is shared with PiBoSo's other games.
+
+| Ids | Subsystem | Used ids | Sites | Evidence |
+| --- | --------- | -------- | ----- | -------- |
+| 0–61 | System: paths, files, time, config and parameter files, report writer, screenshots, clipboard, Steam | 55 / 62 | 671 | `mods\`, `cache\`, `screen%03d.tga`, `[%s]`, HTML report header, `steam_api64` |
+| 62–80 | Render setup and post-processing | 19 / 19 | 50 | `blurFactor`, `texel_size`, OpenGL |
+| 81–161 | Scene and mesh rendering, shaders | 65 / 81 | 183 | `level%d/scene`, GLSL sources, `shadowMap` |
+| 162–247 | Effects: particles, trails, rain drops | 64 / 86 | 194 | `trail`, `drop` shaders |
+| 248–308 | User interface: menus, widgets, fonts | 58 / 61 | 1,015 | `uidef`, `tooltip`, `addmenu`, `font` |
+| 309–375 | Physics worlds and track: objects, collision, occluders. Most calls take a world index `1`–`3` (see [Physics step](#physics-step)) | 64 / 67 | 160 | `obj%d/coll/box%d`, `occluder%d/pos/x`, surface names `concrete`, `tire`, `haybale` |
+| 376–391 | Animated vehicle parts (inferred) | 8 / 16 | 16 | `ref_mesh`, `wiper%d/angle_min` |
+| 392–403 | Camera sets: up to 50, each a list of onboard and track cameras | 12 / 12 | 25 | `camera%d/name`, `camset%d/camera%d/fov` |
+| 404–478 | Another vehicle type's powertrain (inferred) | 5 / 75 | 14 | `engine/inertia`, `engine/Stall/RPM` |
+| 479–556 | Karts: create, destroy, state, controls, setup | 72 / 78 | 192 | `type` must be `kart`; `chassis/id`; vehicle lookup `0x1e90b0` |
+| 557–650 | Bikes | 0 / 94 | 0 | `type` `bike`, `engine/mapping%d/id` |
+| 651–686 | Sound (OpenAL) | 35 / 36 | 111 | `ALC_EXT_EFX`, `alGenEffects` |
+| 687–717 | Input: `.dli` plugins, controllers, keyboard, mouse, force feedback | 31 / 31 | 55 | `%s\*.dli`, `GetControllerData`, `SetControllerRumble` |
+| 718–766 | Controller bindings, file and folder listing | 46 / 49 | 223 | `AXIS`, `C_BUTTON`, `%s*.pkz` |
+| 767–822 | Online: master server, lobby | 53 / 56 | 104 | `LOGIN`, `GETLIST`, `HOSTDATA`, `LAPDATA` |
+| 823–887 | Network game: client, server, packets | 62 / 65 | 160 | Winsock, zlib |
+| 888–923 | Not yet classified | 36 / 36 | 95 | |
+| 924–951 | Plugins | 28 / 28 | 51 | see [plugin-interface.md](plugin-interface.md) |
+| 952 | Values of the current telemetry tick | 1 / 1 | 3 | see [Physics step](#physics-step) |
+
+## Karts (479–556)
+
+Vehicles are addressed by a handle. The engine resolves it with `0x1e90b0`; most functions here return `1` for an unknown handle and `0` on success. The game module keeps the handle of a kart's vehicle in its kart slot at offset `0x4`.
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 479 | `0x1ce460` | `(out handle, …, name, …)`, 14 arguments | Creates a vehicle: allocates a 229,600-byte object and enters it in the handle table (`0x1e8fc0`). Called when a session builds its karts (`0x87260`, `0x8f2d0`) |
+| 480 | `0x1de140` | `(handle)` | Destroys a vehicle |
+| 482 | `0x1db110` | `(handle)` | Resets the vehicle's state (inferred) |
+| 484 | `0x1cdef0` | `(handle)` | Releases the vehicle's render and sound resources (inferred) |
+| 485 | `0x1dc5d0` | `(handle, out, …)` | Fills a 708-byte struct (inferred: the kart's setup) |
+| 489 | `0x1db790` | `(handle, …)` | Writes a state into the vehicle (`0x1db580`); paired with 490 (inferred: restores a saved state) |
+| 490 | `0x1dd600` | `(handle, a2, out)` | Copies the vehicle's state into a 7,520-byte buffer (`0x1dc8a0`). The most used kart call (18 sites), among them `RunTelemetry` |
+| 491 | `0x1dd650` | `(handle, out float, flag)` | Reads one value, from one of two fields depending on a mode flag |
+| 494 | `0x1ddc60` | `(handle, float)` | Sets steering, clamped to −1…1 (object field `0x24D4C`) |
+| 495 | `0x1ddcc0` | `(handle, float)` | Sets throttle, clamped to 0…1 (`0x24D50`) |
+| 496 | `0x1ddd20` | `(handle, float)` | Sets brake, 0…1 (`0x24D54`) |
+| 497 | `0x1ddd80` | `(handle, float)` | Sets front brake, 0…1 (`0x24D58`) |
+| 498 | `0x1ddde0` | `(handle, float)` | Sets clutch, 0…1 (`0x24D5C`) |
+| 499 | `0x1ddf70` | `(handle)` | Shift up: sets `0x24D60` to `1` |
+| 500 | `0x1ddfa0` | `(handle)` | Shift down: sets `0x24D60` to `-1` |
+| 501–510, 516–523 | `0x1ddfd0` … `0x1de3b0` | `(handle, value)` | Set one control field each; meaning not yet known |
+| 511 | `0x1e0c10` | `(handle, a, b, float)` | Control with a state machine; meaning not yet known |
+| 512 | `0x1de480` | `(handle, out, index)` | Fills a 5,716-byte struct; index `0`–`2` (inferred: telemetry values) |
+| 513 | `0x1e0db0` | `(handle, slot 0–4, …)` | Sets one of five slots (inferred: tyres or wheels) |
+| 514 | `0x1e03e0` | 9 arguments | Reads a kart definition file: `chassis/id`, ballast, `engine/id`, tyre sets |
+| 524–528 | `0x1e04f0` … `0x1e0b90` | | Create, read, write, copy state (`0x1dc8a0`, as 490) and destroy, for a second pool of vehicles at `0x96C4C0` (inferred: vehicles not driven by the local simulation, such as replays or remote karts) |
+| 529–534 | `0x21b4a0` … `0x21d2f0` | | A third kind of vehicle object, looked up with `0x1e91d0` |
+| 535–550 | `0x21d330` … `0x21f770` | | Load (`kart` type check) and free kart parts in five pools at `0x622DC8`–`0x622DF8` |
+| 553–555 | `0x1dfc20` … `0x1dfd50` | | Start, read (4,148 bytes) and query a recorder in the vehicle (inferred: data logging). No callers |
+
+Ids 494–498 are the kart's driver controls, as the game module sets them. The values the engine then applies are other fields of the vehicle object; they show up in the 512 struct and in `RunTelemetry` (see below).
+
+### The 512 struct
+
+Engine call 512 clears a 5,716-byte buffer and fills it from the vehicle object. If the object's `int` at `229,264` is `0` (inferred: no physics running yet), it returns `1` and leaves the buffer zeroed. Otherwise it sets `0x14` to `1`.
+
+Fields known from `RunTelemetry`, which reads this struct with index `2` (see [plugin-interface.md](plugin-interface.md#runtelemetry-data-176-bytes)):
+
+| Offset | Content |
+| ------ | ------- |
+| `0x18` | 3×4 `float` matrix, rows 16 bytes apart: orientation in the first three columns, position in the fourth (`0x24`, `0x34`, `0x44`) |
+| `0x58` | the vehicle's steer value (object `0x24DC0`); `0x5C` is it times a factor |
+| `0x64`–`0x6C` | velocity |
+| `0x70` | speed |
+| `0x74`–`0x7C` | angular velocity in radians per second |
+| `0x8C`–`0x98` | throttle, brake, front brake, clutch as the engine applies them (object `0x24D6C`–`0x24D78`) |
+| `0xA4` | engine speed in revolutions per second |
+| `0xB8` | gear |
+| `0xC0` | fuel |
+| `0xC4`, `0xC8`, `0xCC` | temperatures |
+| from `0xE4` | four wheels, 188 bytes each; `RunTelemetry` reads them from `0xF4` (material) |
+| `0x13C0`–`0x13C8` | acceleration |
+
+What the index (`0`–`2`) selects is not yet known; it goes to `0x1de3e0`.
+
+### Where the controls are set
+
+All calls to 494–511 come from one game module function, `0x91b20`, which handles game event 24. It does the following:
+
+- It takes the local player's slot (`0x67AD10`) and the vehicle handle at slot offset `0x4`.
+- It reads the vehicle's state (490) and the current input (input globals at `0x66DE80` onward, engine calls 714, 717, 718).
+- It sets each control once (494–511).
+
+The engine raises game event 24 from its network layer. Since `0x91b20` is the only place that sets the controls, this path must also run in offline sessions (inferred):
+
+1. The engine's frame function `0x1aac80` calls `0x2fb2b0`, which calls `0x302450` (inferred: the network client's tick).
+2. When that client's state is `7` (inferred: in a session), `0x302450` calls its callback with `19`.
+3. The callback is `0x16f970`, which the game module registered through engine call 823. It translates `19` to game event 24.
+
+The engine passes one argument to event 24; what it means is not yet known.
+
+## Other calls worth knowing
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 0, 1, 2 | `0x1ab5b0`, `0x1ab5e0`, `0x1ab660` | `(out path)` | Base folder; `mods\` and `cache\` below it, created if missing |
+| 12 | `0x1a7ae0` | `(text)` | Appends a line to a text control (`EM_REPLACESEL`), dropping old lines when full (inferred: the dedicated server's console) |
+| 17, 18 | `0x2ca1f0`, `0x2ca1b0` | | Random number, as `double` 0…1 and as `int` |
+| 23–27 | thunks | | `mkdir`, `rmdir`, `remove`, `rename`, `access` |
+| 30 | `0x1a7860` | `(folder)` | Saves a screenshot as `screenNNN.tga` |
+| 31 | `0x1a7a20` | `(text)` | Copies text to the clipboard |
+| 32, 33, 34 | `0x1ab210`, `0x1ab260`, `0x1ab340` | | Current time; date and clock time from it |
+| 38, 39, 40 | `0x2e7d80`, `0x2e80e0`, `0x2e8030` | `(file, section, key, out)` | Reads a string, `int` or `float` from an INI-style file (`[section]`) |
+| 41, 42 | `0x2e8150`, `0x2e8770` | `(file, section, key, value)` | Writes a string or `int` to such a file |
+| 44, 45, 48 | `0x1bb2d0`, `0x1bb790`, `0x1bbc80` | | Opens a parameter file (keys like `chassis/id`) and returns a handle; reads a value by a `printf`-style key; closes it |
+| 49–55 | `0x16d2b0` … `0x16d410` | | Writes an HTML report (inferred: race results export) |
+| 257 | `0x25ae60` | | Looks up a UI string by name |
+| 262, 263, 266 | `0x268b30`, `0x268d70`, `0x2690c0` | | UI widgets: 266 finds a widget by name (165 sites, the most used call); 262 and 263 set and get values (inferred) |
+| 312, 313, 315, 358 | `0x1e56c0`, `0x1e5700`, `0x1e5770`, `0x1e57d0` | `(world 1–3, …)` | Query the track part of a physics world (at world offset `0xCE8`) |
+| 394 | `0x167580` | `(out index, file, …)` | Creates a camera set from a file (`camera%d/name`, `camera%d/part`, …), up to 50 |
+| 396, 397 | `0x16afb0`, `0x16b010` | `(set, …)` | Number of cameras in a set; name of camera `n` |
+| 687 | `0x2f2bf0` | `(folder)` | Loads the `.dli` input plugins |
+| 690, 693, 694, 700 | `0x2f3d30`, `0x2f4dd0`, `0x2f4ee0`, `0x2f3cd0` | | Controllers: data of controller `n` (1,920 bytes each), one axis, one button, number of controllers (inferred) |
+| 703, 704 | `0x2f9630`, `0x2f9610` | `(key 0–255)` | Key state from two 256-byte tables (inferred: down, and pressed this frame) |
+| 705, 712 | `0x2f9710`, `0x2f9760` | | Mouse position and buttons; mouse movement (inferred) |
+| 823 | `0x2fe4c0` | | Starts the network game client and registers the game module's callback `0x16f970` (see above) |
+| 767 | `0x30a110` | | Online session setup (inferred); the case also registers the callback `0x16f6f0` (at `0x18ee29`), which raises game events 5–23 |
+
+## Physics step
+
+- Engine init (`0x1a8e00`) sets up physics with `0x1e36b0(2, 0x16f600)`: a fixed step of 2 ms (`0x622D18`), so 500 steps per second of simulated time, and a callback.
+- There are three physics worlds of 24,928 bytes at `0x95A0A0` (index `1`–`3`). Each holds pools of vehicles of the engine's vehicle types; karts are one of them.
+- The frame function steps world `3` with the elapsed milliseconds (`0x1e8a30`). It runs as many 2 ms steps as fit and carries the rest over to the next frame (`0x621B60`).
+- After each step, the engine checks every vehicle of the world. When the vehicle's simulated time has passed another 10 ms, it calls the callback `0x16f600(world, 0, vehicle handle, time in 10 ms units)`. The callback stores these four values (they are what engine call 952 returns) and raises game event 4, the telemetry tick.
+
+Consequences (derived):
+
+- Game event 4 runs per vehicle at 100 Hz of simulated time. `RunTelemetry`'s divisors (2, 5, 10) then give 50, 20 or 10 Hz.
+- Game event 24, which sets the controls, runs once per frame, before that frame's physics steps. A control set there holds for every 2 ms step of the frame.
+- What worlds `1` and `2` are used for is not known.
+
+## Unknowns
+
+- What the 7,520-byte state buffer (490) contains, and the 512 struct beyond the fields above.
+- Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
+- Ids 888–923, and most ids of the render, effects, UI and sound blocks.
+- The argument of game event 24, and the other network callbacks: which game events they raise and when.
+- Whether setting 494–498 from a script, after `0x91b20` has run, takes effect before the physics step (static analysis says yes, as long as it happens before `0x1e8a30` in the same frame).
