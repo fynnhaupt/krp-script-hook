@@ -1,5 +1,6 @@
 # Research
 
+- Start every research session with the `reverse-engineer-anything` skill (`/reverse-engineer-anything`), and follow it.
 - Research the game in the **unpacked executable**, never in `kart.exe`: its code is encrypted on disk, so IDA sees almost none of it.
 - Make the unpacked executable with Steamless: plugin "Automatic", with "Don't Realign Sections" on, so its addresses match the running game. Never replace `kart.exe` with it.
 - Load it in IDA Pro as "Portable executable for AMD64 (PE)", and wait for "AU: idle" before querying it.
