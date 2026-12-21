@@ -1,25 +1,53 @@
 [packages.krp-script-hook]
 versioned_files = ["crates/hook/Cargo.toml", "Cargo.lock"]
+changelog = "crates/hook/CHANGELOG.md"
 scopes = ["krp-script-hook"]
+
+# Built by the Deploy workflow's build-hook job
+[[packages.krp-script-hook.assets]]
+path = "artifacts/krp_script_hook.dll"
 
 [packages.krp-script-hook-sdk]
 versioned_files = ["crates/sdk/Cargo.toml", "Cargo.lock"]
+changelog = "crates/sdk/CHANGELOG.md"
 scopes = ["krp-script-hook-sdk"]
 
+# Run by the Deploy workflow while change files wait in .changeset/:
+# bumps versions and changelogs on chore/prepare-releases and opens or updates its PR
 [[workflows]]
-name = "release"
-help_text = "Prepare and create a new release (update changelog, bump version, create release)"
+name = "prepare-release"
+help_text = "Open or update the release PR with the pending changes"
+
+[[workflows.steps]]
+type = "Command"
+command = "git switch -C chore/prepare-releases"
 
 [[workflows.steps]]
 type = "PrepareRelease"
 
 [[workflows.steps]]
 type = "Command"
-command = 'git commit -m "chore: prepare releases"'
+command = 'git commit -m "prepare releases"'
 
 [[workflows.steps]]
 type = "Command"
-command = "git push"
+command = "git push --force --set-upstream origin chore/prepare-releases"
+
+[[workflows.steps]]
+type = "CreatePullRequest"
+base = "main"
+
+[workflows.steps.title]
+template = "Chore: prepare releases"
+
+[workflows.steps.body]
+template = "Created by knope from the change files in `.changeset/`. Merging it releases the new versions on GitHub and publishes `krp-script-hook-sdk` to crates.io."
+
+# Run by the Deploy workflow on every push to main:
+# creates a GitHub release for every package whose current version has no tag yet
+[[workflows]]
+name = "release"
+help_text = "Create GitHub releases for versions that are not released yet"
 
 [[workflows.steps]]
 type = "Release"

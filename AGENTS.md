@@ -14,12 +14,13 @@ Cargo workspace, Rust stable, Windows (Kart Racing Pro runs only there).
 ## Layout
 
 - `Cargo.toml` — the workspace: members are listed by path, not by glob (knope requires it), so add a new crate there; shared package fields and lints live here, so crates inherit them (`edition.workspace = true`, `[lints] workspace = true`). Each crate keeps its own `version`, which knope bumps
-- `knope.toml` — [knope](https://knope.tech)'s default config for a Cargo workspace: one package per crate, each versioned and released on its own. `knope document-change` adds a change file under `.changeset/`; `knope release` bumps versions, writes changelogs, commits, pushes and creates the GitHub releases
+- `knope.toml` — [knope](https://knope.tech)'s config: one package per crate, each versioned and released on its own, with its changelog in `crates/<crate>/CHANGELOG.md`. Record a user-facing change with `knope document-change`, which adds a change file under `.changeset/`; the Deploy workflow does the rest
 - `crates/hook/` — `krp-script-hook`: the `cdylib` that Kart Racing Pro loads; hooks into the game and loads the scripts. Also built as an `rlib`, so integration tests in `tests/` and doc tests can use it. Not published
 - `crates/sdk/` — `krp-script-hook-sdk`: the library that scripts depend on; a safe Rust API over the hook's C interface
 - `docs/` — conventions, and later the glossary and decisions
 - `.agents/skills/` — the workflow skills from `fynnhaupt/skills`, mirrored in `.claude/skills/`; `skills-lock.json` pins them. Update both folders together
 - `.github/workflows/check.yaml` — the Check workflow: rustfmt on Linux, Clippy and the tests on Windows, on every PR
+- `.github/workflows/deploy.yaml` — the Deploy workflow, on every push to `main`: `knope release` creates a GitHub release for every crate version without a tag (the hook's with `krp_script_hook.dll`, built on Windows), the SDK is published to crates.io (environment `Deploy`: `CARGO_SECRET` for the first publish, trusted publishing after) if its version isn't there, and while change files wait, `knope prepare-release` opens or updates the release PR `chore/prepare-releases`
 - `.github/workflows/audit.yaml` — the Audit workflow: `cargo audit` on every push to `main` and daily
 - `.github/workflows/agent.yaml` — the Agent workflow: runs `/to-pr` on ready tasks, `/rework-pr` on PRs labelled `status: rework-needed`, and `/cleanup` after a merge
 
