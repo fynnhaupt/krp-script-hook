@@ -42,7 +42,7 @@ Session `0` has a record of its own; what it stands for is not known.
 | ----- | ----------------------------------------- | ----------------------- |
 | `256` | | first state after the session starts; the session time counts down, here from about 120 s (observed; inferred: waiting) |
 | `128` | | next, for 180 s, the session time counting down from 180,000 (observed). The server was set to a warm-up lap before the race, so likely the time for that lap (inferred) |
-| `32` | over: `0x857d0` writes the CSV export, and the session time counts up from 0 (code and observed) | about 11 s right before the race runs, the session time counting down (observed; inferred: the start). `RaceSessionState` passes it on as `16` |
+| `32` | over: `0x857d0` writes the CSV export, and the session time counts up from 0 (code and observed) | about 11 s right before the race runs, the session time counting down (observed). The race had a standing start, so likely the start procedure on the grid (inferred). `RaceSessionState` passes it on as `16` |
 | `16` | running; the session time is the remaining time (code and observed) | running; the session time is the elapsed time (observed) |
 | `512` | | over: `0x857d0` writes the CSV export; the session time counts up from 0 (code and observed) |
 
@@ -306,7 +306,7 @@ Its fields come from the kart slot of `0x5693A4`; see [game-state.md](game-state
 
 Runtime check (2026-12-21, `release14`; Steam's `kart.exe`). A test `.dlo` plugin exported every callback except `RunTelemetry` and `Draw`. It logged each struct decoded with the layouts above and as raw bytes; `RaceTrackPosition` and `RaceVehicleData` only every 2 s.
 
-The player started a server of their own and joined it alone, with a KF1 kart on Circuit International d'Essay. The server was set to a 5-minute qualifying, a warm-up lap and a race; it reported them as session `2` (qualify, as the session table says) and session `7` with 2 laps (final: a single race is the final). The player drove three laps in the first and two in the race.
+The player started a server of their own and joined it alone, with a KF1 kart on Circuit International d'Essay. The server was set to a 5-minute qualifying, a warm-up lap and a race with a standing start; it reported them as session `2` (qualify, as the session table says) and session `7` with 2 laps (final: a single race is the final). The player drove three laps in the first and two in the race.
 
 Observed:
 
