@@ -54,7 +54,7 @@ jobs:
       - if: github.event_name == 'issues' && github.event.action == 'labeled'
         run: sleep 120
       - id: find
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -176,7 +176,7 @@ jobs:
       tasks: ${{ steps.find.outputs.tasks }}
     steps:
       - id: find
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const { owner, repo } = context.repo;
