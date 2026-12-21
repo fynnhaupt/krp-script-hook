@@ -94,7 +94,7 @@ The game module triggers each callback through an engine call (see [game-state.m
 - **`RunTelemetry`:** the game module passes a counter, and the engine calls a plugin only when `counter % divisor == 0`. The counter is the vehicle's simulated time in 10 ms units (engine call 952, see [engine-calls.md](engine-calls.md#physics-step)). The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. That makes 50, 20, 10 or 100 calls per second of simulated time (derived). `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). Built in `0x11f7c0` (game event 4).
 - **`RaceHoleshot`:** resolved at load, but engine call 943 is a default case of the engine dispatcher's switch, and no game module code issues it.
 - **`SpectateVehicles`, `SpectateCameras`:** the engine stops at the first plugin that returns `1` and returns `1` to the game module.
-- **`Shutdown`:** `Plugins_Shutdown` (`0x19b190`) calls every plugin's `Shutdown`, frees its sprites and fonts (`0x199e10`), calls `FreeLibrary`, and empties `g_plugins`. Observed caller: `0x1aac60`, from the frame function `0x1aac80` when the game module is reloaded; the game module's init then loads the plugins again. Other callers are not yet checked.
+- **`Shutdown`:** `Plugins_Shutdown` (`0x19b190`) calls every plugin's `Shutdown`, frees its sprites and fonts (`0x199e10`), calls `FreeLibrary`, and empties `g_plugins`. Its only caller is `0x1aac60`, which runs at shutdown (`0x1aaeb0`) and in the frame function's reload step, which `release14` never takes. So a plugin is loaded once and shut down once; see [hook-points.md](hook-points.md#lifetime-and-threads).
 
 ### `RunTelemetry` data (176 bytes)
 
