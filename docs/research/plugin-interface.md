@@ -58,7 +58,7 @@ Plugins are called in load order.
 
 ## Callbacks
 
-The game module triggers each callback through an engine call (see [game-state.md](game-state.md)); the engine forwards it to every plugin that exports it. Sizes are the immediates the game module passes; the struct layouts behind them are not yet decoded, except where noted.
+The game module triggers each callback through an engine call (see [game-state.md](game-state.md)); the engine forwards it to every plugin that exports it. Which game events and screens send which callback: [game-events.md](game-events.md). Sizes are the immediates the game module passes; the struct layouts behind them are not yet decoded, except where noted.
 
 | Export | Engine call | Engine function | Arguments the plugin receives |
 | ------ | ----------- | ---------- | ----------------------------- |
@@ -212,5 +212,5 @@ What this offers the hook (derived): a `.dli` can present a virtual controller t
 ## Unknowns
 
 - The layouts of most callback structs: only their sizes are known, except for `RunTelemetry`, `RaceTrackPosition` and `Draw`.
-- Which game events trigger `EventInit` … `RaceVehicleData` (the call sites are listed by engine call, not yet traced to game situations).
+- When the callbacks are sent: traced for most of them in [game-events.md](game-events.md), but not yet checked at runtime.
 - For `.dli` input plugins: the full info and data structs, and the rumble arguments.
