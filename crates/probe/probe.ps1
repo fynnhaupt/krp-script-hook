@@ -8,17 +8,29 @@ crates\probe\probe.ps1 send 'steer 0' 'throttle 0' 'start'
 crates\probe\probe.ps1 send 'throttle 1' 'watch 500'
 crates\probe\probe.ps1 stop
 
+.EXAMPLE
+crates\probe\probe.ps1 track
+crates\probe\probe.ps1 start -Track krptest
+crates\probe\probe.ps1 send 'steer 0' 'throttle 0' 'start'
+crates\probe\probe.ps1 lap
+
 .DESCRIPTION
 start   Builds and installs the probe, starts a test session and waits for the pit.
         -Kart and -Track pick the kart and the track.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
 stop    Closes the game and removes the probe from it.
+track   Builds the test track with Blender and installs it into the game's mods folder, as three
+        tracks that differ in where the kart starts: krptest on the loop's straight, krptest_pads
+        in front of the row of surfaces, krptest_ramp in front of the ramp.
+lap     Drives around krptest for -Seconds at -Speed (m/s), once the kart is on track. Needs Python.
 #>
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'send', 'stop')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'send', 'stop', 'track', 'lap')][string]$Action,
     [Parameter(Position = 1, ValueFromRemainingArguments)][string[]]$Commands,
     [string]$Kart = 'c_kf1',
-    [string]$Track = 'essay'
+    [string]$Track = 'essay',
+    [int]$Seconds = 75,
+    [int]$Speed = 11
 )
 
 $ErrorActionPreference = 'Stop'
@@ -105,6 +117,25 @@ switch ($Action) {
         $answered = Wait-Until { @((Read-Log) -match ' DONE$').Count -gt $done -or -not (Get-Game) } 15
         Show-Log
         if (-not $answered) { throw 'The probe did not answer.' }
+    }
+    'track' {
+        $blender = Get-ChildItem "$env:ProgramFiles\Blender Foundation\*\blender.exe" |
+            Sort-Object { [version]($_.Directory.Name -replace '[^\d.]') } | Select-Object -Last 1
+        if (-not $blender) { throw 'Blender is not installed.' }
+        $out = "$(Resolve-Path "$PSScriptRoot\..\..")\target\track"
+        $output = & $blender.FullName --background --factory-startup --python-exit-code 1 --python "$PSScriptRoot\track\build_track.py" -- $out
+        if ($LASTEXITCODE) { $output; throw 'The track could not be built.' }
+        $tracks = "$userData\mods\tracks"
+        New-Item -ItemType Directory -Force $tracks | Out-Null
+        Get-ChildItem $out -Directory -Filter 'krptest*' | ForEach-Object {
+            Copy-Item $_.FullName $tracks -Recurse -Force
+            "$tracks\$($_.Name)"
+        }
+    }
+    'lap' {
+        if (-not (Get-Game)) { throw 'The game is not running.' }
+        python "$PSScriptRoot\track\pilot.py" $folder $Seconds $Speed
+        if ($LASTEXITCODE) { throw 'The driver failed.' }
     }
     'stop' {
         $process = Get-Game

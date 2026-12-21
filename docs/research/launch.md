@@ -48,7 +48,7 @@ In start mode `1`, game event 0 reads the parameter file, starts a local server 
 | `[dynamicsurface]` | `disable` (`0`) |
 
 - An unknown `kart_id` (`0x15220`) or track (`0x13aa0`) makes game event 0 return `1`, so the game closes at once. Observed for an unknown kart: gone after about 2 s, exit code `0`, no message, and no `Shutdown` call for the plugin.
-- Ids are the folder names in `karts.pkz` and `tracks.pkz`; tried with `c_kf1` on `essay` and `b_kz1` on `lonato`.
+- Ids are the folder names in `karts.pkz` and `tracks.pkz`; tried with `c_kf1` on `essay` and `b_kz1` on `lonato`. A track of one's own in `mods\tracks\<id>\` of the user data folder works the same way; see [track-files.md](track-files.md).
 
 A minimal file (tried):
 

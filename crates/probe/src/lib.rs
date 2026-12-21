@@ -12,11 +12,11 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use command::{CONTROLS, Command};
+use command::{CONTROLS, Command, TUCK};
 
 /// The parameter file `probe.ps1` starts the game with. Without it on the command line, the
 /// player started the game, and the probe stays out.
@@ -30,8 +30,16 @@ struct Session {
 
 static SESSION: OnceLock<Session> = OnceLock::new();
 /// One value per control, as `f64` bits; `NaN` leaves the control to the player.
-static OVERRIDES: [AtomicU64; CONTROLS.len()] =
-    [const { AtomicU64::new(f64::NAN.to_bits()) }; CONTROLS.len()];
+///
+/// Tucking is off from the start: it limits the steering to ±0.1, and an axis of the player's
+/// wheel may rest where it counts as tucking.
+static OVERRIDES: [AtomicU64; CONTROLS.len()] = {
+    let mut overrides = [const { AtomicU64::new(f64::NAN.to_bits()) }; CONTROLS.len()];
+    overrides[TUCK] = AtomicU64::new(0);
+    overrides
+};
+/// The material under each wheel, from the last telemetry; `0` for none.
+static MATERIALS: [AtomicI32; 4] = [const { AtomicI32::new(0) }; 4];
 static PROBE: Mutex<Probe> = Mutex::new(Probe {
     screen: String::new(),
     watch: Duration::ZERO,
@@ -48,6 +56,15 @@ fn log(line: &str) {
     if let Ok(mut file) = file {
         let _ = writeln!(file, "{:>7} {line}", session.started.elapsed().as_millis());
     }
+}
+
+/// # Safety
+/// Must run on the main thread of the hooked game.
+unsafe fn log_state() {
+    // SAFETY: guaranteed by the caller.
+    let kart = unsafe { game::kart() };
+    let materials = MATERIALS.each_ref().map(|material| material.load(Relaxed));
+    log(&format!("STATE {kart} materials={materials:?}"));
 }
 
 struct Probe {
@@ -72,7 +89,7 @@ impl Probe {
         if !self.watch.is_zero() && now - self.last_watch >= self.watch {
             self.last_watch = now;
             // SAFETY: as above.
-            log(&format!("STATE {}", unsafe { game::kart() }));
+            unsafe { log_state() };
         }
         if now - self.last_poll < POLL_INTERVAL {
             return;
@@ -113,7 +130,7 @@ impl Probe {
                     Ok(folder) => game::screenshot(&folder),
                     Err(_) => return false,
                 },
-                Some(Command::State) => log(&format!("STATE {}", game::kart())),
+                Some(Command::State) => log_state(),
                 Some(Command::Watch(ms)) => self.watch = Duration::from_millis(ms),
                 Some(Command::Control(index, value)) => {
                     OVERRIDES[index].store(value.unwrap_or(f64::NAN).to_bits(), Relaxed);
@@ -180,6 +197,12 @@ unsafe extern "C" fn on_engine_call(registers: *mut Registers) {
                 // A variadic `double` comes in both registers
                 registers.r8 = value;
                 registers.xmm[2][0] = value;
+            }
+        }
+        508 => {
+            let value = f64::from_bits(OVERRIDES[TUCK].load(Relaxed));
+            if !value.is_nan() {
+                registers.r8 = u64::from(value != 0.0);
             }
         }
         // Once per frame, before the current screen's frame function. The lock is taken if a
@@ -262,4 +285,28 @@ macro_rules! log_callbacks {
     };
 }
 
-log_callbacks!(EventInit EventDeinit RunInit RunDeinit RunStart RunStop RunLap);
+log_callbacks!(EventInit EventDeinit RunInit RunDeinit RunStart RunStop RunLap RunSplit);
+
+/// # Safety
+/// The game calls this with its telemetry data.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn RunTelemetry(
+    data: *const c_void,
+    size: c_int,
+    _time: f32,
+    _position: f32,
+) {
+    const MATERIALS_OFFSET: usize = 0x9C;
+    if data.is_null() || size < 0xAC {
+        return;
+    }
+    // SAFETY: the four values end at 0xAC, which `size` covers.
+    let materials = unsafe {
+        data.byte_add(MATERIALS_OFFSET)
+            .cast::<[i32; 4]>()
+            .read_unaligned()
+    };
+    for (slot, material) in MATERIALS.iter().zip(materials) {
+        slot.store(material, Relaxed);
+    }
+}

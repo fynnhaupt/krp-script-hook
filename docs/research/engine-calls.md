@@ -62,7 +62,8 @@ Vehicles are addressed by a handle. The engine resolves it with `0x1e90b0`; most
 | 498 | `0x1ddde0` | `(handle, float)` | Sets clutch, 0…1 (`0x24D5C`) |
 | 499 | `0x1ddf70` | `(handle)` | Shift up: sets `0x24D60` to `1` |
 | 500 | `0x1ddfa0` | `(handle)` | Shift down: sets `0x24D60` to `-1` |
-| 501–510, 516–523 | `0x1ddfd0` … `0x1de3b0` | `(handle, value)` | Set one control field each; meaning not yet known |
+| 508 | `0x1de0b0` | `(handle, int)` | Tucking on or off (`0x24DA0`); limits the steering, see [Tucking](#tucking) |
+| 501–507, 509, 510, 516–523 | `0x1ddfd0` … `0x1de3b0` | `(handle, value)` | Set one control field each; meaning not yet known |
 | 511 | `0x1e0c10` | `(handle, a, b, float)` | Control with a state machine; meaning not yet known |
 | 512 | `0x1de480` | `(handle, out, index)` | Fills a 5,716-byte struct; index `0`–`2` (inferred: telemetry values) |
 | 513 | `0x1e0db0` | `(handle, slot 0–4, …)` | Sets one of five slots (inferred: tyres or wheels) |
@@ -172,6 +173,23 @@ Observed:
 - The player noticed no input lag in the second run, where the keys were read in the frame. In the first run there was lag, which came from the 50 ms key polling.
 - One frame took 179 ms, against a median of 6 ms. It came right as F10 was pressed. F10 is the Windows menu key, so this is likely the window's menu handling and not the hook (inferred).
 
+### Tucking
+
+The game module sends engine call 508 every frame while driving (`0x91b20`, through the wrapper `0x1603b0`): `1` while the axis or key of `CTRL_TUCK` is above `0.5`, else `0`. The physics step (`0x1d6e00`) then works on these vehicle fields:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x24DA0` | the value of 508 |
+| `0x24AC0` | `1` while the driver is tucked. Starts only with the steering inside ±0.1 and no other driver movement going on (`0x24AD8`, `0x24AE8`) |
+| `0x24AC4` | progress from `0` to `1`, in about 0.8 s |
+
+While tucked, the part of the steering beyond ±0.1 is multiplied by `1 - progress³`, so the steering ends up limited to ±0.1. Clutch and front brake are set to `0` (derived).
+
+Runtime check (2026-12-22, `release14`), with the probe overriding 494 and 508 while driving straight:
+
+- With 508 at `1` and `0x24AC0` at `1`, a steering of `-0.3` arrived at `0x24DC0` as `-0.1`; with 508 at `0` it arrived as `-0.3`.
+- In a run where `0x24AE8` was `1`, tucking did not start.
+- The player's wheel, untouched, sent `1` in some runs and `0` in others. A plugin that drives by itself must override 508 too: without that, the kart missed the test track's first bend and hit the wall.
 
 ## Camera
 

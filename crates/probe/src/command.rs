@@ -1,7 +1,15 @@
 //! The commands the probe takes, one per line.
 
-/// The controls the probe can override, in the order of engine calls 494–498.
-pub const CONTROLS: [&str; 5] = ["steer", "throttle", "brake", "front-brake", "clutch"];
+/// The controls the probe can override: engine calls 494–498 in their order, then 508.
+pub const CONTROLS: [&str; 6] = [
+    "steer",
+    "throttle",
+    "brake",
+    "front-brake",
+    "clutch",
+    "tuck",
+];
+pub const TUCK: usize = 5;
 
 #[derive(Debug, PartialEq)]
 pub enum Command {

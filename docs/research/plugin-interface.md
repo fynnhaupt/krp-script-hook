@@ -117,7 +117,7 @@ Built in `0x11f7c0` for the vehicle of the local kart. Nearly every value comes 
 | `0x78` | steering | 512 struct `0x5C`: the vehicle's steer value × a factor from a table |
 | `0x7C`–`0x88` | throttle, brake, front brake, clutch | 512 struct `0x8C`–`0x98`. These come from other vehicle fields than the ones engine calls 495–498 set (inferred: the inputs after the engine's processing) |
 | `0x8C`–`0x98` | speed of each of the four wheels | 512 struct, per wheel (188 bytes from `0xF4`): angular speed at `+0x8C` × radius at `+0x94` |
-| `0x9C`–`0xA8` | material under each wheel (`int`) | `0` for none, else the wheel's material index + 1 |
+| `0x9C`–`0xA8` | material under each wheel (`int`) | `0` for none, else the wheel's material index + 1. Observed: `1` asphalt, `4` concrete, `5` grass, `6` sand, `7` kerb, `8` soil; see [track-files.md](track-files.md#surfaces) |
 | `0xAC` | 512 struct `0x00` (inferred: steering torque) | |
 
 ### `RaceTrackPosition` entry (24 bytes)
