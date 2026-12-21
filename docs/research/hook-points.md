@@ -12,7 +12,7 @@ Places where the hook could get control or watch the game, from the least to the
 
 1. `0x1a8e00`: engine init; binds the game module and sends game event 0.
 2. Loop until `WM_QUIT`: `PeekMessageA` / `DispatchMessageA`, then wait (`Sleep`) for the frame time, then the frame function `0x1aac80(int elapsedMs)`.
-3. `0x1aaeb0`: shutdown.
+3. `0x1aaeb0`: shutdown. It sends game event 2 (`48` on a dedicated server), then shuts the plugins down (`0x1aac60` → `Plugins_Shutdown`), then closes the engine's parts.
 
 The frame function `0x1aac80`, outside a dedicated server, in this order:
 
@@ -21,7 +21,12 @@ The frame function `0x1aac80`, outside a dedicated server, in this order:
 3. Physics world 3 (`0x1e8a30`), in fixed 2 ms steps.
 4. Game event 1, the game module's frame (`0x197cb0` → `0x11eed0`).
 5. Unless that returns non-zero: rendering (`0x2ebe10`, `0x16ebc0`, …) and the buffer swap `0x1ab100`, which calls `SwapBuffers` through `0x2bc3a0`.
-6. If the game module changed: plugin shutdown (`0x1aac60`) and game event 0 again.
+6. If the game module changed: plugin shutdown (`0x1aac60`) and game event 0 again. In `release14` this never happens: the check, `0x197f90`, is `xor eax, eax; ret`.
+
+### Lifetime and threads
+
+- **Plugins stay loaded for the whole run.** `Plugins_Shutdown` (`0x19b190`) has one caller, `0x1aac60`, which runs only at shutdown (`0x1aaeb0`) and in the reload step above, which is dead code. So `Startup` runs once, at game event 0 during engine init, and `Shutdown` once, when the game closes (derived from the code; the runtime checks so far match it).
+- **One thread.** `kart.exe` imports no thread functions (`CreateThread`, `_beginthread`, `_beginthreadex`), and its physics library, ODE 0.13, is built with its single-threaded implementation (`threading_fake_sync.h`). The window messages, the frame function, the physics steps, the game events and so every plugin callback run on the main thread (derived). DLLs the game loads, such as the sound library or graphics driver, may run threads of their own; none of them calls the game module.
 
 ## Candidates
 
@@ -39,7 +44,7 @@ The frame function `0x1aac80`, outside a dedicated server, in this order:
 
 ## Engine dispatcher pointer
 
-Statically, one instruction writes `0x60BDB8`: `0x15962a` in `0x159620`. It runs only when the engine binds the game module (`0x197e10`), which engine init `0x1a8e00` does once, from `WinMain`, before it sends game event 0 (`0x1a9540`) and so before plugins load. A game module reload in the frame function `0x1aac80` sends game event 0 again (`0x1aae71`) but does not bind again: the pointer stays, while plugins are shut down, unloaded and loaded again.
+Statically, one instruction writes `0x60BDB8`: `0x15962a` in `0x159620`. It runs only when the engine binds the game module (`0x197e10`), which engine init `0x1a8e00` does once, from `WinMain`, before it sends game event 0 (`0x1a9540`) and so before plugins load. A game module reload in the frame function `0x1aac80` would send game event 0 again (`0x1aae71`) without binding again, but `release14` never reloads (see [Lifetime and threads](#lifetime-and-threads)).
 
 Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). A test `.dlo` plugin did the following:
 
@@ -59,9 +64,9 @@ A second run (same day, same plugin) covered driving on track:
 - At every one of these callbacks, at every 5 s check, and at `Shutdown`, the pointer was still the trampoline; nothing changed it.
 - On track the game made about 110,000–120,000 engine calls per second through the trampoline, against 14,000–32,000 in the menus, and ran normally.
 
-Covered: start, main menu, one event with one session and two runs on track, closing the game. Not covered: a second session, and a game module reload, which was not triggered.
+Covered: start, main menu, one event with one session and two runs on track, closing the game. Not covered: a second session.
 
-Consequence for the hook (derived): on a game module reload the engine unloads the plugin DLL while the pointer would still point into it, so `Shutdown` must restore the original pointer, and `Startup` sets it again after the reload.
+Consequence for the hook (derived): the engine unloads the plugin DLL right after `Shutdown`, at the end of the run, and the pointer would still point into it. So `Shutdown` must restore the original pointer. A reload, where `Startup` would have to set it again, cannot happen in `release14`, but restoring in `Shutdown` keeps the hook safe should a later version reload.
 
 ## Suggested route
 
@@ -71,6 +76,5 @@ Consequence for the hook (derived): on a game module reload the engine unloads t
 
 ## Unknowns
 
-- Whether the pointer stays across a game module reload at runtime (static analysis says yes), and what triggers such a reload.
 - The meaning of most engine calls outside the kart, input and system blocks (see [engine-calls.md](engine-calls.md)).
 - Whether the render path offers a better per-frame hook than `SwapBuffers`.
