@@ -1,14 +1,43 @@
 ## Project
 
-krp-script-hook: a script hook for Kart Racing Pro.
+krp-script-hook: a script hook for [Kart Racing Pro](https://www.kartracing-pro.com), in the spirit of Script Hook V for GTA V. It loads into the game and runs scripts that others write against its SDK.
+
+The crates exist but hold no code yet.
+
+## Stack
+
+Cargo workspace, Rust stable, Windows (Kart Racing Pro runs only there).
+
+- Tooling: `rustfmt`, `clippy`, `cargo-audit`
+- Hook and scripts talk over a C ABI (`extern "C"`): Rust has no stable ABI between separately compiled DLLs
 
 ## Layout
 
+- `Cargo.toml` — the workspace: every directory in `crates/` is a member; shared package fields and lints live here, so crates inherit them (`version.workspace = true`, `[lints] workspace = true`)
+- `crates/hook/` — `krp-script-hook`: the `cdylib` that Kart Racing Pro loads; hooks into the game and loads the scripts. Also built as an `rlib`, so integration tests in `tests/` and doc tests can use it. Not published
+- `crates/sdk/` — `krp-script-hook-sdk`: the library that scripts depend on; a safe Rust API over the hook's C interface
 - `docs/` — conventions, and later the glossary and decisions
-- `.agents/skills/` — the workflow skills from `fynnhaupt/skills` (`skills-lock.json` pins them)
-- `.github/workflows/check.yaml` — the Check workflow: runs `cargo fmt --check` and `cargo clippy` (zero warnings allowed) on every PR
-- `.github/workflows/audit.yaml` — the Audit workflow: runs `cargo audit` against the RustSec advisory database on every push to `main` and daily
+- `.agents/skills/` — the workflow skills from `fynnhaupt/skills`, mirrored in `.claude/skills/`; `skills-lock.json` pins them. Update both folders together
+- `.github/workflows/check.yaml` — the Check workflow: rustfmt on Linux, Clippy and the tests on Windows, on every PR
+- `.github/workflows/audit.yaml` — the Audit workflow: `cargo audit` on every push to `main` and daily
 - `.github/workflows/agent.yaml` — the Agent workflow: runs `/to-pr` on ready tasks, `/rework-pr` on PRs labelled `status: rework-needed`, and `/cleanup` after a merge
+
+## Commands
+
+Run from the root:
+
+| Command                                                 | Purpose                          |
+| ------------------------------------------------------- | -------------------------------- |
+| `cargo build --workspace`                               | Build every crate                |
+| `cargo test --workspace`                                | Run the tests                    |
+| `cargo fmt --all --check`                               | rustfmt check                    |
+| `cargo fmt --all`                                       | rustfmt                          |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Clippy, zero warnings allowed    |
+| `cargo audit`                                           | Check dependencies against RustSec |
+
+For one crate, use `-p <crate>` instead of `--workspace`.
+
+The Check workflow runs the rustfmt check, Clippy and the tests on every PR; run all three before calling a change done.
 
 ## Conventions
 

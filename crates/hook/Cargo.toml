@@ -1,0 +1,16 @@
+[package]
+name = "krp-script-hook"
+description = "The DLL that Kart Racing Pro loads: hooks into the game and loads the scripts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[lints]
+workspace = true
