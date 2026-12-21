@@ -50,7 +50,7 @@ Fields observed in `0xf7390`, where the game module builds `RaceTrackPosition` a
 | `0x000C` | race number (`int`) |
 | `0x0194` | state (`int`), compared with `1` |
 | `0x8588` | index of the kart's camera set, passed to engine calls 396 and 397 (`0x15fa60`, `0x15fa90`) |
-| `0x8590` | flag, checked only while `0x66ECD0` is set |
+| `0x8590` | flag, checked only while `0x66ECD0` is set (the replay screen watches live, see [plugin-interface.md](plugin-interface.md#draw)) |
 | `0x85B8` | on track / active (`int`); karts with `0` are left out of `RaceTrackPosition` |
 | `0x85BC` | orientation and position, 3×4 `float` matrix, row-major: the position is at `0x85C8`, `0x85D8`, `0x85E8` |
 | `0x85FC`, `0x8614`, `0x8630`, `0x8634`, `0x8648`, `0x865C` | the six values copied into `RaceVehicleData` after race number and active flag; `0x8648` is multiplied by 60 into an `int` (inferred: engine speed in revolutions per second → RPM). What the other five are is not yet verified |
@@ -74,4 +74,3 @@ Vehicles are found by handle: `0x1e90b0` looks the handle up in the table at `0x
 - The meaning of most kart slot fields.
 - The layout of the engine's vehicle object and of the 7,520-byte setup buffer.
 - What the vehicle in physics world 3 is for.
-- What `0x66ECD0` means: the code switches between two time sources and two `Draw` states on it.

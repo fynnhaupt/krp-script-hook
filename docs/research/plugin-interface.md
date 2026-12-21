@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime.
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Only the drawing was checked at runtime, see [Runtime check: drawing](#runtime-check-drawing); the callback data in [plugin-data.md](plugin-data.md).
 
 Kart Racing Pro loads plugins itself: DLLs with the extension `.dlo` from the `plugins` folder next to `kart.exe`. A plugin exports C functions by name; the game resolves them with `GetProcAddress` and calls them on game events. This is the natural entry point for the hook: no injection is needed.
 
@@ -140,28 +140,54 @@ Built in `0xf7390` from the kart slots (see [game-state.md](game-state.md)):
 
 ### `Draw`
 
-`Draw` fills two arrays that the engine then renders.
+`Draw(int state, int* quadCount, void** quads, int* stringCount, void** strings)` fills two arrays that the engine then renders (`Plugins_Draw`, `0x19b370`): first every quad, then every string, plugin by plugin. The arrays must stay valid after `Draw` returns, until the engine has drawn them (derived: the engine reads them right after the call).
+
+**Coordinates.** Both `x` and `y` run from `0` to `1`, from the top left corner; `y` grows downwards (`0x2a9e30` maps `x` to `2x − 1` and `y` to `1 − 2y`). This area has the aspect ratio set by `ratio` in `ui\ui.ui` (inside `ui.pkz`: `ratio 16:9`; default `4:3`, `0x266920`), and is centred on the screen: on a wider screen the engine scales `x` down and leaves bars left and right, on a narrower one it does the same with `y` (`0x2aa050`).
+
+**Colour.** A `uint32` whose bytes are, in memory order, red, green, blue, alpha (`glColor4ubv`): `0xAABBGGRR` when written as a number. Alpha blends.
 
 Quad (40 bytes):
 
 | Offset | Content |
 | ------ | ------- |
-| `0x00` | four corners, `float[4][2]` (inferred from the 32 bytes before the sprite index) |
+| `0x00` | four corners, `float[4][2]` (x, y), drawn as one OpenGL quad in this order |
 | `0x20` | sprite (`int`): `0` draws an untextured quad, `1`..n a sprite from `DrawInit`; out of range is skipped |
-| `0x24` | color (`uint32`) |
+| `0x24` | colour; for a sprite, it tints the sprite |
+
+For a sprite (`0x2aa130`), the corners map to the image as: corner 0 top left, corner 1 bottom left, corner 2 bottom right, corner 3 top right.
 
 String (124 bytes):
 
 | Offset | Content |
 | ------ | ------- |
-| `0x00` | text, `char[100]` (inferred: first field, 100 bytes before the next one) |
-| `0x64` | position, `float[2]` (inferred) |
+| `0x00` | text, `char[100]` |
+| `0x64` | position, `float[2]` (x, y): `y` is the top of the text |
 | `0x6C` | font (`int`), `1`..n from `DrawInit`; out of range is skipped |
-| `0x70` | size (`float`, inferred) |
-| `0x74` | justification (`int`) |
-| `0x78` | color (`uint32`) |
+| `0x70` | size (`float`): the line height, as a fraction of the area's height |
+| `0x74` | justification (`int`): `0` left, `1` centred, `2` right of `x`. The engine subtracts the text's width, or half of it, from `x` (`0x19b280`, width from `0x2a5370`). Other values are not drawn |
+| `0x78` | colour |
 
-`state`: the game module passes `1` or `2` from `0xf7390`, depending on the global `0x66ECD0`; other call sites (`0x121100`, `0x125380`) not yet checked. What the values mean is unknown.
+`state`:
+
+| Value | Sent from | Meaning |
+| ----- | --------- | ------- |
+| `0` | `0x121100` (`mtrack`), `0x125380` (`mtrackm`) | on track |
+| `1` | `0xf7390` (`replay`), when `0x66ECD0` is set | watching live: the replay screen's `Live` button sets `0x66ECD0` (`0xf1a40`), and so does opening the screen in mode `3` (`0xf6d40`) |
+| `2` | `0xf7390` (`replay`), otherwise | playing back a replay |
+
+#### Runtime check: drawing
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`). A test `.dlo` plugin loaded one sprite (a 64×64 TGA with a red, green, blue and white quarter) and the game's own font `data.fnt` (copied from `ui.pkz`) in `DrawInit`. In `Draw` it drew a frame along the edges of `0`..`1`, two colour tests, the sprite with corners in the order top left, bottom left, bottom right, top right, text with each justification, and a text of size `0.05` between two lines `0.05` apart. The player drove a test session and opened a replay, on a 3440×1440 screen, and took a screenshot of each.
+
+Observed:
+
+- The frame spanned the full height and 2,560 of the 3,440 pixels, centred: the 16:9 area.
+- `0xFF0000FF` drew opaque red, `0x7F0000FF` half-transparent red: bytes red, green, blue, alpha.
+- The sprite showed upright, red at the top left: the corner mapping above holds.
+- Each text hung below its `y` line. Left-justified text began at `x`, centred text was centred on it, right-justified text ended at it.
+- The text of size `0.05` filled the space between its two lines: the size is the line height.
+- `state` was `0` on track and `2` in the replay (logged and drawn). `1` did not come: the replay was not switched to live.
+- In the replay, the game's own panels covered the plugin's drawing: the engine draws the game's interface after the plugins.
 
 ## Input plugins (`.dli`)
 
