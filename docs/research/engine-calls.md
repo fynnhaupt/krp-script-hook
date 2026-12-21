@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera), [Runtime check: chat](#runtime-check-chat), [Runtime check: playing a sound](#runtime-check-playing-a-sound)).
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera), [Runtime check: chat](#runtime-check-chat), [Runtime check: playing a sound](#runtime-check-playing-a-sound), [Runtime check: keyboard](#runtime-check-keyboard)).
 
 What the ids of the engine dispatcher (`0x16fd90`, see [game-state.md](game-state.md)) do. The engine is used as an API here: this maps the calls the game module makes, not the engine's internals.
 
@@ -349,6 +349,47 @@ Observed:
 
 So a script can play its own WAV file through the engine, from any path. The plugin did not delete its buffers and sources; a script should do so with 665 and 667.
 
+## Keyboard
+
+The engine reads the keyboard once per frame, in the input update (`0x2f90a0`, step 1 of the frame function, see [hook-points.md](hook-points.md#main-loop)).
+
+- **DirectInput.** It reads the keyboard with DirectInput 8 (`GetDeviceState`, 256 bytes, `0x2f3380`), set to non-exclusive and foreground (`SetCooperativeLevel` with `6`, `0x2f3060`). Keys are DirectInput scan codes (`DIK_…`), not Windows virtual-key codes: `0x01` Esc, `0x11` W, `0x38` left Alt, `0x40` F6.
+- **Four tables** of 256 bytes, one byte per key, at `0x663620`:
+
+| Address | Holds | Read by |
+| ------- | ----- | ------- |
+| `0x663620` | `1` while the key is down | 704 |
+| `0x663720` | the previous frame's down table | |
+| `0x663820` | `1` in the frame the key went down | 703 |
+| `0x663920` | `1` in the frame the key went up | |
+
+- **Text input.** While a text field has the focus, such as the chat line, the engine sets `0x663610` and stops updating the tables (`0x2f9650`, called by the UI's text fields). When the field loses the focus, it takes the current state as the previous one, so keys held at that moment do not count as pressed.
+- **Idle time.** `0x663618` counts milliseconds while no key, button or axis changes; 714 returns it.
+- 688 sets `0x66361C`. While it is set, the engine leaves the mouse and some controller values alone (`0x2f90a0`, `0x2f9820`). The game module sets it in `0x11fcd0`; what it marks is not known.
+
+### Runtime check: keyboard
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). The method:
+
+- A test `.dlo` plugin replaced the engine dispatcher pointer with a trampoline.
+- On every engine call it read the four tables, `0x663610` and `0x66361C`, and whether the game's window was in the foreground. It logged every change.
+- The player did four things in order:
+  1. F6 tapped and held for about 2 s, on track.
+  2. Typed in the chat, with F6 pressed while typing.
+  3. Alt+Tab out of the game, F6 outside, back.
+  4. W held, Alt+Tab out, W let go outside, back.
+
+Observed:
+
+- **Pressed and released last one update.** F6 tapped: down `0x40` and pressed `0x40`, 6 ms later pressed was empty again. On release, released `0x40` for one update. Held for 2.4 s, down stayed set the whole time; pressed and released came once each.
+- **Text input.** The chat line set `0x663610`. For the 10 s it was set, the tables did not change: F6 did not show.
+- **Background.** While the window was in the background, the tables did not change: F6 pressed outside did not show.
+- **Keys held when leaving stay down.** W and Alt stayed in the down table for the 5 s in the background. When the window came back, both showed as released.
+- **Loading.** The window was not in the foreground for the first 7 s of the start.
+- **The flag `0x66361C`.** It was set for 1.5 s after leaving the track with Esc.
+
+So a script that reads keys through 703 and 704 gets nothing while the player types in the chat or works in another window. A key held when the window loses the focus stays down until it comes back (derived).
+
 ## Other calls worth knowing
 
 | Id | Engine function | Arguments | Does |
@@ -371,7 +412,7 @@ So a script can play its own WAV file through the engine, from any path. The plu
 | 396, 397 | `0x16afb0`, `0x16b010` | `(set, …)` | Number of cameras in a set; name of camera `n` |
 | 687 | `0x2f2bf0` | `(folder)` | Loads the `.dli` input plugins |
 | 690, 693, 694, 700 | `0x2f3d30`, `0x2f4dd0`, `0x2f4ee0`, `0x2f3cd0` | | Controllers: data of controller `n` (1,920 bytes each), one axis, one button, number of controllers (inferred) |
-| 703, 704 | `0x2f9630`, `0x2f9610` | `(key 0–255)` | Key state from two 256-byte tables (inferred: down, and pressed this frame) |
+| 703, 704 | `0x2f9630`, `0x2f9610` | `(key 0–255)` | Key pressed this frame; key down. See [Keyboard](#keyboard) |
 | 705, 712 | `0x2f9710`, `0x2f9760` | | Mouse position and buttons; mouse movement (inferred) |
 | 823 | `0x2fe4c0` | | Starts the game client and registers the client callback `0x16f970`, which raises game events 24–44 (see [game-events.md](game-events.md)) |
 | 767 | `0x30a110` | | Starts the game server (inferred); the case also registers the server callback `0x16f6f0` (at `0x18ee29`), which raises game events 5–23 |
@@ -408,6 +449,7 @@ Consequences (derived):
 - Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
 - Ids 888–923, and most ids of the render, effects, UI and sound blocks.
 - The argument of game event 24, and the other network callbacks: which game events they raise and when.
+- What `0x66361C` (engine call 688) marks.
 - What bit 1 of a buffer's flags changes, and the second sound player (681–686).
 - Whether a message sent with 822 reaches the server and the other players, and what the `flag` of 841 means.
 - How `0x1c300` computes the on-track camera, and what the player's camera choice changes in it.
