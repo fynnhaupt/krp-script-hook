@@ -17,8 +17,8 @@ Cargo workspace, Rust stable, Windows (Kart Racing Pro runs only there).
 - `knope.toml` — [knope](https://knope.tech)'s config: one package per crate, each versioned and released on its own, with its changelog in `crates/<crate>/CHANGELOG.md`. Record a user-facing change with `knope document-change`, which adds a change file under `.changeset/`; the Deploy workflow does the rest
 - `crates/hook/` — `krp-script-hook`: the `cdylib` that Kart Racing Pro loads; hooks into the game and loads the scripts. Also built as an `rlib`, so integration tests in `tests/` and doc tests can use it. Not published
 - `crates/sdk/` — `krp-script-hook-sdk`: the library that scripts depend on; a safe Rust API over the hook's C interface
-- `docs/` — conventions, and later the glossary and decisions
-- `.agents/skills/` — the workflow skills from `fynnhaupt/skills`, mirrored in `.claude/skills/`; `skills-lock.json` pins them. Update both folders together
+- `docs/` — conventions and the glossary, and later decisions and research findings (`docs/research/`)
+- `.agents/skills/` — the workflow skills from `fynnhaupt/skills` and REA's `reverse-engineer-anything` from `morluto/rea`, mirrored in `.claude/skills/`; `skills-lock.json` pins them. Update both folders together
 - `.github/workflows/check.yaml` — the Check workflow: rustfmt on Linux, Clippy and the tests on Windows, on every PR
 - `.github/workflows/deploy.yaml` — the Deploy workflow, on every push to `main`: `knope release` creates a GitHub release for every crate version without a tag (the hook's with `krp_script_hook.dll`, built on Windows), the SDK is published to crates.io (trusted publishing via OIDC, environment `Deploy`) if its version isn't there, and while change files wait, `knope prepare-release` opens or updates the release PR `chore/prepare-releases`
 - `.github/workflows/audit.yaml` — the Audit workflow: `cargo audit` on every push to `main` and daily

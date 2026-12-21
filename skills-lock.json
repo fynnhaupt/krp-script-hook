@@ -28,6 +28,13 @@
       "source": "fynnhaupt/skills",
       "sourceType": "github"
     },
+    "reverse-engineer-anything": {
+      "commit": "195c78736a99b0353d7d375eb1baadc27ea8dd55",
+      "computedHash": "b1cb30dae3081c920081afe049fe23829b3d8b3b00258b5c9a4e40a5744db0fd",
+      "skillPath": ".agents/skills/reverse-engineer-anything/SKILL.md",
+      "source": "morluto/rea",
+      "sourceType": "github"
+    },
     "reviewing": {
       "commit": "b832f28afeb01050e37d052b8fc21c7c3cc0249a",
       "computedHash": "2ff447556496485d81187838f5ceea5e13ddcc40ea99c4cd0486497e8f5ee746",
