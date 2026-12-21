@@ -1,0 +1,151 @@
+<#
+.SYNOPSIS
+Runs Kart Racing Pro without a player, through the probe plugin.
+
+.EXAMPLE
+crates\probe\probe.ps1 start
+crates\probe\probe.ps1 send 'steer 0' 'throttle 0' 'start'
+crates\probe\probe.ps1 send 'throttle 1' 'watch 500'
+crates\probe\probe.ps1 stop
+
+.EXAMPLE
+crates\probe\probe.ps1 track
+crates\probe\probe.ps1 start -Track krptest
+crates\probe\probe.ps1 send 'steer 0' 'throttle 0' 'start'
+crates\probe\probe.ps1 lap
+
+.DESCRIPTION
+start   Builds and installs the probe, starts a test session and waits for the pit.
+        -Kart and -Track pick the kart and the track.
+send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
+stop    Closes the game and removes the probe from it.
+track   Builds the test track with Blender and installs it into the game's mods folder, as three
+        tracks that differ in where the kart starts: krptest on the loop's straight, krptest_pads
+        in front of the row of surfaces, krptest_ramp in front of the ramp.
+lap     Drives around krptest for -Seconds at -Speed (m/s), once the kart is on track. Needs Python.
+#>
+param(
+    [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'send', 'stop', 'track', 'lap')][string]$Action,
+    [Parameter(Position = 1, ValueFromRemainingArguments)][string[]]$Commands,
+    [string]$Kart = 'c_kf1',
+    [string]$Track = 'essay',
+    [int]$Seconds = 75,
+    [int]$Speed = 11
+)
+
+$ErrorActionPreference = 'Stop'
+$appId = 415600
+$testProfile = 'krptest'
+
+$steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamExe
+$libraries = Select-String -Path "$(Split-Path $steam)\steamapps\libraryfolders.vdf" -Pattern '"path"\s+"(.+)"' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value -replace '\\\\', '\' }
+$library = $libraries | Where-Object { Test-Path "$_\steamapps\appmanifest_$appId.acf" } | Select-Object -First 1
+if (-not $library) { throw 'Kart Racing Pro is not installed in any Steam library.' }
+$game = "$library\steamapps\common\Kart Racing Pro"
+$plugin = "$game\plugins\krpprobe.dlo"
+$parameters = "$game\krpprobe.ini"
+
+$userData = "$([Environment]::GetFolderPath('MyDocuments'))\PiBoSo\Kart Racing Pro"
+$folder = "$userData\krpprobe"
+$log = "$folder\log.txt"
+$position = "$folder\position.txt"
+
+function Get-Game { Get-Process kart -ErrorAction SilentlyContinue | Select-Object -First 1 }
+
+function Read-Log { if (Test-Path $log) { @(Get-Content $log) } else { @() } }
+
+# Prints the log lines that no earlier call has printed
+function Show-Log {
+    $lines = @(Read-Log)
+    $seen = if (Test-Path $position) { [int](Get-Content $position) } else { 0 }
+    $lines | Select-Object -Skip $seen
+    Set-Content $position $lines.Count
+}
+
+function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $Seconds) {
+        if (& $Condition) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    $false
+}
+
+# A profile of its own keeps the tests out of the player's settings and records
+function New-TestProfile {
+    $target = "$userData\profiles\$testProfile"
+    if (Test-Path "$target\profile.ini") { return }
+    $last = Select-String -Path "$userData\global.ini" -Pattern '^lastprofile=(.+)$'
+    $source = $last.Matches[0].Groups[1].Value.Trim()
+    Copy-Item "$userData\profiles\$source" $target -Recurse
+    $ansi = [Text.Encoding]::Default
+    $ini = [IO.File]::ReadAllText("$target\profile.ini", $ansi)
+    $values = @{ name = $testProfile; x = 1280; y = 720; fullscreen = 0; master_volume = 0 }
+    foreach ($key in $values.Keys) { $ini = $ini -replace "(?m)^$key=[^\r\n]*", "$key=$($values[$key])" }
+    [IO.File]::WriteAllText("$target\profile.ini", $ini, $ansi)
+    Copy-Item "$target\profile.ini" "$target\profile.ini.bak" -Force
+}
+
+function Remove-Probe { Remove-Item $plugin, $parameters -ErrorAction SilentlyContinue }
+
+switch ($Action) {
+    'start' {
+        if (Get-Game) { throw 'The game is already running.' }
+        $root = Resolve-Path "$PSScriptRoot\..\.."
+        cargo build --release --quiet --manifest-path "$root\Cargo.toml" -p krp-script-hook-probe
+        if ($LASTEXITCODE) { throw 'The build failed.' }
+        New-TestProfile
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        Remove-Item $log, $position, "$folder\commands.txt" -ErrorAction SilentlyContinue
+        Copy-Item "$root\target\release\krp_script_hook_probe.dll" $plugin
+        Set-Content $parameters '[kart]', "kart_id=$Kart", '', '[track]', "track_id=$Track" -Encoding Ascii
+        Start-Process $steam "-applaunch $appId -testing -set profile $testProfile -set params krpprobe.ini"
+        $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' } 45
+        Show-Log
+        if (-not $inPit) {
+            if (-not (Get-Game)) { Remove-Probe }
+            throw 'The game did not reach the pit. If it closed at once, check the kart and track ids.'
+        }
+    }
+    'send' {
+        if (-not (Get-Game)) { throw 'The game is not running.' }
+        $done = @((Read-Log) -match ' DONE$').Count
+        # Renamed into place, so the probe never reads half a file
+        [IO.File]::WriteAllLines("$folder\commands.tmp", $Commands)
+        Move-Item "$folder\commands.tmp" "$folder\commands.txt" -Force
+        $answered = Wait-Until { @((Read-Log) -match ' DONE$').Count -gt $done -or -not (Get-Game) } 15
+        Show-Log
+        if (-not $answered) { throw 'The probe did not answer.' }
+    }
+    'track' {
+        $blender = Get-ChildItem "$env:ProgramFiles\Blender Foundation\*\blender.exe" |
+            Sort-Object { [version]($_.Directory.Name -replace '[^\d.]') } | Select-Object -Last 1
+        if (-not $blender) { throw 'Blender is not installed.' }
+        $out = "$(Resolve-Path "$PSScriptRoot\..\..")\target\track"
+        $output = & $blender.FullName --background --factory-startup --python-exit-code 1 --python "$PSScriptRoot\track\build_track.py" -- $out
+        if ($LASTEXITCODE) { $output; throw 'The track could not be built.' }
+        $tracks = "$userData\mods\tracks"
+        New-Item -ItemType Directory -Force $tracks | Out-Null
+        Get-ChildItem $out -Directory -Filter 'krptest*' | ForEach-Object {
+            Copy-Item $_.FullName $tracks -Recurse -Force
+            "$tracks\$($_.Name)"
+        }
+    }
+    'lap' {
+        if (-not (Get-Game)) { throw 'The game is not running.' }
+        python "$PSScriptRoot\track\pilot.py" $folder $Seconds $Speed
+        if ($LASTEXITCODE) { throw 'The driver failed.' }
+    }
+    'stop' {
+        $process = Get-Game
+        if ($process) {
+            # Only a game that the probe started may be closed
+            if (-not (Test-Path $plugin) -or (Read-Log | Select-Object -Last 1) -notmatch '^ *\d+ (?!SHUTDOWN)') { throw 'The probe did not start this game.' }
+            $process.CloseMainWindow() | Out-Null
+            if (-not $process.WaitForExit(15000)) { throw 'The game did not close.' }
+        }
+        Show-Log
+        Remove-Probe
+    }
+}
