@@ -106,5 +106,5 @@ So the HUD callbacks (`Draw` and the two before it) run while the engine draws t
 
 - The meaning of the server and client events marked blank.
 - Which UI events reach game event 3, and how often a HUD panel's callback runs.
-- Where the screen switches come from in each case.
+- Where the screen switches come from in each case. Traced from the start to the track for a test session: see [launch.md](launch.md#from-the-start-to-the-track).
 - `EventInit`, `RaceEvent` and `TrackCenterline` are also sent from `0x87260` and `0xef5a0`, which belong to the `connection` and `replay` screens; when those run is not traced.

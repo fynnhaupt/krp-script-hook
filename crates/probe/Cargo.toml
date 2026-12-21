@@ -1,0 +1,16 @@
+[package]
+name = "krp-script-hook-probe"
+description = "A test plugin that drives Kart Racing Pro without a player, for runtime checks."
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[lints]
+workspace = true

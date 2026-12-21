@@ -14,8 +14,9 @@ Cargo workspace, Rust stable, Windows (Kart Racing Pro runs only there).
 ## Layout
 
 - `Cargo.toml` — the workspace: members are listed by path, not by glob (knope requires it), so add a new crate there; shared package fields and lints live here, so crates inherit them (`edition.workspace = true`, `[lints] workspace = true`). Each crate keeps its own `version`, which knope bumps
-- `knope.toml` — [knope](https://knope.tech)'s config: one package per crate, each versioned and released on its own, with its changelog in `crates/<crate>/CHANGELOG.md`. Record a user-facing change with `knope document-change`, which adds a change file under `.changeset/`; the Deploy workflow does the rest
+- `knope.toml` — [knope](https://knope.tech)'s config: one package per released crate, each versioned and released on its own, with its changelog in `crates/<crate>/CHANGELOG.md`. Record a user-facing change with `knope document-change`, which adds a change file under `.changeset/`; the Deploy workflow does the rest
 - `crates/hook/` — `krp-script-hook`: the `cdylib` that Kart Racing Pro loads; hooks into the game and loads the scripts. Also built as an `rlib`, so integration tests in `tests/` and doc tests can use it. Not published
+- `crates/probe/` — `krp-script-hook-probe`: a test plugin that drives the game without a player, for runtime checks; `probe.ps1` builds, installs and talks to it. Not published and not released, so not in `knope.toml`
 - `crates/sdk/` — `krp-script-hook-sdk`: the library that scripts depend on; a safe Rust API over the hook's C interface
 - `docs/` — conventions and the glossary, and later decisions and research findings (`docs/research/`)
 - `.agents/skills/` — the workflow skills from `fynnhaupt/skills` and REA's `reverse-engineer-anything` from `morluto/rea`, mirrored in `.claude/skills/`; `skills-lock.json` pins them. Update both folders together
@@ -36,6 +37,7 @@ Run from the root:
 | `cargo fmt --all`                                       | rustfmt                          |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Clippy, zero warnings allowed    |
 | `cargo audit`                                           | Check dependencies against RustSec |
+| `crates\probe\probe.ps1 start` / `send` / `stop`         | Run the game without a player    |
 
 For one crate, use `-p <crate>` instead of `--workspace`.
 
