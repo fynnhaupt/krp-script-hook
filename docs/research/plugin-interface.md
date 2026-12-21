@@ -91,10 +91,34 @@ The game module triggers each callback through an engine call (see [game-state.m
 | `SpectateCameras` | 951 | `0x19b910` | `(int, void*, int, void*)`, returns `int` |
 | `Shutdown` | — | `0x19b190` | `()` |
 
-- **`RunTelemetry`:** the engine gets a frame counter from the engine and calls a plugin only when `counter % divisor == 0`. The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). Built in `0x11f7c0` (game event 4).
+- **`RunTelemetry`:** the game module passes a counter, and the engine calls a plugin only when `counter % divisor == 0`. The counter is the vehicle's simulated time in 10 ms units (engine call 952, see [engine-calls.md](engine-calls.md#physics-step)). The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. That makes 50, 20, 10 or 100 calls per second of simulated time (derived). `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). Built in `0x11f7c0` (game event 4).
 - **`RaceHoleshot`:** resolved at load, but engine call 943 is a default case of the engine dispatcher's switch, and no game module code issues it.
 - **`SpectateVehicles`, `SpectateCameras`:** the engine stops at the first plugin that returns `1` and returns `1` to the game module.
 - **`Shutdown`:** `Plugins_Shutdown` (`0x19b190`) calls every plugin's `Shutdown`, frees its sprites and fonts (`0x199e10`), calls `FreeLibrary`, and empties `g_plugins`. Observed caller: `0x1aac60`, from the frame function `0x1aac80` when the game module is reloaded; the game module's init then loads the plugins again. Other callers are not yet checked.
+
+### `RunTelemetry` data (176 bytes)
+
+Built in `0x11f7c0` for the vehicle of the local kart. Nearly every value comes from engine call 512 with index `2`: a 5,716-byte struct, called "512 struct" here (see [engine-calls.md](engine-calls.md)). All fields are 4 bytes. The names are read from the code's conversions and from the order; they are not taken from a header (inferred).
+
+| Offset | Content | Source |
+| ------ | ------- | ------ |
+| `0x00` | engine speed in RPM (`int`) | 512 struct `0xA4` × 60 |
+| `0x04` | a temperature (`float`) | 512 struct `0xC8` or `0xC4`, chosen by the first `int` of engine call 490's buffer |
+| `0x08` | a second temperature (`float`) | 512 struct `0xCC` |
+| `0x0C` | gear (`int`) | 512 struct `0xB8` |
+| `0x10` | fuel (`float`) | 512 struct `0xC0` |
+| `0x14` | speed (`float`) | 512 struct `0x70` |
+| `0x18`–`0x20` | position x, y, z | 512 struct `0x24`, `0x34`, `0x44`: the fourth column of a 3×4 matrix at `0x18` |
+| `0x24`–`0x2C` | velocity x, y, z | 512 struct `0x64`–`0x6C` |
+| `0x30`–`0x38` | acceleration x, y, z | 512 struct `0x13C0`–`0x13C8` |
+| `0x3C`–`0x5C` | orientation, 3×3 `float`, row-major | the matrix at 512 struct `0x18` |
+| `0x60`–`0x68` | yaw, pitch, roll in degrees | from the matrix (`0x2c9310`): `atan2` and `asin` |
+| `0x6C`–`0x74` | yaw, pitch and roll rate in degrees per second | 512 struct `0x78`, `0x74`, `0x7C`, × 57.2958 |
+| `0x78` | steering | 512 struct `0x5C`: the vehicle's steer value × a factor from a table |
+| `0x7C`–`0x88` | throttle, brake, front brake, clutch | 512 struct `0x8C`–`0x98`. These come from other vehicle fields than the ones engine calls 495–498 set (inferred: the inputs after the engine's processing) |
+| `0x8C`–`0x98` | speed of each of the four wheels | 512 struct, per wheel (188 bytes from `0xF4`): angular speed at `+0x8C` × radius at `+0x94` |
+| `0x9C`–`0xA8` | material under each wheel (`int`) | `0` for none, else the wheel's material index + 1 |
+| `0xAC` | 512 struct `0x00` (inferred: steering torque) | |
 
 ### `RaceTrackPosition` entry (24 bytes)
 
@@ -139,9 +163,54 @@ String (124 bytes):
 
 `state`: the game module passes `1` or `2` from `0xf7390`, depending on the global `0x66ECD0`; other call sites (`0x121100`, `0x125380`) not yet checked. What the values mean is unknown.
 
+## Input plugins (`.dli`)
+
+A second plugin type supplies game controllers. The game ships one, `plugins\xinput64.dli`. The game module's init (game event 0, `0x11d400`) calls engine call 687 (`0x2f2bf0`) with `"plugins"`, which loads every `plugins\*.dli`; each goes through `0x2f29f0`:
+
+1. `LoadLibraryA`.
+2. `Version()` must return `3` or `4`.
+3. Required exports: `Startup`, `Shutdown`, `GetNumControllers`, `GetControllerInfo`, `GetControllerData`. Optional: `Update`, `Reset`, and with version `4`, `SetControllerRumble`.
+4. `Startup()`, called with no arguments, must return `0`; otherwise the DLL is unloaded.
+
+The engine keeps each plugin in a 72-byte record at `0x65C380` (module handle, then the eight function pointers); the count is at `0x654B74`.
+
+From the input update (`0x2f90a0` → `0x2f1b90`, every frame, with the elapsed milliseconds):
+
+- `Update()` of every plugin, every frame.
+- Every 2,000 ms, a controller scan: for each plugin `GetNumControllers()`, then `GetControllerInfo(i, info)` for each of its controllers. A controller whose name is new is added, up to 16 in all.
+- `GetControllerData(id, data)` for every known controller, every frame. `id` is the `int` the plugin put at `info + 0x8C`.
+
+Each controller has a 1,592-byte record at `0x65C4F0`: present flag, plugin index, the 208-byte info, then the data.
+
+Info (208 bytes), the fields the engine reads:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x64` | name (string); controllers are matched by it |
+| `0x8C` | controller id (`int`), passed back to `GetControllerData` and `SetControllerRumble` |
+| `0x92` | six axes, each three `int16`: minimum, maximum, center (inferred from how the engine computes the deflection) |
+| `0xB8` | six sliders, the range of each (`int16`) |
+
+Data, the fields the engine reads:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x00` | six axes (`int16`) |
+| `0x0C` | six sliders (`int16`) |
+| `0x18` | 32 buttons, one byte each, non-zero is pressed |
+| `0x38` | two POV hats (`uint16`): `0` for centered, else angle in hundredths of a degree + 1 |
+| `0x3C`–`0x43` | three more values (`int16`, `int32`, `int16`), copied as they are; meaning not known |
+
+Other calls:
+
+- `SetControllerRumble(id, …)` through `0x2f2d50`, from `0x2ef3b0` and `0x2f0c10`. Only the first argument was decoded.
+- `Reset()` through `0x2f4fa0` (engine call 732), which then reads every controller's data again.
+- `Shutdown()` of every plugin, then `FreeLibrary`, in `0x2f2cc0`.
+
+What this offers the hook (derived): a `.dli` can present a virtual controller that the player binds in the game's controls menu like any other. Scripts could then drive through the game's normal input path, with no patch and no engine call interception. Not tried.
+
 ## Unknowns
 
-- The layouts of most callback structs: only their sizes are known.
+- The layouts of most callback structs: only their sizes are known, except for `RunTelemetry`, `RaceTrackPosition` and `Draw`.
 - Which game events trigger `EventInit` … `RaceVehicleData` (the call sites are listed by engine call, not yet traced to game situations).
-- The base rate of the telemetry frame counter.
-- Whether the game loads other plugin types the same way: the engine also walks `%s\*.dli` (`0x2f2bf0`) with exports `Startup`, `Shutdown`, `Version` — `xinput64.dli` in `plugins` is one — not yet analyzed.
+- For `.dli` input plugins: the full info and data structs, and the rumble arguments.
