@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime.
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and one runtime check where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls)).
 
 What the ids of the engine dispatcher (`0x16fd90`, see [game-state.md](game-state.md)) do. The engine is used as an API here: this maps the calls the game module makes, not the engine's internals.
 
@@ -54,7 +54,7 @@ Vehicles are addressed by a handle. The engine resolves it with `0x1e90b0`; most
 | 489 | `0x1db790` | `(handle, …)` | Writes a state into the vehicle (`0x1db580`); paired with 490 (inferred: restores a saved state) |
 | 490 | `0x1dd600` | `(handle, a2, out)` | Copies the vehicle's state into a 7,520-byte buffer (`0x1dc8a0`). The most used kart call (18 sites), among them `RunTelemetry` |
 | 491 | `0x1dd650` | `(handle, out float, flag)` | Reads one value, from one of two fields depending on a mode flag |
-| 494 | `0x1ddc60` | `(handle, float)` | Sets steering, clamped to −1…1 (object field `0x24D4C`) |
+| 494 | `0x1ddc60` | `(handle, float)` | Sets steering, clamped to −1…1 (object field `0x24D4C`); `+1` steers right (observed) |
 | 495 | `0x1ddcc0` | `(handle, float)` | Sets throttle, clamped to 0…1 (`0x24D50`) |
 | 496 | `0x1ddd20` | `(handle, float)` | Sets brake, 0…1 (`0x24D54`) |
 | 497 | `0x1ddd80` | `(handle, float)` | Sets front brake, 0…1 (`0x24D58`) |
@@ -82,7 +82,7 @@ Fields known from `RunTelemetry`, which reads this struct with index `2` (see [p
 | Offset | Content |
 | ------ | ------- |
 | `0x18` | 3×4 `float` matrix, rows 16 bytes apart: orientation in the first three columns, position in the fourth (`0x24`, `0x34`, `0x44`) |
-| `0x58` | the vehicle's steer value (object `0x24DC0`); `0x5C` is it times a factor |
+| `0x58` | the vehicle's steer value (object `0x24DC0`); `0x5C` is it times a factor. At runtime `0x24DC0` held the value of engine call 494 from the frame before |
 | `0x64`–`0x6C` | velocity |
 | `0x70` | speed |
 | `0x74`–`0x7C` | angular velocity in radians per second |
@@ -111,6 +111,32 @@ The engine raises game event 24 from its network layer. Since `0x91b20` is the o
 3. The callback is `0x16f970`, which the game module registered through engine call 823. It translates `19` to game event 24.
 
 The engine passes one argument to event 24; what it means is not yet known.
+
+### Runtime check: overriding the controls
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). The method:
+
+- A test `.dlo` plugin replaced the engine dispatcher pointer with a trampoline.
+- On engine call 494, before passing it on, the trampoline called into the plugin on the game's main thread. The plugin read three keys:
+  - F8 replaced the `float` of 495 with `1.0`.
+  - F9 and F10 replaced the `float` of 494 with `+1.0` and `−1.0`.
+- Once per frame, the plugin logged the values the game module sent and the vehicle object's fields `0x24D4C`, `0x24D50`, `0x24D6C`, `0x24D70` and `0x24DC0`, which it found with `0x1e90b0`.
+- A first run, with the keys read every 50 ms from another thread, also logged the call counts.
+
+The `float` arrives as a `double` in `r8` and `xmm2`, as expected for a variadic argument. The trampoline replaced both.
+
+Observed:
+
+- Engine calls 494–498 came once per frame each, at the frame rate (about 130–166 per second). They also ran before `RunStart` and after `RunStop`. 499 and 500 never came.
+- The kart reacted to every override: full throttle with no pedal, full steering with no wheel. `+1` steers right (reported by the player).
+- The engine took the overrides at the next frame's sample, so within one frame (about 6 ms):
+  - `0x24D4C` and `0x24DC0` held the steer value that was sent, with no smoothing.
+  - `0x24D50` and `0x24D6C` held the throttle that was sent.
+- After throttle `1.0` was released, `0x24D6C` fell to `0`, then rose within about one second to about `0.216` and stayed there with the kart standing (inferred: the engine's idle throttle).
+- With no input, the player's steering stayed at about `−0.03` to `−0.02`: an offset of the player's controller.
+- The player noticed no input lag in the second run, where the keys were read in the frame. In the first run there was lag, which came from the 50 ms key polling.
+- One frame took 179 ms, against a median of 6 ms. It came right as F10 was pressed. F10 is the Windows menu key, so this is likely the window's menu handling and not the hook (inferred).
+
 
 ## Other calls worth knowing
 
@@ -158,4 +184,4 @@ Consequences (derived):
 - Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
 - Ids 888–923, and most ids of the render, effects, UI and sound blocks.
 - The argument of game event 24, and the other network callbacks: which game events they raise and when.
-- Whether setting 494–498 from a script, after `0x91b20` has run, takes effect before the physics step (static analysis says yes, as long as it happens before `0x1e8a30` in the same frame).
+- Whether the engine smooths throttle and brake on their way up, as it does on the way down to idle.
