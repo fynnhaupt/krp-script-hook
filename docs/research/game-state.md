@@ -1,0 +1,78 @@
+# Game state
+
+- Game version: `release14` (string returned by `0x3be60`)
+- Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime.
+
+## Architecture: engine and game module
+
+`kart.exe` holds two parts, linked statically into one image:
+
+- **Engine** (PiBoSo's, shared by its games): window, main loop, rendering (OpenGL), input, physics, plugin loading. Code from about `0x16fd90` up.
+- **Game module** (Kart Racing Pro's logic: sessions, karts, UI, plugin data): code below about `0x159620`.
+
+They talk only through two narrow entry points:
+
+| Direction | Entry point | Shape |
+| --------- | ----------- | ----- |
+| Game module → engine | function pointer `0x60BDB8`, set to the engine dispatcher `0x16fd90` | `int dispatch(int id, ...)`: a switch with 953 cases (ids `0`–`952`) that reads its arguments with `va_arg` and calls one engine function each |
+| Engine → game module | `0x3beb0` | `int event(int id, int a, int b)`: a switch over game events `0`–`48` |
+
+- The game module calls the engine dispatcher only through one-line wrappers at `0x159620`–`0x165110`, one per engine call (682 distinct ids are used). Example: `0x160770` is `return dispatch(512, a1, a2, a3)`.
+- The engine binds the game module in `0x197e10`: the module must report interface version `256` (`0x3bdf0`); it returns its ModID `"krp"` (`0x3be00`), data version `7681` (`0x3be10`), names and icon; then the engine hands it the engine dispatcher (`0x3bdd0` → `0x159620`, which stores it in `0x60BDB8`).
+
+Game events seen so far:
+
+| Event | Handler | Meaning |
+| ----- | ------- | ------- |
+| 0 | `0x11d400` | init of the game module (reads `core` settings, loads plugins) |
+| 1 | `0x11eed0` | per-frame update, from the frame function `0x1aac80` |
+| 2 | `0x11f300` | called from the engine's shutdown `0x1aaeb0` |
+| 4 | `0x11f7c0` | telemetry tick: builds `RunTelemetry`'s data |
+| 46 | `0x3b2d0` | per-frame update while `0x621B88` is set (inferred: dedicated server, since the window title then reads "Dedicated Server") |
+
+The other events are not yet mapped.
+
+## Kart slots
+
+The game module keeps karts in a static array (in `.data`):
+
+- Base `0x6F8540`, 50 slots, 40,664 bytes (`0x9ED8`) each.
+- Slot `i` starts at `0x6F8540 + i * 0x9ED8`.
+- `0x5693A4` holds the index of the slot whose data goes to `RaceVehicleData`, or `-1` for none (inferred: the kart the player is driving or watching).
+- `0x67AD10` is a 1-based slot index used when a run starts and stops (`0x11fcd0`), likely the local player's kart (inferred).
+
+Fields observed in `0xf7390`, where the game module builds `RaceTrackPosition` and `RaceVehicleData` for plugins:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x0000` | slot in use (`int`, non-zero) |
+| `0x000C` | race number (`int`) |
+| `0x0194` | state (`int`), compared with `1` |
+| `0x8588` | handle passed to engine calls (`0x15fa60`, `0x15fa90`) |
+| `0x8590` | flag, checked only while `0x66ECD0` is set |
+| `0x85B8` | on track / active (`int`); karts with `0` are left out of `RaceTrackPosition` |
+| `0x85BC` | orientation and position, 3×4 `float` matrix, row-major: the position is at `0x85C8`, `0x85D8`, `0x85E8` |
+| `0x85FC`, `0x8614`, `0x8630`, `0x8634`, `0x8648`, `0x865C` | the six values copied into `RaceVehicleData` after race number and active flag; `0x8648` is multiplied by 60 into an `int` (inferred: engine speed in revolutions per second → RPM). What the other five are is not yet verified |
+| `0x9ED0` | handle passed to `0x158820` when the names of all karts are listed |
+
+## Engine-side vehicle state
+
+The physics state of a vehicle lives in the engine, not in the kart slots. The game module reads it through engine calls; for `RunTelemetry` (`0x11f7c0`):
+
+| Engine call | Engine function | Returns |
+| ----------- | --------------- | ------- |
+| 952 | `0x16f690` | four engine globals: `0x66BF7C`, `0x66BF58`, `0x66BF64`, and the frame counter `0x66BF54` |
+| 490 | `0x1dd600` | copies a vehicle's state into a 7,520-byte buffer (`0x1dc8a0`) |
+| 512 | `0x1de480` | more vehicle values |
+| 313, 315 | `0x1e5700`, `0x1e5770` | data from one of three objects of 24,928 bytes at `0x95AD88` (index `1`–`3`) |
+
+Vehicles are found by handle: `0x1e90b0` looks the handle up in the table at `0x95A090` (`0x1c0910`), and that entry again in a second table. A vehicle object is larger than 151 KB: `0x1dc8a0` reads up to offset `151,248`.
+
+## Unknowns
+
+- The meaning of most kart slot fields, and of the engine globals `0x66BF7C`, `0x66BF58`, `0x66BF64`.
+- The layout of the engine's vehicle object and of the 7,520-byte state buffer.
+- What the three objects at `0x95AD88` are.
+- What `0x66ECD0` means: the code switches between two time sources and two `Draw` states on it.
+- Game events other than those listed.
