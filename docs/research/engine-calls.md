@@ -48,11 +48,12 @@ Vehicles are addressed by a handle. The engine resolves it with `0x1e90b0`; most
 | -- | --------------- | --------- | ---- |
 | 479 | `0x1ce460` | `(out handle, …, name, …)`, 14 arguments | Creates a vehicle: allocates a 229,600-byte object and enters it in the handle table (`0x1e8fc0`). Called when a session builds its karts (`0x87260`, `0x8f2d0`) |
 | 480 | `0x1de140` | `(handle)` | Destroys a vehicle |
-| 482 | `0x1db110` | `(handle)` | Resets the vehicle's state (inferred) |
+| 481 | `0x1da1d0` | `(handle, float x, float z, float yaw, float y)` | Places the vehicle: clears its controls and motion, probes the ground at (x, z) from height y (`0x1e54f0`), and sets the matrix at object `0x24CC0` with the heading `yaw` in degrees. No game module caller; 482 calls it. See [Placing a vehicle](#placing-a-vehicle) |
+| 482 | `0x1db110` | `(handle, float x, float z, float yaw, float y)` | Resets more of the vehicle's state (inferred: engine and wheels), then calls 481 with the same pose. Called when a track screen or the setup screen opens (`0x1243d0`, `0x12c880`, `0xda5b0`) |
 | 484 | `0x1cdef0` | `(handle)` | Releases the vehicle's render and sound resources (inferred) |
-| 485 | `0x1dc5d0` | `(handle, out, …)` | Fills a 708-byte struct (inferred: the kart's setup) |
-| 489 | `0x1db790` | `(handle, …)` | Writes a state into the vehicle (`0x1db580`); paired with 490 (inferred: restores a saved state) |
-| 490 | `0x1dd600` | `(handle, a2, out)` | Copies the vehicle's state into a 7,520-byte buffer (`0x1dc8a0`). The most used kart call (18 sites), among them `RunTelemetry` |
+| 485 | `0x1dc5d0` | `(handle, out, …)` | Fills a 708-byte struct |
+| 489 | `0x1db790` | `(handle, setup)` | Writes a setup into the vehicle (`0x1db580`), in the layout 490 reads (inferred) |
+| 490 | `0x1dd600` | `(handle, a2, out)` | Copies the vehicle's setup into a 7,520-byte buffer (`0x1dc8a0`): names of the parts, tyre sets and the setup values, not its motion. The most used kart call (18 sites), among them `RunTelemetry`, which reads only its first `int` |
 | 491 | `0x1dd650` | `(handle, out float, flag)` | Reads one value, from one of two fields depending on a mode flag |
 | 494 | `0x1ddc60` | `(handle, float)` | Sets steering, clamped to −1…1 (object field `0x24D4C`); `+1` steers right (observed) |
 | 495 | `0x1ddcc0` | `(handle, float)` | Sets throttle, clamped to 0…1 (`0x24D50`) |
@@ -66,7 +67,7 @@ Vehicles are addressed by a handle. The engine resolves it with `0x1e90b0`; most
 | 512 | `0x1de480` | `(handle, out, index)` | Fills a 5,716-byte struct; index `0`–`2` (inferred: telemetry values) |
 | 513 | `0x1e0db0` | `(handle, slot 0–4, …)` | Sets one of five slots (inferred: tyres or wheels) |
 | 514 | `0x1e03e0` | 9 arguments | Reads a kart definition file: `chassis/id`, ballast, `engine/id`, tyre sets |
-| 524–528 | `0x1e04f0` … `0x1e0b90` | | Create, read, write, copy state (`0x1dc8a0`, as 490) and destroy, for a second pool of vehicles at `0x96C4C0` (inferred: vehicles not driven by the local simulation, such as replays or remote karts) |
+| 524–528 | `0x1e04f0` … `0x1e0b90` | | Create, read, write, copy the setup (`0x1dc8a0`, as 490) and destroy, for a second pool of vehicles at `0x96C4C0` (inferred: vehicles not driven by the local simulation, such as replays or remote karts) |
 | 529–534 | `0x21b4a0` … `0x21d2f0` | | A third kind of vehicle object, looked up with `0x1e91d0` |
 | 535–550 | `0x21d330` … `0x21f770` | | Load (`kart` type check) and free kart parts in five pools at `0x622DC8`–`0x622DF8` |
 | 553–555 | `0x1dfc20` … `0x1dfd50` | | Start, read (4,148 bytes) and query a recorder in the vehicle (inferred: data logging). No callers |
@@ -96,12 +97,46 @@ Fields known from `RunTelemetry`, which reads this struct with index `2` (see [p
 
 What the index (`0`–`2`) selects is not yet known; it goes to `0x1de3e0`.
 
+### Placing a vehicle
+
+The vehicle object holds its pose in a 3×4 `float` matrix at `0x24CC0`, rows 16 bytes apart: orientation in the first three columns, position in the fourth (`0x24CCC`, `0x24CDC`, `0x24CEC`). The y axis points up, so the track lies in the x–z plane. The 512 struct copies this matrix (at its offset `0x18`).
+
+Engine calls 481 and 482 take the pose as four `float` in the order x, z, yaw, y. The engine function receives them as `(handle, xmm1, xmm2, xmm3, stack)`. When a track screen opens, the game module computes the kart's start pose from track data (`0x146730`) and calls 482 (`0x1243d0`):
+
+- x and z from the start position;
+- yaw as `atan2` of the forward direction in degrees;
+- y, the start position's height.
+
+### Runtime check: placing the kart
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`). The method:
+
+- The test `.dlo` plugin from [Runtime check: overriding the controls](#runtime-check-overriding-the-controls) called into the plugin on engine call 494, so on the game's main thread, once per frame.
+- There the plugin read three keys and called the engine function behind 481 (`0x1da1d0`) directly:
+  - F5 saved the kart's pose: x, y, z from the matrix and yaw as `atan2(m[2], m[10])` in degrees.
+  - F6 placed the kart at its current pose.
+  - F7 placed it at the saved pose.
+- It logged the pose before and after each call, and every frame for 3 s after.
+
+The player drove alone on track, saved a pose, drove on about 10 m, teleported back, then reset the kart in place while it was moving.
+
+Observed:
+
+- Both calls returned `0`, and the kart was at the new pose in the same frame.
+- The yaw convention holds: the yaw read back matched the one passed to within 0.02°.
+- The kart did not land exactly on x and z: the matrix position was 0.51 m off, both times, along the kart's own forward axis (the third column). So 481 places a point of the kart that lies 0.51 m from the matrix origin (derived from the two calls; which point is not known).
+- y was set by the ground probe: the kart appeared a few centimetres above the passed height and settled within a few frames.
+- The motion was cleared: x and z stayed fixed for the first frames after each call.
+- Nothing moved the kart back. It stayed at the new pose and rolled on slowly from there; the session went on normally until `RunStop`.
+
+Not covered: sessions with other players, and whether an online server corrects the pose.
+
 ### Where the controls are set
 
 All calls to 494–511 come from one game module function, `0x91b20`, which handles game event 24. It does the following:
 
 - It takes the local player's slot (`0x67AD10`) and the vehicle handle at slot offset `0x4`.
-- It reads the vehicle's state (490) and the current input (input globals at `0x66DE80` onward, engine calls 714, 717, 718).
+- It reads the vehicle's setup (490) and the current input (input globals at `0x66DE80` onward, engine calls 714, 717, 718).
 - It sets each control once (494–511).
 
 The engine raises game event 24 from its network layer. Since `0x91b20` is the only place that sets the controls, this path must also run in sessions without other players (inferred):
@@ -191,7 +226,9 @@ Consequences (derived):
 
 ## Unknowns
 
-- What the 7,520-byte state buffer (490) contains, and the 512 struct beyond the fields above.
+- The layout of the 7,520-byte setup buffer (490), and the 512 struct beyond the fields above.
+- Whether a vehicle placed with 481 stays there in a session with other players, or the game server moves it back. Alone on track, it stays.
+- Which point of the kart 481 places, 0.51 m along its forward axis from the matrix origin.
 - Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
 - Ids 888–923, and most ids of the render, effects, UI and sound blocks.
 - The argument of game event 24, and the other network callbacks: which game events they raise and when.
