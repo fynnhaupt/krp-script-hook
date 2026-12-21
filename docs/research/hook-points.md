@@ -49,7 +49,13 @@ Observed:
 - The game ran normally through the trampoline: about 27,000 engine calls per second in the main menu, 1.9 million in 76 s.
 - Nothing overwrote the pointer between `Startup` and `Shutdown`. `Shutdown` ran when the window was closed and still found the trampoline.
 
-Covered: start, main menu, closing the game. Not covered: a session on track, and a game module reload; neither was triggered.
+A second run (same day, same plugin) covered driving on track:
+
+- One event (`EventInit` … `EventDeinit`) with one session (`RunInit` … `RunDeinit`) and two runs on track (`RunStart` … `RunStop`, twice), about 62 s in all.
+- At every one of these callbacks, at every 5 s check, and at `Shutdown`, the pointer was still the trampoline; nothing changed it.
+- On track the game made about 110,000–120,000 engine calls per second through the trampoline, against 14,000–32,000 in the menus, and ran normally.
+
+Covered: start, main menu, one event with one session and two runs on track, closing the game. Not covered: a second session, and a game module reload, which was not triggered.
 
 Consequence for the hook (derived): on a game module reload the engine unloads the plugin DLL while the pointer would still point into it, so `Shutdown` must restore the original pointer, and `Startup` sets it again after the reload.
 
@@ -61,7 +67,7 @@ Consequence for the hook (derived): on a game module reload the engine unloads t
 
 ## Unknowns
 
-- Whether the pointer stays during a session on track and across a game module reload at runtime (static analysis says yes).
+- Whether the pointer stays across a game module reload at runtime (static analysis says yes), and what triggers such a reload.
 - The meaning of most of the 953 engine calls.
 - How input reaches the game module, and what `.dli` plugins can do.
 - Whether the render path offers a better per-frame hook than `SwapBuffers`.
