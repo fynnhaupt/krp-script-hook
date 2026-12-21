@@ -17,8 +17,8 @@ Places where the hook could get control or watch the game, from the least to the
 The frame function `0x1aac80`, outside a dedicated server, in this order:
 
 1. Input update (`0x2f90a0`).
-2. Network tick (`0x2fb2b0`); in a session it raises game event 24, where the game module sets the local kart's controls.
-3. Physics: fixed 2 ms steps of world 3 (`0x1e8a30`), each followed by game event 4 (telemetry tick) per vehicle every 10 ms; see [engine-calls.md](engine-calls.md#physics-step).
+2. Network tick (`0x2fb2b0`). In a session the client raises game event 24, where the game module sets the local kart's controls, and then steps physics world 1, which holds the session's karts. Each physics step raises game event 4 (telemetry tick) per vehicle every 10 ms; see [engine-calls.md](engine-calls.md#physics-step).
+3. Physics world 3 (`0x1e8a30`), in fixed 2 ms steps.
 4. Game event 1, the game module's frame (`0x197cb0` → `0x11eed0`).
 5. Unless that returns non-zero: rendering (`0x2ebe10`, `0x16ebc0`, …) and the buffer swap `0x1ab100`, which calls `SwapBuffers` through `0x2bc3a0`.
 6. If the game module changed: plugin shutdown (`0x1aac60`) and game event 0 again.

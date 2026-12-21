@@ -21,7 +21,7 @@ They talk only through two narrow entry points:
 - The game module calls the engine dispatcher only through one-line wrappers at `0x159620`–`0x165110`, one per engine call: 744 wrappers, 714 of them with callers. What the ids do: [engine-calls.md](engine-calls.md). Example: `0x160770` is `return dispatch(512, a1, a2, a3)`.
 - The engine binds the game module in `0x197e10`: the module must report interface version `256` (`0x3bdf0`); it returns its ModID `"krp"` (`0x3be00`), data version `7681` (`0x3be10`), names and icon; then the engine hands it the engine dispatcher (`0x3bdd0` → `0x159620`, which stores it in `0x60BDB8`).
 
-Game events seen so far:
+The game events, where they come from, and the game module's screens: see [game-events.md](game-events.md). The main ones:
 
 | Event | Handler | Meaning |
 | ----- | ------- | ------- |
@@ -29,10 +29,8 @@ Game events seen so far:
 | 1 | `0x11eed0` | per-frame update, from the frame function `0x1aac80` |
 | 2 | `0x11f300` | called from the engine's shutdown `0x1aaeb0` |
 | 4 | `0x11f7c0` | telemetry tick: builds `RunTelemetry`'s data. Raised by the physics step for each vehicle every 10 ms of simulated time (see [engine-calls.md](engine-calls.md#physics-step)) |
-| 24 | `0x91b20` | sets the local kart's controls (engine calls 494–511); raised from the network client's tick inside the frame function, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) |
+| 24 | `0x91b20` | sets the local kart's controls (engine calls 494–511); raised from the game client's tick inside the frame function, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) |
 | 46 | `0x3b2d0` | per-frame update while `0x621B88` is set (inferred: dedicated server, since the window title then reads "Dedicated Server") |
-
-The other events are not yet mapped.
 
 ## Kart slots
 
@@ -75,6 +73,5 @@ Vehicles are found by handle: `0x1e90b0` looks the handle up in the table at `0x
 
 - The meaning of most kart slot fields.
 - The layout of the engine's vehicle object and of the 7,520-byte state buffer.
-- What physics worlds `1` and `2` are used for.
+- What the vehicle in physics world 3 is for.
 - What `0x66ECD0` means: the code switches between two time sources and two `Draw` states on it.
-- Game events other than those listed.

@@ -104,7 +104,7 @@ All calls to 494–511 come from one game module function, `0x91b20`, which hand
 - It reads the vehicle's state (490) and the current input (input globals at `0x66DE80` onward, engine calls 714, 717, 718).
 - It sets each control once (494–511).
 
-The engine raises game event 24 from its network layer. Since `0x91b20` is the only place that sets the controls, this path must also run in offline sessions (inferred):
+The engine raises game event 24 from its network layer. Since `0x91b20` is the only place that sets the controls, this path must also run in sessions without other players (inferred):
 
 1. The engine's frame function `0x1aac80` calls `0x2fb2b0`, which calls `0x302450` (inferred: the network client's tick).
 2. When that client's state is `7` (inferred: in a session), `0x302450` calls its callback with `19`.
@@ -162,21 +162,32 @@ Observed:
 | 690, 693, 694, 700 | `0x2f3d30`, `0x2f4dd0`, `0x2f4ee0`, `0x2f3cd0` | | Controllers: data of controller `n` (1,920 bytes each), one axis, one button, number of controllers (inferred) |
 | 703, 704 | `0x2f9630`, `0x2f9610` | `(key 0–255)` | Key state from two 256-byte tables (inferred: down, and pressed this frame) |
 | 705, 712 | `0x2f9710`, `0x2f9760` | | Mouse position and buttons; mouse movement (inferred) |
-| 823 | `0x2fe4c0` | | Starts the network game client and registers the game module's callback `0x16f970` (see above) |
-| 767 | `0x30a110` | | Online session setup (inferred); the case also registers the callback `0x16f6f0` (at `0x18ee29`), which raises game events 5–23 |
+| 823 | `0x2fe4c0` | | Starts the game client and registers the client callback `0x16f970`, which raises game events 24–44 (see [game-events.md](game-events.md)) |
+| 767 | `0x30a110` | | Starts the game server (inferred); the case also registers the server callback `0x16f6f0` (at `0x18ee29`), which raises game events 5–23 |
 
 ## Physics step
 
 - Engine init (`0x1a8e00`) sets up physics with `0x1e36b0(2, 0x16f600)`: a fixed step of 2 ms (`0x622D18`), so 500 steps per second of simulated time, and a callback.
 - There are three physics worlds of 24,928 bytes at `0x95A0A0` (index `1`–`3`). Each holds pools of vehicles of the engine's vehicle types; karts are one of them.
-- The frame function steps world `3` with the elapsed milliseconds (`0x1e8a30`). It runs as many 2 ms steps as fit and carries the rest over to the next frame (`0x621B60`).
+- `0x1e8a30(world, ms)` steps one world: as many 2 ms steps as fit in `ms`, and returns the rest, which the caller carries over.
+- Each world is stepped from a different place:
+
+| World | Stepped by | Holds |
+| ----- | ---------- | ----- |
+| 1 | the game client, in its network tick (client callback indices `20` and `21`, see [game-events.md](game-events.md#sources-of-game-events)) | the session's karts: game event 34 creates them here (engine call 479 with world `1`), and their handles are in the kart slots |
+| 2 | the game server (server callback index `13`) | inferred: the server's copy of the session |
+| 3 | the frame function, with the elapsed milliseconds; the rest is kept in `0x621B60` | one vehicle that game event 34 creates (handle in `0x66D14C`); what it is for is not known |
+
+- In a session the client's tick (`0x302450`), once per frame, does three things in this order:
+  1. It raises game event 24, which sets the controls.
+  2. For every 30 ms of network time that has passed, it steps world 1 by 30 ms (callback index `20`) and raises game event 25.
+  3. It steps world 1 by the remaining time (callback index `21`), so world 1 keeps up with real time.
 - After each step, the engine checks every vehicle of the world. When the vehicle's simulated time has passed another 10 ms, it calls the callback `0x16f600(world, 0, vehicle handle, time in 10 ms units)`. The callback stores these four values (they are what engine call 952 returns) and raises game event 4, the telemetry tick.
 
 Consequences (derived):
 
 - Game event 4 runs per vehicle at 100 Hz of simulated time. `RunTelemetry`'s divisors (2, 5, 10) then give 50, 20 or 10 Hz.
-- Game event 24, which sets the controls, runs once per frame, before that frame's physics steps. A control set there holds for every 2 ms step of the frame.
-- What worlds `1` and `2` are used for is not known.
+- Game event 24, which sets the controls, runs once per frame, right before world 1 is stepped. A control set there holds for every 2 ms step of that frame.
 
 ## Unknowns
 
