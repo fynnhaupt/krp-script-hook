@@ -18,7 +18,7 @@ They talk only through two narrow entry points:
 | Game module → engine | function pointer `0x60BDB8`, set to the engine dispatcher `0x16fd90` | `int dispatch(int id, ...)`: a switch with 953 cases (ids `0`–`952`) that reads its arguments with `va_arg` and calls one engine function each |
 | Engine → game module | `0x3beb0` | `int event(int id, int a, int b)`: a switch over game events `0`–`48` |
 
-- The game module calls the engine dispatcher only through one-line wrappers at `0x159620`–`0x165110`, one per engine call (682 distinct ids are used). Example: `0x160770` is `return dispatch(512, a1, a2, a3)`.
+- The game module calls the engine dispatcher only through one-line wrappers at `0x159620`–`0x165110`, one per engine call: 744 wrappers, 714 of them with callers. What the ids do: [engine-calls.md](engine-calls.md). Example: `0x160770` is `return dispatch(512, a1, a2, a3)`.
 - The engine binds the game module in `0x197e10`: the module must report interface version `256` (`0x3bdf0`); it returns its ModID `"krp"` (`0x3be00`), data version `7681` (`0x3be10`), names and icon; then the engine hands it the engine dispatcher (`0x3bdd0` → `0x159620`, which stores it in `0x60BDB8`).
 
 Game events seen so far:
@@ -28,7 +28,8 @@ Game events seen so far:
 | 0 | `0x11d400` | init of the game module (reads `core` settings, loads plugins) |
 | 1 | `0x11eed0` | per-frame update, from the frame function `0x1aac80` |
 | 2 | `0x11f300` | called from the engine's shutdown `0x1aaeb0` |
-| 4 | `0x11f7c0` | telemetry tick: builds `RunTelemetry`'s data |
+| 4 | `0x11f7c0` | telemetry tick: builds `RunTelemetry`'s data. Raised by the physics step for each vehicle every 10 ms of simulated time (see [engine-calls.md](engine-calls.md#physics-step)) |
+| 24 | `0x91b20` | sets the local kart's controls (engine calls 494–511); raised from the network client's tick inside the frame function, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) |
 | 46 | `0x3b2d0` | per-frame update while `0x621B88` is set (inferred: dedicated server, since the window title then reads "Dedicated Server") |
 
 The other events are not yet mapped.
@@ -47,9 +48,10 @@ Fields observed in `0xf7390`, where the game module builds `RaceTrackPosition` a
 | Offset | Content |
 | ------ | ------- |
 | `0x0000` | slot in use (`int`, non-zero) |
+| `0x0004` | handle of the kart's engine vehicle (engine calls 490, 494, …; read in `0x91b20`) |
 | `0x000C` | race number (`int`) |
 | `0x0194` | state (`int`), compared with `1` |
-| `0x8588` | handle passed to engine calls (`0x15fa60`, `0x15fa90`) |
+| `0x8588` | index of the kart's camera set, passed to engine calls 396 and 397 (`0x15fa60`, `0x15fa90`) |
 | `0x8590` | flag, checked only while `0x66ECD0` is set |
 | `0x85B8` | on track / active (`int`); karts with `0` are left out of `RaceTrackPosition` |
 | `0x85BC` | orientation and position, 3×4 `float` matrix, row-major: the position is at `0x85C8`, `0x85D8`, `0x85E8` |
@@ -62,17 +64,17 @@ The physics state of a vehicle lives in the engine, not in the kart slots. The g
 
 | Engine call | Engine function | Returns |
 | ----------- | --------------- | ------- |
-| 952 | `0x16f690` | four engine globals: `0x66BF7C`, `0x66BF58`, `0x66BF64`, and the frame counter `0x66BF54` |
+| 952 | `0x16f690` | the four values of the current telemetry tick: physics world (`0x66BF7C`), `0` (`0x66BF58`), vehicle handle (`0x66BF64`), and the vehicle's simulated time in 10 ms units (`0x66BF54`) |
 | 490 | `0x1dd600` | copies a vehicle's state into a 7,520-byte buffer (`0x1dc8a0`) |
-| 512 | `0x1de480` | more vehicle values |
-| 313, 315 | `0x1e5700`, `0x1e5770` | data from one of three objects of 24,928 bytes at `0x95AD88` (index `1`–`3`) |
+| 512 | `0x1de480` | fills a 5,716-byte struct; almost all of `RunTelemetry` comes from it (see [engine-calls.md](engine-calls.md#the-512-struct)) |
+| 313, 315 | `0x1e5700`, `0x1e5770` | data from the track part of one of the three physics worlds (index `1`–`3`; worlds of 24,928 bytes at `0x95A0A0`, track part at world offset `0xCE8`) |
 
 Vehicles are found by handle: `0x1e90b0` looks the handle up in the table at `0x95A090` (`0x1c0910`), and that entry again in a second table. A vehicle object is larger than 151 KB: `0x1dc8a0` reads up to offset `151,248`.
 
 ## Unknowns
 
-- The meaning of most kart slot fields, and of the engine globals `0x66BF7C`, `0x66BF58`, `0x66BF64`.
+- The meaning of most kart slot fields.
 - The layout of the engine's vehicle object and of the 7,520-byte state buffer.
-- What the three objects at `0x95AD88` are.
+- What physics worlds `1` and `2` are used for.
 - What `0x66ECD0` means: the code switches between two time sources and two `Draw` states on it.
 - Game events other than those listed.

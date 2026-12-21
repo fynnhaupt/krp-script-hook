@@ -17,10 +17,11 @@ Places where the hook could get control or watch the game, from the least to the
 The frame function `0x1aac80`, outside a dedicated server, in this order:
 
 1. Input update (`0x2f90a0`).
-2. Physics or simulation step (`0x1e8a30`, inferred).
-3. Game event 1, the game module's frame (`0x197cb0` → `0x11eed0`).
-4. Unless that returns non-zero: rendering (`0x2ebe10`, `0x16ebc0`, …) and the buffer swap `0x1ab100`, which calls `SwapBuffers` through `0x2bc3a0`.
-5. If the game module changed: plugin shutdown (`0x1aac60`) and game event 0 again.
+2. Network tick (`0x2fb2b0`); in a session it raises game event 24, where the game module sets the local kart's controls.
+3. Physics: fixed 2 ms steps of world 3 (`0x1e8a30`), each followed by game event 4 (telemetry tick) per vehicle every 10 ms; see [engine-calls.md](engine-calls.md#physics-step).
+4. Game event 1, the game module's frame (`0x197cb0` → `0x11eed0`).
+5. Unless that returns non-zero: rendering (`0x2ebe10`, `0x16ebc0`, …) and the buffer swap `0x1ab100`, which calls `SwapBuffers` through `0x2bc3a0`.
+6. If the game module changed: plugin shutdown (`0x1aac60`) and game event 0 again.
 
 ## Candidates
 
@@ -30,8 +31,10 @@ The frame function `0x1aac80`, outside a dedicated server, in this order:
 | Engine dispatcher pointer `0x60BDB8` | Replace the pointer (in `.data`, writable) with a function that forwards to `0x16fd90` | Every call from the game module to the engine, with its id and arguments: physics queries, rendering, sound, plugin calls | One pointer write, no code patching. The forwarder must pass the variable arguments on unchanged. Tried at runtime: see [Engine dispatcher pointer](#engine-dispatcher-pointer) |
 | Game event entry `0x3beb0` | Detour the function | Every engine → game module event (init, frame, telemetry tick, …) | Needs a code patch (inline hook) |
 | Engine functions behind engine dispatcher cases | Detour the function a case calls | One engine feature, also when the engine calls it itself | Needs a code patch; addresses change with each game update |
+| Kart controls through the engine dispatcher pointer | In the forwarder, change the `float` of engine calls 494–498 (steer, throttle, brake, front brake, clutch) and drop or add 499/500 (shift) | Drive the local kart from a script, without touching device input | No code patch beyond the pointer. All these calls come from game event 24 (`0x91b20`), once per frame; see [engine-calls.md](engine-calls.md#where-the-controls-are-set). Tried at runtime: the kart reacts within one frame, see [engine-calls.md](engine-calls.md#runtime-check-overriding-the-controls) |
 | `SwapBuffers` (`GDI32`) | Import or inline hook, or detour `0x2bc3a0` | A per-frame point with the OpenGL context current, for an overlay | OpenGL 4.6 context (from `e3dlog.txt`) |
-| Input | Detour `0x2f90a0`, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | Not analyzed yet. The engine also loads `.dli` input plugins (`0x2f2bf0`), which may be a supported route |
+| Input plugin `.dli` | Put a second DLL in `plugins` as a `.dli` (exports in [plugin-interface.md](plugin-interface.md#input-plugins-dli)) | A virtual game controller: axes, sliders, 32 buttons, two POV hats, rumble | Supported by the game, which ships `xinput64.dli`. The player has to bind the controller in the controls menu. Not tried |
+| Input | Detour `0x2f90a0`, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | Not analyzed in depth; `0x2f90a0` also polls the `.dli` plugins (`0x2f1b90`) |
 
 ## Engine dispatcher pointer
 
@@ -68,6 +71,5 @@ Consequence for the hook (derived): on a game module reload the engine unloads t
 ## Unknowns
 
 - Whether the pointer stays across a game module reload at runtime (static analysis says yes), and what triggers such a reload.
-- The meaning of most of the 953 engine calls.
-- How input reaches the game module, and what `.dli` plugins can do.
+- The meaning of most engine calls outside the kart, input and system blocks (see [engine-calls.md](engine-calls.md)).
 - Whether the render path offers a better per-frame hook than `SwapBuffers`.
