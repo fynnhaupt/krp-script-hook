@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera), [Runtime check: chat](#runtime-check-chat)).
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera), [Runtime check: chat](#runtime-check-chat), [Runtime check: playing a sound](#runtime-check-playing-a-sound)).
 
 What the ids of the engine dispatcher (`0x16fd90`, see [game-state.md](game-state.md)) do. The engine is used as an API here: this maps the calls the game module makes, not the engine's internals.
 
@@ -281,6 +281,74 @@ Observed:
 
 This matches the code: the sender's client shows its own message itself, so it is not sent back. Whether the server got the message was not checked; that needs a second player or a dedicated server, whose console shows every chat message (`> %s (%s):`, game event 16).
 
+## Sound (651–686)
+
+The engine wraps OpenAL in buffers, which hold samples, and sources, which play a buffer. Both are addressed by handles. Most calls return `1` for an unknown handle and `0` on success.
+
+### Buffers
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 666 | `0x2ea4c0` | `(count, out handles)` | Creates buffers |
+| 667 | `0x2ea550` | `(count, handles)` | Deletes buffers; stops the sources that use them |
+| 668 | `0x2ec210` | `(file, buffer, flags)` | Loads a WAV file (`RIFF`, `fmt `, `data`; PCM, 8 or 16 bit, mono or stereo) into a buffer |
+| 669, 671, 670 | `0x2ec2d0`, `0x2ec410`, `0x2ec3c0` | | Load a WAV file into memory once; fill a buffer from it with `flags`; free it |
+
+The `flags` of a buffer:
+
+- Bit 0: the sound plays at its set gain wherever the listener is (`0x2e9d20`).
+- Bit 1: 653 starts the sound at once. Without it, the sound starts at the next sound update (inferred from `0x2eaab0`; the runtime check heard no difference).
+
+The game module loads 63 of its sounds with `0` and 4 with `1` (runtime check).
+
+### Sources
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 664 | `0x2ea880` | `(count, out handles)` | Creates sources (96 bytes each) |
+| 665 | `0x2ea990` | `(count, handles)` | Deletes sources |
+| 658 | `0x2eaa50` | `(source, buffer)` | Sets the buffer |
+| 653 | `0x2eaab0` | `(source)` | Plays |
+| 663 | `0x2eabe0` | `(source)` | Stops |
+| 662 | `0x2eac80` | `(source)` | Returns `1` while the source is playing |
+| 654 | `0x2ead30` | `(source, gain)` | Gain |
+| 655 | `0x2eac40` | `(source, loop)` | Loops when non-zero |
+| 659 | `0x2eae30` | `(source, value)` | A `float` at source offset `0x3C` (inferred: pitch) |
+| 660, 661 | `0x2ead70`, `0x2eadd0` | `(source, x, y, z)` | Position; velocity (inferred) |
+| 656, 657 | `0x2eacb0`, `0x2eacf0` | `(source, value)` | Reference distance and rolloff factor |
+
+Without bit 0, a source's gain falls off with distance like OpenAL's clamped inverse distance model: `gain × ref / (ref + rolloff × (max(d, ref) − ref))` (`0x2e9d20`).
+
+OpenAL has only a limited number of voices. The sound update (`0x2ebe10`, from the frame function) sorts the sources by their current gain and gives the voices to the loudest. A source that is not looped and has finished is marked stopped.
+
+### Listener
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 672 | `0x2ea440` | `(x, y, z)` | Listener position |
+| 673 | `0x2ea480` | `(4 floats, 2 ints)` | Listener orientation (inferred) |
+| 674 | `0x2ea460` | `(x, y, z)` | Listener velocity (inferred) |
+
+All three come from `0x7d3f0(camera matrix)`, which the `mtrack` (`0x121100`) and `replay` (`0xf7390`) screens call with the same matrix they send with 177 (see [Camera](#camera)). So the listener is at the camera. A script that replaces the camera through 177 does not move the listener; it would have to replace 672 and 673 as well (derived).
+
+Ids 675–679 handle groups of sources loaded from a file (inferred: a vehicle's engine sounds). Ids 681–686 are a second player, used only by the game module's frame (`0x11eed0`), which has not been decoded.
+
+### Runtime check: playing a sound
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). The method:
+
+- A test `.dlo` plugin replaced the engine dispatcher pointer with a trampoline.
+- On every 256th engine call, on F6 or F7, it called the original dispatcher with 666, 668, 664, 658, 654 (gain `1.0`) and 653. It loaded a 0.5 s, 880 Hz, 16-bit mono WAV file from an absolute path, with `flags` `1` (F6) or `3` (F7).
+- It logged the results and the playing state (662) for 2 s.
+
+Observed:
+
+- Every call returned `0`. The handles counted up from buffer `74` and source `131`, after the game's own.
+- The player heard the tone each time. F6 and F7 sounded the same.
+- 662 returned `1` right after 653 and `0` about 0.5–0.75 s later, once the tone had ended.
+
+So a script can play its own WAV file through the engine, from any path. The plugin did not delete its buffers and sources; a script should do so with 665 and 667.
+
 ## Other calls worth knowing
 
 | Id | Engine function | Arguments | Does |
@@ -340,6 +408,7 @@ Consequences (derived):
 - Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
 - Ids 888–923, and most ids of the render, effects, UI and sound blocks.
 - The argument of game event 24, and the other network callbacks: which game events they raise and when.
+- What bit 1 of a buffer's flags changes, and the second sound player (681–686).
 - Whether a message sent with 822 reaches the server and the other players, and what the `flag` of 841 means.
 - How `0x1c300` computes the on-track camera, and what the player's camera choice changes in it.
 - Whether the engine smooths throttle and brake on their way up, as it does on the way down to idle.
