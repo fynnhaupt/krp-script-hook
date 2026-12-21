@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime; no hook below has been tried.
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and one runtime check where marked. Hooks not marked as tried have not been tried.
 
 Places where the hook could get control or watch the game, from the least to the most invasive. Terms and addresses as in [plugin-interface.md](plugin-interface.md) and [game-state.md](game-state.md).
 
@@ -27,23 +27,41 @@ The frame function `0x1aac80`, outside a dedicated server, in this order:
 | Hook point | How | Gives | Notes |
 | ---------- | --- | ----- | ----- |
 | Plugin `.dlo` | Put the hook's DLL in `plugins` as a `.dlo` with the exports from [plugin-interface.md](plugin-interface.md) | Load into the process without injection; all plugin callbacks; drawing quads and text through `Draw` | Supported by the game; `Startup` runs inside game event 0, after the engine has bound the game module |
-| Engine dispatcher pointer `0x60BDB8` | Replace the pointer (in `.data`, writable) with a function that forwards to `0x16fd90` | Every call from the game module to the engine, with its id and arguments: physics queries, rendering, sound, plugin calls | One pointer write, no code patching. The forwarder must pass the variable arguments on unchanged. Setting it from `Startup` works if the pointer is not reset later (it is set in `0x159620`, called from the binding in `0x197e10`) |
+| Engine dispatcher pointer `0x60BDB8` | Replace the pointer (in `.data`, writable) with a function that forwards to `0x16fd90` | Every call from the game module to the engine, with its id and arguments: physics queries, rendering, sound, plugin calls | One pointer write, no code patching. The forwarder must pass the variable arguments on unchanged. Tried at runtime: see [Engine dispatcher pointer](#engine-dispatcher-pointer) |
 | Game event entry `0x3beb0` | Detour the function | Every engine → game module event (init, frame, telemetry tick, …) | Needs a code patch (inline hook) |
 | Engine functions behind engine dispatcher cases | Detour the function a case calls | One engine feature, also when the engine calls it itself | Needs a code patch; addresses change with each game update |
 | `SwapBuffers` (`GDI32`) | Import or inline hook, or detour `0x2bc3a0` | A per-frame point with the OpenGL context current, for an overlay | OpenGL 4.6 context (from `e3dlog.txt`) |
 | Input | Detour `0x2f90a0`, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | Not analyzed yet. The engine also loads `.dli` input plugins (`0x2f2bf0`), which may be a supported route |
 
+## Engine dispatcher pointer
+
+Statically, one instruction writes `0x60BDB8`: `0x15962a` in `0x159620`. It runs only when the engine binds the game module (`0x197e10`), which engine init `0x1a8e00` does once, from `WinMain`, before it sends game event 0 (`0x1a9540`) and so before plugins load. A game module reload in the frame function `0x1aac80` sends game event 0 again (`0x1aae71`) but does not bind again: the pointer stays, while plugins are shut down, unloaded and loaded again.
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). A test `.dlo` plugin did the following:
+
+- In `Startup`, it read the pointer, then replaced it with a trampoline that counts the call and jumps to the original value with registers and stack untouched.
+- A thread checked the pointer every 50 ms.
+- In `Shutdown`, it restored the original pointer.
+
+Observed:
+
+- At `Startup`, the image base was `0x140000000` and the pointer held `0x14016fd90`, matching the RVAs `0x60BDB8` and `0x16fd90` from the unpacked executable.
+- The game ran normally through the trampoline: about 27,000 engine calls per second in the main menu, 1.9 million in 76 s.
+- Nothing overwrote the pointer between `Startup` and `Shutdown`. `Shutdown` ran when the window was closed and still found the trampoline.
+
+Covered: start, main menu, closing the game. Not covered: a session on track, and a game module reload; neither was triggered.
+
+Consequence for the hook (derived): on a game module reload the engine unloads the plugin DLL while the pointer would still point into it, so `Shutdown` must restore the original pointer, and `Startup` sets it again after the reload.
+
 ## Suggested route
 
-Inferred from the above; not yet tried:
-
 1. Load as a `.dlo` plugin. This is the supported route and gives all plugin callbacks.
-2. In `Startup`, replace the pointer at `0x60BDB8`. This lets the hook see and change any game module → engine call, so scripts are not limited to the plugin API.
-3. Add inline hooks (game event entry, `SwapBuffers`, input) only for what neither route covers.
+2. In `Startup`, replace the pointer at `0x60BDB8`; restore it in `Shutdown`. This lets the hook see and change any game module → engine call, so scripts are not limited to the plugin API. Tried at runtime, see above.
+3. Add inline hooks (game event entry, `SwapBuffers`, input) only for what neither route covers. Not yet tried.
 
 ## Unknowns
 
-- Whether anything resets `0x60BDB8` after `Startup` (for example on a game module reload, which also reloads plugins).
+- Whether the pointer stays during a session on track and across a game module reload at runtime (static analysis says yes).
 - The meaning of most of the 953 engine calls.
 - How input reaches the game module, and what `.dli` plugins can do.
 - Whether the render path offers a better per-frame hook than `SwapBuffers`.
