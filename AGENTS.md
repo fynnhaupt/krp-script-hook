@@ -20,7 +20,7 @@ Cargo workspace, Rust stable, Windows (Kart Racing Pro runs only there).
 - `docs/` — conventions, and later the glossary and decisions
 - `.agents/skills/` — the workflow skills from `fynnhaupt/skills`, mirrored in `.claude/skills/`; `skills-lock.json` pins them. Update both folders together
 - `.github/workflows/check.yaml` — the Check workflow: rustfmt on Linux, Clippy and the tests on Windows, on every PR
-- `.github/workflows/deploy.yaml` — the Deploy workflow, on every push to `main`: `knope release` creates a GitHub release for every crate version without a tag (the hook's with `krp_script_hook.dll`, built on Windows), the SDK is published to crates.io (environment `Deploy`: `CARGO_SECRET` for the first publish, trusted publishing after) if its version isn't there, and while change files wait, `knope prepare-release` opens or updates the release PR `chore/prepare-releases`
+- `.github/workflows/deploy.yaml` — the Deploy workflow, on every push to `main`: `knope release` creates a GitHub release for every crate version without a tag (the hook's with `krp_script_hook.dll`, built on Windows), the SDK is published to crates.io (environment `Deploy`: `CRATES_SECRET` for the first publish, trusted publishing after) if its version isn't there, and while change files wait, `knope prepare-release` opens or updates the release PR `chore/prepare-releases`
 - `.github/workflows/audit.yaml` — the Audit workflow: `cargo audit` on every push to `main` and daily
 - `.github/workflows/agent.yaml` — the Agent workflow: runs `/to-pr` on ready tasks, `/rework-pr` on PRs labelled `status: rework-needed`, and `/cleanup` after a merge
 

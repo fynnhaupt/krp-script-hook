@@ -5,7 +5,7 @@ name: Deploy
 #   the hook with its DLL attached; the SDK is also published to crates.io if its version is not there yet
 # - opens or updates the release PR (chore/prepare-releases) while change files wait in .changeset/
 #
-# Publishing to crates.io: the first publish uses the Deploy environment's secret CARGO_SECRET,
+# Publishing to crates.io: the first publish uses the Deploy environment's secret CRATES_SECRET,
 # every later one trusted publishing (configure it on crates.io for this repository,
 # workflow deploy.yaml and environment Deploy).
 
@@ -102,7 +102,7 @@ jobs:
       - if: steps.sdk.outputs.publish == 'true'
         run: cargo publish -p krp-script-hook-sdk
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.sdk.outputs.first == 'true' && secrets.CARGO_SECRET || steps.crates-io-auth.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.sdk.outputs.first == 'true' && secrets.CRATES_SECRET || steps.crates-io-auth.outputs.token }}
 
       - if: hashFiles('.changeset/*.md') != ''
         run: knope prepare-release
