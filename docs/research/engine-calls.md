@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera)).
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera), [Runtime check: chat](#runtime-check-chat)).
 
 What the ids of the engine dispatcher (`0x16fd90`, see [game-state.md](game-state.md)) do. The engine is used as an API here: this maps the calls the game module makes, not the engine's internals.
 
@@ -226,6 +226,61 @@ Observed:
 
 So a camera sent with 177 and 176 is the one the engine draws, both on track and in a replay.
 
+## Chat
+
+The game module keeps the chat history itself. The engine only carries messages over the network.
+
+### Chat history
+
+The history is a ring buffer of 100 entries of 264 bytes at `0x6745A0`:
+
+| Offset | Type | Field |
+| ------ | ---- | ----- |
+| `0x0` | `char[100]` | Name in front of the text; empty for none |
+| `0x64` | `char[152]` | Text |
+| `0xFC` | `u32` | Colour, RGBA bytes as in [plugin-interface.md](plugin-interface.md#draw); alpha is always set to `0xFF` |
+| `0x100` | `int` | Game time in ms when added (`0x66C824`) |
+| `0x104` | `u32` | Serial number, counting from `1` (`0x67B8E8` holds the last one) |
+
+- `0x67ACCC` is the number of entries, up to 100.
+- `0x67B8D8` is the oldest entry once the buffer is full.
+- Joining a server clears the history (`0x87260`).
+
+`0x7e880(name, text, colour)` adds an entry, and every chat line the player sees goes through it. The `mtrack` screen (`0x125380`) shows the newest three lines for 5 s each (`ID_CHAT1`–`ID_CHAT3`).
+
+### Sending and receiving
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 822 | `0x2ffb50` | `(text, to)` | Queues a chat message (network message `29`) for the server: to everyone with `to` `-1`, otherwise to race number `to` |
+| 841 | in the case (`0x1927cb`) | `(message, out from, out flag, out text)` | Reads a received chat message. `from` is a race number, or `-1` for the server |
+
+- **Sending.** What the player types goes to `0x7dbf0`. It adds the line to the player's own history first, with the player's name (`0x67ACE8`) and colour (`0x67AD1C`). Then it handles the text:
+  - A text starting with `!` is a server command: `start practice` … `start final`, `eject`, `kick`, `black`, `track reset`, `yes`, `no`.
+  - A text starting with `@` followed by a race number is sent to that race number.
+  - Any other text is sent to everyone with 822.
+  - When the server has disabled chat (`chat_disabled`), it sends nothing.
+- **Receiving.** Game event 29 (`0x8e2d0` → `0x7e9b0`) gets the message with 841 and adds it to the history:
+  - From the server, with no name: red (`0xFF`), or light red (`0x7F7FFF`) when `flag` is set.
+  - From a player: the player's name and colour, from the player list at `0x672CA0` (100 entries of 64 bytes: `+0x0` in use, `+0x4` race number, `+0x8` name, `+0x3C` colour). When `flag` is set, the name is shown in brackets and grey (`0x7F7F7F`). What `flag` means is not known.
+
+### Runtime check: chat
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). The method:
+
+- The player hosted a server and was alone on it.
+- A test `.dlo` plugin replaced the engine dispatcher pointer with a trampoline. On every 256th engine call it did three things:
+  - It logged new history entries.
+  - On F6 it called `0x7e880("Script", text, 0x00FF00)`.
+  - On F7 it sent a message to everyone with 822, through the original dispatcher.
+
+Observed:
+
+- F6 returned `0` and the line appeared in the chat, in green. The history got entry `#1` with colour `0xFF00FF00` and the game time.
+- F7 returned `0` each time (7 times), but no message came back: no 841 call and no new history entry.
+
+This matches the code: the sender's client shows its own message itself, so it is not sent back. Whether the server got the message was not checked; that needs a second player or a dedicated server, whose console shows every chat message (`> %s (%s):`, game event 16).
+
 ## Other calls worth knowing
 
 | Id | Engine function | Arguments | Does |
@@ -285,5 +340,6 @@ Consequences (derived):
 - Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
 - Ids 888–923, and most ids of the render, effects, UI and sound blocks.
 - The argument of game event 24, and the other network callbacks: which game events they raise and when.
+- Whether a message sent with 822 reaches the server and the other players, and what the `flag` of 841 means.
 - How `0x1c300` computes the on-track camera, and what the player's camera choice changes in it.
 - Whether the engine smooths throttle and brake on their way up, as it does on the way down to idle.

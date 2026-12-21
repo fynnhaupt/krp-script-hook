@@ -51,7 +51,7 @@ Meanings are read from what the handler does and from the strings it uses. Those
 | 25 | `0x93290` | Client: tick, every 30 ms of network time, after world 1 has been stepped; issues `RaceClassification` |
 | 26 | `0x8e2b0` | Client |
 | 27, 28, 36 | `0x8e3c0`, `0x8e410`, `0x8e460` | Client: loads an entry's kart files (`karts\…`, `chassis\…`, `engines\…`, `tyres\…`) |
-| 29–33, 37, 38 | `0x8e2d0` … `0x8e540` | Client: server messages shown to the player: polls, shared setups, disconnects, ejections, bans, ping warnings (`CC_…` strings) |
+| 29–33, 37, 38 | `0x8e2d0` … `0x8e540` | Client: messages shown to the player: chat (29, see [engine-calls.md](engine-calls.md#chat)), polls, shared setups, disconnects, ejections, bans, ping warnings (`CC_…` strings) |
 | 34 | `0x8f2d0` | Client: session start. Creates the karts in physics world 1 (engine call 479) and one vehicle in world 3, and sends `EventInit` and `RaceAddEntry` |
 | 35, 40, 41 | `0x91370`, `0x91390`, `0x913e0` | Client |
 | 39 | `0x84230` | Client: back to the kart selection (`home/bike_choose`) |
