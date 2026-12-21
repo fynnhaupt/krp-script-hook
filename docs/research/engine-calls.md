@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and one runtime check where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls)).
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays), and runtime checks where marked ([Runtime check: overriding the controls](#runtime-check-overriding-the-controls), [Runtime check: overriding the camera](#runtime-check-overriding-the-camera)).
 
 What the ids of the engine dispatcher (`0x16fd90`, see [game-state.md](game-state.md)) do. The engine is used as an API here: this maps the calls the game module makes, not the engine's internals.
 
@@ -173,6 +173,59 @@ Observed:
 - One frame took 179 ms, against a median of 6 ms. It came right as F10 was pressed. F10 is the Windows menu key, so this is likely the window's menu handling and not the hook (inferred).
 
 
+## Camera
+
+The engine draws a view with a camera that the game module hands it each frame. The game module computes that camera itself.
+
+### Views (176–179)
+
+The ids lie in the effects block of the table above, but they set up what the scene is drawn from.
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 178 | `0x2a7d00` | `(out view)` | Takes a free slot of 12 and returns its number, `1`–`12` (inferred: creates a view) |
+| 179 | `0x2a7dc0` | `(view)` | Frees the slot (inferred) |
+| 177 | `0x2a7e40` | `(view, camera)` | Copies 16 `float`s from `camera` into the slot: the camera matrix |
+| 176 | `0x2a7e10` | `(view, fov)` | Stores the field of view in degrees, a `float` (as `double`, see [How the map was made](#how-the-map-was-made)) |
+
+The slots are 228 bytes each, at `0x96E980`: `+0x0` in use, `+0x4` field of view, `+0x60` camera matrix. The function `0x2a57e0` attaches a slot to something else by pointer (inferred: to a render pass).
+
+The camera matrix has the same layout as the kart's (see [Karts](#karts-479556)): three rows of rotation and position, the position in elements 3, 7 and 11, and a last row of `0 0 0 1`. `y` is up.
+
+### Where the camera comes from
+
+- **On track**, the frame function of the `mtrack` screen (`0x121100`) does the following once per frame:
+  1. It computes the camera with `0x1c300(slot + 0x85A4, …, out)`, from the local player's slot.
+  2. It sends the matrix at `out` with 177 and the `float` right after it, at `out + 0x40`, with 176. Both go to the view in `0x572364`.
+  3. It keeps a copy of the matrix at `0x66C838`.
+- **In a replay**, the frame function of the `replay` screen (`0xf7390`) gets the camera from engine call 393 and sends it with 177 and 176 to the view in `0x568284`.
+- The other callers of 177 and 176 (`0x115c60`, `0x125380`, `0xb8300`, and 176 alone in `0x115390`, `0x1243d0`, `0x12c880`, `0xb8cb0`) are not yet decoded.
+
+Camera sets (392–403) hold the cameras that a kart and a track define:
+
+- 398 (`0x167bf0`) attaches a pose to a set: the set from slot offset `0x8588`, a mode, the slot's pose (`0x85BC`) and more. It stores them in a table at `0x60BF60` with 349 `float`s per set.
+- 393 (`0x169770`) computes a camera: `(camera, set, out)`. Camera `0` is the nearest track camera, `1`…`N` the track's cameras (list at `0x60BF50`, count at `0x60BF58`), and after them the set's onboard cameras. `out` gets the matrix, the field of view at `+0x40` and a vector at `+0x44` whose meaning is not known.
+
+### Runtime check: overriding the camera
+
+Runtime check (2026-12-21, `release14`; Steam's `kart.exe`, not the unpacked executable). The method:
+
+- A test `.dlo` plugin replaced the engine dispatcher pointer with a trampoline, as in [Runtime check: overriding the controls](#runtime-check-overriding-the-controls).
+- On 177, the plugin logged the matrix. While F6 was on, it overwrote the matrix with the one captured when F6 was pressed.
+- On 176, it logged the value. While F7 was on, it sent half of it.
+- The session was alone on track, followed by a replay.
+
+Observed:
+
+- Only view `1` was used, on track and in the replay. Both calls came every frame.
+- On track, the camera stood about 9–12 m above the track and followed the kart. The field of view was 65 while driving, 75 for a short while (inferred: another camera chosen by the player), 60 in the menus and 80 while the track loaded.
+- In the replay the field of view changed between about 6 and 70 (inferred: track cameras that zoom).
+- F6 on track: the camera stayed where it was while the kart drove on (reported by the player).
+- F6 in the replay: the camera stopped following the kart (reported by the player).
+- F7: the field of view changed (reported by the player).
+
+So a camera sent with 177 and 176 is the one the engine draws, both on track and in a replay.
+
 ## Other calls worth knowing
 
 | Id | Engine function | Arguments | Does |
@@ -232,4 +285,5 @@ Consequences (derived):
 - Controls 501–511 and 516–523, and which vehicle pool belongs to replays or remote karts.
 - Ids 888–923, and most ids of the render, effects, UI and sound blocks.
 - The argument of game event 24, and the other network callbacks: which game events they raise and when.
+- How `0x1c300` computes the on-track camera, and what the player's camera choice changes in it.
 - Whether the engine smooths throttle and brake on their way up, as it does on the way down to idle.
