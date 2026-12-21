@@ -63,7 +63,7 @@ The physics state of a vehicle lives in the engine, not in the kart slots. The g
 | Engine call | Engine function | Returns |
 | ----------- | --------------- | ------- |
 | 952 | `0x16f690` | the four values of the current telemetry tick: physics world (`0x66BF7C`), `0` (`0x66BF58`), vehicle handle (`0x66BF64`), and the vehicle's simulated time in 10 ms units (`0x66BF54`) |
-| 490 | `0x1dd600` | copies a vehicle's state into a 7,520-byte buffer (`0x1dc8a0`) |
+| 490 | `0x1dd600` | copies a vehicle's setup into a 7,520-byte buffer (`0x1dc8a0`); `RunTelemetry` uses only its first `int` |
 | 512 | `0x1de480` | fills a 5,716-byte struct; almost all of `RunTelemetry` comes from it (see [engine-calls.md](engine-calls.md#the-512-struct)) |
 | 313, 315 | `0x1e5700`, `0x1e5770` | data from the track part of one of the three physics worlds (index `1`–`3`; worlds of 24,928 bytes at `0x95A0A0`, track part at world offset `0xCE8`) |
 
@@ -72,6 +72,6 @@ Vehicles are found by handle: `0x1e90b0` looks the handle up in the table at `0x
 ## Unknowns
 
 - The meaning of most kart slot fields.
-- The layout of the engine's vehicle object and of the 7,520-byte state buffer.
+- The layout of the engine's vehicle object and of the 7,520-byte setup buffer.
 - What the vehicle in physics world 3 is for.
 - What `0x66ECD0` means: the code switches between two time sources and two `Draw` states on it.
