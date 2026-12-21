@@ -18,8 +18,8 @@ They talk only through two narrow entry points:
 | Game module → engine | function pointer `0x60BDB8`, set to the engine dispatcher `0x16fd90` | `int dispatch(int id, ...)`: a switch with 953 cases (ids `0`–`952`) that reads its arguments with `va_arg` and calls one engine function each |
 | Engine → game module | `0x3beb0` | `int event(int id, int a, int b)`: a switch over game events `0`–`48` |
 
-- The game module calls the dispatcher only through one-line wrappers at `0x159620`–`0x165110`, one per engine call (682 distinct ids are used). Example: `0x160770` is `return dispatch(512, a1, a2, a3)`.
-- The engine binds the game module in `0x197e10`: the module must report interface version `256` (`0x3bdf0`); it returns its ModID `"krp"` (`0x3be00`), data version `7681` (`0x3be10`), names and icon; then the engine hands it the dispatcher (`0x3bdd0` → `0x159620`, which stores it in `0x60BDB8`).
+- The game module calls the engine dispatcher only through one-line wrappers at `0x159620`–`0x165110`, one per engine call (682 distinct ids are used). Example: `0x160770` is `return dispatch(512, a1, a2, a3)`.
+- The engine binds the game module in `0x197e10`: the module must report interface version `256` (`0x3bdf0`); it returns its ModID `"krp"` (`0x3be00`), data version `7681` (`0x3be10`), names and icon; then the engine hands it the engine dispatcher (`0x3bdd0` → `0x159620`, which stores it in `0x60BDB8`).
 
 Game events seen so far:
 

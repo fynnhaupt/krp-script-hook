@@ -26,7 +26,7 @@ The game module's init (game event 0, `0x11d400`) calls engine call 924 with `("
 | 5 | `Startup` and `Shutdown` exported |
 | 6 | `Startup(char* userDataFolder)` returns anything but `-1` |
 
-Every other export is optional; a missing one is a null pointer, and its dispatcher skips the plugin.
+Every other export is optional; a missing one is a null pointer, and the engine skips the plugin for that callback.
 
 - `Startup`'s argument is the global at `0x66D200`, the user data folder: the game builds `%sprofiles\%s\profile.ini` and `%sexports` from it.
 - `Startup`'s return value sets the telemetry rate (see `RunTelemetry`): `1`, `2`, `3`, else (`0`).
@@ -60,7 +60,7 @@ Plugins are called in load order.
 
 The game module triggers each callback through an engine call (see [game-state.md](game-state.md)); the engine forwards it to every plugin that exports it. Sizes are the immediates the game module passes; the struct layouts behind them are not yet decoded, except where noted.
 
-| Export | Engine call | Dispatcher | Arguments the plugin receives |
+| Export | Engine call | Engine function | Arguments the plugin receives |
 | ------ | ----------- | ---------- | ----------------------------- |
 | `EventInit` | 925 | `0x19a5b0` | `(void* data, int size)`, size `0x2EC` (748) |
 | `EventDeinit` | 926 | `0x19a630` | `()` |
@@ -91,9 +91,9 @@ The game module triggers each callback through an engine call (see [game-state.m
 | `SpectateCameras` | 951 | `0x19b910` | `(int, void*, int, void*)`, returns `int` |
 | `Shutdown` | — | `0x19b190` | `()` |
 
-- **`RunTelemetry`:** the dispatcher gets a frame counter from the engine and calls a plugin only when `counter % divisor == 0`. The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). Built in `0x11f7c0` (game event 4).
+- **`RunTelemetry`:** the engine gets a frame counter from the engine and calls a plugin only when `counter % divisor == 0`. The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). Built in `0x11f7c0` (game event 4).
 - **`RaceHoleshot`:** resolved at load, but engine call 943 is a default case of the engine dispatcher's switch, and no game module code issues it.
-- **`SpectateVehicles`, `SpectateCameras`:** the dispatcher stops at the first plugin that returns `1` and returns `1` itself.
+- **`SpectateVehicles`, `SpectateCameras`:** the engine stops at the first plugin that returns `1` and returns `1` to the game module.
 - **`Shutdown`:** `Plugins_Shutdown` (`0x19b190`) calls every plugin's `Shutdown`, frees its sprites and fonts (`0x199e10`), calls `FreeLibrary`, and empties `g_plugins`. Observed caller: `0x1aac60`, from the frame function `0x1aac80` when the game module is reloaded; the game module's init then loads the plugins again. Other callers are not yet checked.
 
 ### `RaceTrackPosition` entry (24 bytes)
