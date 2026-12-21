@@ -1,0 +1,36 @@
+[packages.krp-script-hook]
+versioned_files = ["crates/hook/Cargo.toml", "Cargo.lock"]
+scopes = ["krp-script-hook"]
+
+[packages.krp-script-hook-sdk]
+versioned_files = ["crates/sdk/Cargo.toml", "Cargo.lock"]
+scopes = ["krp-script-hook-sdk"]
+
+[[workflows]]
+name = "release"
+help_text = "Prepare and create a new release (update changelog, bump version, create release)"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+[[workflows.steps]]
+type = "Command"
+command = 'git commit -m "chore: prepare releases"'
+
+[[workflows.steps]]
+type = "Command"
+command = "git push"
+
+[[workflows.steps]]
+type = "Release"
+
+[[workflows]]
+name = "document-change"
+help_text = "Create a new change file to be included in the next release"
+
+[[workflows.steps]]
+type = "CreateChangeFile"
+
+[github]
+owner = "fynnhaupt"
+repo = "krp-script-hook"

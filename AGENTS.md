@@ -13,7 +13,8 @@ Cargo workspace, Rust stable, Windows (Kart Racing Pro runs only there).
 
 ## Layout
 
-- `Cargo.toml` — the workspace: every directory in `crates/` is a member; shared package fields and lints live here, so crates inherit them (`version.workspace = true`, `[lints] workspace = true`)
+- `Cargo.toml` — the workspace: members are listed by path, not by glob (knope requires it), so add a new crate there; shared package fields and lints live here, so crates inherit them (`edition.workspace = true`, `[lints] workspace = true`). Each crate keeps its own `version`, which knope bumps
+- `knope.toml` — [knope](https://knope.tech)'s default config for a Cargo workspace: one package per crate, each versioned and released on its own. `knope document-change` adds a change file under `.changeset/`; `knope release` bumps versions, writes changelogs, commits, pushes and creates the GitHub releases
 - `crates/hook/` — `krp-script-hook`: the `cdylib` that Kart Racing Pro loads; hooks into the game and loads the scripts. Also built as an `rlib`, so integration tests in `tests/` and doc tests can use it. Not published
 - `crates/sdk/` — `krp-script-hook-sdk`: the library that scripts depend on; a safe Rust API over the hook's C interface
 - `docs/` — conventions, and later the glossary and decisions

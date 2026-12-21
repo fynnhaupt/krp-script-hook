@@ -1,7 +1,7 @@
 [package]
 name = "krp-script-hook-sdk"
 description = "The library that scripts for krp-script-hook build against."
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
