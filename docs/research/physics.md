@@ -4,7 +4,7 @@
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: static analysis of decompiled code and disassembly, the game's `.tyre`, `.cfg` and `.geom` files, and the [runtime check](#runtime-check) below. Offsets and formulas are read from the code unless marked "inferred" or "observed".
 
-Engine, clutch and gears are not covered here. The vehicle object, handles and engine calls are introduced in [game-state.md](game-state.md) and [engine-calls.md](engine-calls.md).
+Engine, clutch and gears are not covered here. The vehicle object, handles and engine calls are introduced in [game-state.md](game-state.md) and [engine-calls.md](engine-calls.md). For ground queries, solid objects, contacts and time in a world, see [physics-worlds.md](physics-worlds.md).
 
 ## What a script can change
 
@@ -22,6 +22,7 @@ All of these are plain memory writes or calls on the game's main thread while th
 | Wet track | engine call 337 `(2, double wetness)`, `0`–`1` for the whole track, on your own server or alone ([wetness](#track-state)) | observed |
 | Slipstream for karts | flag at vehicle object `0x22F90` ([aerodynamics](#aerodynamics)) | inferred; the mechanism is observed |
 | Softer or stiffer chassis | the `.cfg` values in the [chassis table](#chassis) | observed for the stiffness of the front corners |
+| Slow motion | make each step shorter, see [Time](physics-worlds.md#time) | observed at half speed; lap times keep running in real time |
 | Run the physics ahead | `0x1e8a30(1, milliseconds)` | observed: 500 moved the simulated time on by 0.5 s at once |
 | Mass | fuel or ballast fields: mass and inertia are rebuilt every step | observed |
 | Bounce and hardness of collisions | material table at `0x622D20` | observed (stiffness) |
@@ -33,7 +34,7 @@ Things to know:
 - **The tyre fields `λx`, `λy` and the rolling resistance scale are overwritten every step** (observed). Change `dry_grip` instead.
 - Tyre changes survive leaving and re-entering the track (observed), so put the old values back.
 - Wind, density and temperatures stayed as written during the check; the game sets them all together with engine call 369. Wetness does not stay: see [Track state](#track-state).
-- For slow motion, don't change the step length `0x622D18`: the game then runs more or fewer steps for the same time (observed), and with 4 ms the kart hopped by itself. The time to simulate is the second argument of `0x1e8a30(world, milliseconds)`, so a hook that scales it is the way to try (inferred, not tried).
+- The step length `0x622D18` sets the precision, not the speed: with another value the game runs more or fewer steps for the same time (observed), and with 4 ms the kart hopped by itself. For slow motion, give the step a smaller milliseconds-to-seconds factor than 0.001, never a larger one. Don't overwrite the constant itself, other code reads it too: see [Time](physics-worlds.md#time).
 
 ## Physics worlds
 
@@ -243,7 +244,7 @@ Four per kart, at vehicle object `0x25510` + `0x868` · i, in the order front le
 | `0x08` | vertical spring in N/m |
 | `0x0C`, `0x10` | tyre deflection, soft ground deflection (both negative) |
 | `0x18`, `0x1C` | cold and hot pressure. Only the cold one is worth writing |
-| `0x20` | bearing friction torque, `wheel%d/Friction` (0.5 in stock files) |
+| `0x20` | bearing friction, `wheel%d/Friction` (0.5 in stock files): the drag torque grows with the spin, up to half this value in Nm (`0x1d2fd0`). Writing it works, see [vehicle.md](vehicle.md#what-sticks-when-written) |
 | `0x24`, `0x28` | free and loaded radius |
 | `0x30` | matrix, wheel in the kart |
 | `0x654`, `0x658`, `0x664` | ground found, its normal, its point |
@@ -269,7 +270,11 @@ Sum of the four loads / 9.81 = kart and driver in kg (observed: 1,634.6 N, 166.6
 
 ## Surfaces
 
-The index is the track file's [material class](track-files.md); the names are the sections of the `.tyre` files. Paved are `0`–`3`, `6` and `8`.
+The index is the [surface](track-files.md#surfaces) of the track file's triangles; the names are the sections of the `.tyre` files. Paved are `0`–`3`, `6` and `8`.
+
+- To ask for the surface, rubber, marbles and wetness under any point, see [Asking the running game](track-files.md#asking-the-running-game).
+- The wheel material that plugins get is the index + 1, but `1` for `1`, `2` and `8` as well: engine call 512 (`0x1de480`) reports them as surface 0. To tell them apart, read the wheel's `0x670`.
+- Surfaces above 9 get no [bumps](track-files.md#materials-and-bumps) (`0x256850`).
 
 | Index | Name | Stock `dry_grip` | Stock `wet_grip` | Resistance dry, wet |
 | ----- | ---- | ---------------- | ---------------- | ------------------- |
@@ -418,6 +423,6 @@ Not covered: driving at the limit, sessions with other karts (slipstream between
 
 - Whether the slipstream really never acts between karts, and whether writing the flag at `0x22F90` switches it on.
 - Whether changed physics is noticed or rejected in an online session.
-- Whether scaling the time passed to `0x1e8a30` gives usable slow motion.
+- Whether scaling the milliseconds the client passes to its physics callback (pointer at `0x12393D0`, see [Time](physics-worlds.md#time)) gives usable slow or fast motion (not tried).
 - How the forces of a changed kart feel to a driver: only a person can tell.
 - The use of `g_Czphi1` and `g_Dzphi1`.
