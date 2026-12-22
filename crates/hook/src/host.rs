@@ -143,6 +143,7 @@ static KIND: Kind = Kind {
     version: abi::VERSION,
     entry: abi::ENTRY,
     api: (&raw const API).cast(),
+    product: "the hook",
     other: (
         server::abi::ENTRY,
         "a script for a dedicated server: put it into the scripts folder of that server",

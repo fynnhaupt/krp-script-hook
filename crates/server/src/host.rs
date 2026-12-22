@@ -19,6 +19,7 @@ static KIND: Kind = Kind {
     version: abi::VERSION,
     entry: abi::ENTRY,
     api: (&raw const API).cast(),
+    product: "krp-server",
     other: (
         PLAYER_ENTRY,
         "a script for players: it belongs into the scripts folder of a player's game",

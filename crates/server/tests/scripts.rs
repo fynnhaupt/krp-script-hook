@@ -139,10 +139,14 @@ fn says_why_a_script_does_not_start() {
     server.install("stubborn", "test_server_script");
     server.write("stubborn", "load.txt", "refuse");
     server.install("misplaced", "script_for_players");
+    server.install("futuristic", "newer_server_script");
     fs::create_dir_all(server.scripts.join("hollow")).unwrap();
     host::start_all();
     assert!(host::running().is_empty());
     assert_eq!(logged("stubborn"), ["ERROR no, thanks"]);
     assert!(hook_logged("ERROR misplaced is a script for players"));
     assert!(hook_logged("hollow.dll is missing"));
+    // Not the hook, which is another product
+    assert!(hook_logged("ERROR futuristic was built for version 0.9999"));
+    assert!(hook_logged("update krp-server"));
 }

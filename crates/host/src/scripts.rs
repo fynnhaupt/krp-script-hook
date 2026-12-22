@@ -28,6 +28,8 @@ pub struct Kind {
     pub entry: &'static CStr,
     /// The hook's functions, which a script gets when it starts: a static of the `Api` of its kind
     pub api: *const c_void,
+    /// What a user updates if a script needs a newer version of the interface
+    pub product: &'static str,
     /// The entry of the other kind, and what such a script is
     pub other: (&'static CStr, &'static str),
     /// Frees what a script owned
@@ -213,13 +215,13 @@ fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
         Err(version) => {
             let hook = kind.version;
             let advice = if (version.major, version.minor) > (hook.major, hook.minor) {
-                "update the hook"
+                format!("update {}", kind.product)
             } else {
-                "the script needs a new build"
+                "the script needs a new build".to_owned()
             };
             Err(format!(
-                "{name} was built for version {}.{} of the interface, this hook has {}.{}: {advice}",
-                version.major, version.minor, hook.major, hook.minor
+                "{name} was built for version {}.{} of the interface, {} has {}.{}: {advice}",
+                version.major, version.minor, kind.product, hook.major, hook.minor
             ))
         }
     }
@@ -300,8 +302,9 @@ pub fn has_scripts() -> bool {
     with(|host| !host.scripts.is_empty())
 }
 
-/// Tells every script what happened, with the `Event` of the kind of script that runs here. If a script made it happen, which it did in a call that is
-/// still running, this waits for the next frame: a script can't be called twice at a time.
+/// Tells every script what happened, with the `Event` of the kind of script that runs here. If
+/// a script made it happen, which it did in a call that is still running, this waits for the next
+/// frame: a script can't be called twice at a time.
 pub fn event<E: 'static>(event: E) {
     let tell = move || call_all(Call::Event, &event);
     if is_calling() || with(|host| !host.events.is_empty()) {
