@@ -33,7 +33,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 | Live data and telemetry | [`RunTelemetry`](plugin-interface.md#runtelemetry-data-176-bytes), the [512 struct](vehicle.md#the-512-struct), or [shared memory](shipped-plugins.md#proxy64dlo-shared-memory) for other programs | observed |
 | Laps, gaps, results | [Getters](result-exports.md#getters), [CSV, HTML and XML](result-exports.md#what-a-script-can-do-with-it), [plugin callbacks](plugin-data.md#runlap-16-bytes-and-racelap-40-bytes) | observed, some getters read |
 | Run a race alone | Turn a test session [into a race](sessions.md#trying-a-race-alone) | observed |
-| Know who else is there, chat | [Alone or online](network.md#alone-or-online), [player list](network.md#player-list), [other karts](network.md#karts-of-other-players); [chat calls 822 and 841](engine-calls.md#chat) | observed, but other players only read |
+| Know who else is there, chat | [Alone or online](network.md#alone-or-online), [player list](network.md#player-list), [other karts](network.md#karts-of-other-players); [chat calls 822 and 841](engine-calls.md#chat) | observed, other players with [simulated drivers](two-clients.md#simulating-other-drivers) |
 | Replays | [Save, open, seek, change speed](replays.md#what-a-script-can-do); the [file format](replays.md#the-rpy-file) is decoded | observed |
 | Swap paint, bodywork, helmet, whole look | [Without a new session](live-swaps.md#what-a-script-can-do); the physics stays that of the loaded kart | observed |
 | Add karts, paints, tracks | [Files in the mods folder](content-files.md#adding-content), read at game start; [track files](track-files.md#what-a-script-can-do-with-it) | observed |
@@ -78,7 +78,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [Exporting video](replays.md#what-a-script-can-do), and [replacing shaders](rendering.md#what-a-script-can-do) with files (both read).
 - 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel (read). Strips and objects are the way there.
 
-**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Open are [remote karts, a filled player list, chat between two clients and collisions between players](two-clients.md#unknowns). One PC is enough for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
+**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Open are [the real server's timing with several players, and the other player's view of a contact](two-clients.md#unknowns). One PC is enough for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it), and one game for [remote karts, player list, chat, callbacks and contacts with simulated drivers](two-clients.md#simulating-other-drivers).
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 

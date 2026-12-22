@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md). Nothing was tried with two drivers at once or a dedicated server.
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md). Other drivers were [simulated](two-clients.md#simulating-other-drivers) by feeding the client made-up packets. Nothing was tried with two real players or a dedicated server.
 
 How Kart Racing Pro runs a session. Every session has a game **server** and a game **client**, also a test session with nobody else in it.
 
@@ -176,7 +176,7 @@ The server's entries are at `0x4104C0`: 100 of 13,872 bytes. The first fields: `
 
 ## Player list
 
-`0x672CA0` holds the **other** clients: 100 entries of 64 bytes. The player is not in it (observed).
+`0x672CA0` holds the **other** clients: 100 entries of 64 bytes. The player is not in it (observed). The fields up to `0x30` and the name colour were observed with [simulated drivers](two-clients.md#runtime-check-simulated-drivers-2026-12-22-release14).
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
@@ -216,13 +216,13 @@ Every kart, local or remote, has a kart slot (`0x6F8540 + i * 0x9ED8`, see [game
 | `0x0030`, `0x0050`, `0x0070` | `char[32]` each | kart, bodywork, paint |
 | `0x0090` | `int` | background of the number plate (`plate_background` in the profile) |
 | `0x0094` … `0x0174` | `char[32]` each | intake, intake paint, helmet, helmet paint, suit paint, suit font, dash, dash paint |
-| `0x858C` | `int` | `1` for a remote kart (observed: `0` for the local one) |
+| `0x858C` | `int` | `1` for a remote kart, `0` for the local one (observed) |
 | `0x8590` | `int` | the kart's client is connected |
 | `0x8594` | `int` | entity id: what the network calls the kart |
 | `0x8598` | `int` | handle of the body that stands for a remote kart in world 1 (engine calls 529–534, see [vehicle.md](vehicle.md#vehicle-pools)) |
 | `0x85A0` | `int` | the kart is on track (observed: `1` on track, `0` in the pit) |
 | `0x85A4` | 5,716 bytes | the kart's state in the layout of [the 512 struct](engine-calls.md#the-512-struct) |
-| `0x85B8` | `int` | the state above is valid; part of it, at `0x14` |
+| `0x85B8` | `int` | the state above is valid; part of it, at `0x14`. For a remote kart it goes to `0` when no data comes, while `0x85A0` stays `1` (observed) |
 | `0x9BF8` | | the kart's static data (setup part) |
 | `0x9EBC` | `int` | handle of the vehicle description used to draw a remote or replayed kart (engine calls 524–528) |
 
@@ -267,7 +267,8 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 
 - A client sends its kart once per tick, so about 33 times per second.
 - The server sends every client the other karts, the near ones first. The bandwidth is the smaller of the server's `bandwidth` and the client's own setting. When it does not cover all karts, far ones come only every 2nd, 3rd or 4th tick, and the farthest not at all. Distance is measured from the kart or camera the client watches.
-- The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples, or the two samples are more than 300 ms apart.
+- The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples (observed), or the two samples are more than 300 ms apart.
+- It shows the kart at the present network time, so the picture doesn't lag. With simulated data up to 170 ms old, a steadily driving kart was 2 to 3 cm off, and one braking at 8 m/s² up to about 10 cm (observed): [numbers](two-clients.md#smoothing).
 - Between two samples a remote kart's values are therefore an estimate. Don't use them for exact timing: lap and split times come from the server ([Session messages](#session-messages)).
 
 ## Client calls
@@ -333,7 +334,7 @@ The server decides everything about the session: state, laps, splits, penalties 
 | 9 | 5 | 452 | session | `RaceSession` |
 | 9 | 6 | 28 | session state | `RaceSessionState` |
 | 9 | 7 | 44 | status change or penalty | `RaceCommunication` |
-| 9 | 8 | | entry removed | `RaceRemoveEntry` |
+| 9 | 8 | 4 | entry removed | `RaceRemoveEntry` |
 | 9 | 9 | 12 | an entry joins the running session: session, heat, race number | none |
 | 9 | 10 | 608 | grid order | |
 | 10 | | 604 | grid and pit places (inferred) | |
@@ -460,6 +461,31 @@ A datagram has up to 1,400 bytes and is encrypted. A script should not read or b
 | `0x1D`, `0x1E` | chat to and from the server | `0x3A`, `0x3B` | away flag |
 | `0x1F`, `0x20` | data for a client | `0x3001`, `0x3002` | reliable delivery, confirmation |
 
+### Layouts of some packets
+
+What the client's handler `0x300DB0` takes for these. All values are 4-byte `int`s, low byte first, unless noted, and each packet starts with its id. Fed by hand, all of them did what the table says (observed, see [Simulating other drivers](two-clients.md#simulating-other-drivers)).
+
+| Id | Content after the id |
+| -- | -------------------- |
+| `0x18` | entity id, size `708`, setup record |
+| `0x19` | entity id |
+| `0x1B` | client id, size `464`, login data |
+| `0x1C` | client id |
+| `0x1E` | client id (`-1` for the server), private, text ending with `0` |
+| `0x29` | server tick, a byte `0`, a byte with the number of karts. Per kart: entity id, the sample's tick minus the server tick, a byte `0`, a byte with the size, the packed state. Then the entity ids of karts off the track, ended by `-1`. A tick is 30 ms of network time |
+| `0x2D` | client id, reason |
+| `0x33` | kind, sub kind, content ([Session messages](#session-messages)) |
+
+Sizes and content of three messages of kind `9`:
+
+| Sub | Content |
+| --- | ------- |
+| 1 | race number, session, heat, flags (bit 0: invalid), session time, lap time, split 1 and split 2 in s (`float`), a value not looked at, lap number |
+| 3 | race number, session, heat, lap, number of the split, time in s (`float`) |
+| 8 | race number |
+
+### Delivery and log
+
 - Kart data, clock, ping, `0x00`–`0x07`, `0x15`, `0x2C` and `0x2E` are sent once. Everything else goes through the reliable delivery, which sends again after 800 ms.
 - A client that is silent for 100 s is dropped (observed), or 300 s while it loads (`0x306060`).
 - Closing the game window of a joined client sends no leave packet, so the server keeps the driver for those 100 s (observed). `0x2fe460` leaves properly: it sends the packet and closes the socket. Engine call 836 (`0x300090`) does this too, then raises event 44 and clears the client.
@@ -531,11 +557,11 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two drivers at once, a dedicated server (it would announce itself), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two drivers at once ([simulated](two-clients.md#simulating-other-drivers) later), a dedicated server (it would announce itself), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 
-- How remote karts look at runtime: their slots, the smoothing, and the inferred fields. This needs a second Steam account that owns the game: the server refuses a license that is already connected (event 8, code 2; observed). See [two-clients.md](two-clients.md#one-license-one-driver).
+- How the server really times and thins out the kart data for several players, and the fields marked as inferred. This needs a second Steam account that owns the game: the server refuses a license that is already connected (event 8, code 2; observed). See [two-clients.md](two-clients.md#one-license-one-driver).
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
-- What the smoothing looks like to a player, and how a script's own drawing at a remote kart's position fits it. Only a person can judge that.
+- What the smoothing looks like to a player in motion. The [numbers](two-clients.md#smoothing) are known; only a person can judge the picture.

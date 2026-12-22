@@ -1,6 +1,6 @@
 # Two games in one local session
 
-Findings for `release14` (the string returned by the function at `0x3be60`), from the unpacked executable with SHA-256 `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`, read from an offline export of its code, and from runtime checks with two games on one PC. Addresses are RVAs. "Observed" was seen in the running game, "derived" follows from several places in the code, "inferred" is a guess.
+Findings for `release14` (the string returned by the function at `0x3be60`), from the unpacked executable with SHA-256 `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`, read from an offline export of its code, and from runtime checks: with two games on one PC, and with one game that was fed made-up drivers. Addresses are RVAs. "Observed" was seen in the running game, "derived" follows from several places in the code, "inferred" is a guess.
 
 How the client and server work is in [network.md](network.md). This file covers how to check a script over a real network connection without a public server, and what a script can change for other players.
 
@@ -9,7 +9,8 @@ How the client and server work is in [network.md](network.md). This file covers 
 - **Test over UDP with one PC.** A second game can join the test session of a first one over `127.0.0.1`. Nothing is announced to the master server. See [Repeating the setup](#repeating-the-setup).
 - **Only one driver at a time.** The server refuses a second driver with the same license, and all games on one Steam account have the same license. So the host's own driver has to leave before the second game joins.
 - **What can be checked this way:** joining, refusal, chat, rights, commands, laps timed by a remote server, plugin callbacks after joining, leaving, a silent or stopped server.
-- **What can't:** anything that needs two drivers at once, such as remote karts and collisions. That takes two people who each own the game.
+- **Several drivers at once, in one game.** A script can hand the client made-up packets for other drivers in its own memory. That shows remote karts, player list, chat, callbacks and contacts as this client handles them. See [Simulating other drivers](#simulating-other-drivers).
+- **What neither shows:** two real players at the same time, see [What the simulation can't prove](#what-the-simulation-cant-prove). That takes two people who each own the game.
 - **Stay harmless for others.** The server trusts most of what a client says about its own kart. See [Who decides what](#who-decides-what).
 
 ## Why nothing leaves the PC
@@ -117,7 +118,7 @@ The server uses these values as they come. For the kart and its setup it only ch
 | What it watches | with the kart in `0x28`, set by call 837; the server sends the karts near that point first |
 | Whether the player is away | `0x3A` |
 
-**Collisions (derived).** No packet carries a collision. Each client moves bodies for the other karts to where the network data puts them, and works out only what a contact does to its own kart. The server has bodies of its own for its contact log, and sends no result back. Two players can therefore see the same contact differently.
+**Collisions.** No packet carries a collision (derived). Each client moves bodies for the other karts to where the network data puts them, and works out only what a contact does to its own kart: a simulated kart pushed the own one away and was itself back on its network path within about 0.5 s (observed, see [Contacts](#contacts)). The server has bodies of its own for its contact log, and sends no result back (derived). Two players can therefore see the same contact differently (derived).
 
 ### The server decides
 
@@ -173,6 +174,123 @@ All observed, except the text on the `connection` screen (see [network.md](netwo
 - **A silent server is not noticed.** No time limit was found in the client's code once it is connected (`0x302450`, `0x301ea0`, `0x2ff640`); the 5 s limit applies while connecting only. So state `7` doesn't tell a script that the server is still there. It can watch whether something from the server still arrives, such as new session messages (inferred).
 - **When the server's tick goes on after a pause,** its clock is behind. The client then holds its network time `0xE0700C` until the server has caught up, which takes about as long as the pause was. The kart drives on, but its pose at the server is invalid (entry `+0x224` = `0`) for that time and becomes valid when the server's clock reaches the client's (observed, for pauses of 150 s and 12 s in a row).
 
+## Simulating other drivers
+
+The client hands every packet, once decrypted, to one function: `0x300DB0`. A script that calls it with buffers of its own gets the same result as a packet from the server, without a server, a license or a socket being involved. Use it **only alone, in a test session**.
+
+What it needs is code in the game that runs in every frame. The probe's commands alone are too slow for it, since kart data has to come every 30 ms.
+
+### Recipe
+
+1. Start a test session. Check that `0x9A14D0` and `0x663C60` are `0`, and set `0x663C44` to `0`.
+2. Replace the client's callback pointer `0x12393D0` (normally `0x16F970`) with an own function `(int index, int64 a, int64 b)` that calls the old one. Feed the packets when the index is `19`: this comes once per frame, after the client has received its packets and before its ticks (read).
+3. The handler's only argument points to a reader: pointer to the packet, then the `int`s size, size, and `0` for the read position. The packets' layouts are in [network.md](network.md#layouts-of-some-packets).
+4. Add a driver. Take a free client id, entity id and race number; the check used 21, 11 and 77.
+
+   | Packet | Content |
+   | ------ | ------- |
+   | `0x18` | the entity, with the own slot's setup record (`+0x9BF8`, 708 bytes) |
+   | `0x1B` | the client, with a copy of the own login data (`0xE07558`, 464 bytes): change name, race number, entity id and kart, and clear the license ids |
+   | `0x1C` | the client has finished loading |
+   | `0x33`, `9`/`9` | the entry joins the running session. Without it, it has no place in the classification (inferred) |
+
+5. Drive it. Every 30 ms send `0x29` with the kart's state. Fill a [512 struct](vehicle.md#the-512-struct) (a copy of the own kart's, with new matrix, velocity and inputs), and let the game encode it: `0x28280(bits, struct)` writes 788 bytes, then `0x1C4B00(0xE0FD54, int* size, out, bits)` packs them, to 55 bytes for a standing kart. A sample's time is a multiple of 30 ms of the network time `0xE0700C`; make it older to imitate a slow connection.
+6. Take it off the track with its entity id in the second list of `0x29`, and remove it with `0x2D`. `0x33` `9`/`8` removes its entry.
+7. Put the old pointer back.
+
+To see the karts, use the screen `mtrackm`: `call 0x11a5d0 s:mtrackm 1` in the pit, and `call 0x124b00 0 7 0 0` to go back. The test session's own screen `mtrack` draws only the player's kart (observed).
+
+### What the simulation can't prove
+
+It runs the client's real code from the decrypted packet on. Everything before that is made up:
+
+- the server's side: in which order and when it really sends these packets, how it thins out kart data when the bandwidth is short, and its contact log;
+- how late and how irregular packets are on a real connection, and whether the clocks of client and server drift;
+- what the other player sees of a contact;
+- admission: license, passwords, checksums;
+- how it feels to race someone.
+
+## What the client does with other drivers
+
+From the [runtime check with simulated drivers](#runtime-check-simulated-drivers-2026-12-22-release14); everything here was observed there unless marked.
+
+### Joining and leaving
+
+| Moment | What happens |
+| ------ | ------------ |
+| Driver joins, player on the track | `RaceAddEntry` once, player list entry, kart slot in use. The slot has a body (`0x8598`) and the id strings, but **no models**: all handles from `+0x198` are `0`, and `0x8290` is `2`. Until the player goes to the pit the other kart is solid but invisible |
+| Player goes to the pit | the models are there within 2 s |
+| Driver joins, player in the pit | models at once. The game stands still for 0.7 to 1 s per driver, also when the same kart is already loaded |
+| Kart data comes | `0x85A0` and `0x85B8` become `1` |
+| Kart goes off the track | gone from `RaceTrackPosition` at once |
+| Kart data stops | the kart drives on for 800 ms after the newest sample, then `0x85B8` and the live block are `0`. `0x85A0` stays `1`: **test `0x85B8`** before you use a pose |
+| Driver leaves (`0x2D`) | player list entry cleared; `0x8590`, `0x8594` and `0x8598` are `0`. The slot stays in use, and so do its models. **No plugin callback** |
+| Entry removed (`9`/`8`) | `RaceRemoveEntry`; slot `+0x8` becomes `1`, the slot stays |
+| Same race number joins again | gets its old slot back, with a new body; `RaceAddEntry` again |
+
+A real server sends `9`/`8` right after a driver left only if he has no result (`0x131090`, read). So a script that waits for `RaceRemoveEntry` misses drivers who have done a lap: watch `0x8590` or the player list instead.
+
+A spectator gets a player list entry with slot `0` and no `RaceAddEntry`.
+
+### Smoothing
+
+The game shows a remote kart where it should be **now**, not in the past: it extrapolates over the whole age of the newest sample. The switch `0x664244` would make it lag instead; the game sets it to `0` at its start (`0x1A8E00`, read).
+
+Drawn position minus true position, along the driving direction; a kart at 15 m/s in a straight line unless noted:
+
+| Data | Mean | Range |
+| ---- | ---- | ----- |
+| 20 ms old on average | +0.023 m | 0.015 to 0.032 |
+| 80 ms old | +0.024 m | 0.015 to 0.058 |
+| 170 ms old | +0.023 m | |
+| 60 ms delay plus 0 to 60 ms at random | +0.023 m | |
+| 60 ms delay, every third sample missing | +0.029 m | |
+| 80 ms old, circle of 12 m radius at 8 m/s | 0.029 m apart, 0.06° turned | |
+| 60 ms delay, braking at 8 m/s² | up to about +0.10 m | |
+| 60 ms delay, stops dead from 15 m/s (impossible for a real kart) | overshoots by 1.32 m, swings back to −1.20 m, still after 0.8 s | |
+| 60 ms delay, `0x664244` set to `1` | −0.095 m | |
+| 150 ms delay, `0x664244` set to `1` | −0.127 m | |
+
+So steady driving is shown to within a few centimetres whatever the delay, and errors come from changes of speed that the client can't know yet. The slot's pose is that of the physics body, which follows the network pose within about 3 cm; when a kart jumped from rest to 4 m/s, the body was up to 0.28 m behind for 0.3 s.
+
+### Contacts
+
+- **The own kart is pushed, the other one is not.** A remote kart that drove into the standing own kart at 4 m/s set it moving at 4.5 m/s within 0.2 s; at 15 m/s, at 17.1 m/s. The remote body slowed to 2.98 m/s, fell at most 0.09 m behind and was back on its path within about 0.5 s.
+- **Records.** The contact has kinds `0x1000` and `0x4000`. The [hit record](physics-worlds.md#hit-records) reads `6` against `7` with the closing speed (−3.998 and −14.970). The replay gets its marker with both race numbers (engine calls 913 and 914).
+- **Two remote karts drive through each other**, but a hit record of `7` against `7` is written all the same.
+- **Switching contacts off** works, but only with the bits of both karts: see [Collision bits](physics-worlds.md#collision-bits).
+
+### Chat
+
+On `mtrackm`: a public message shows as `SimOne: hello everyone` with the name in its colour, a private one as `[SimOne]: secret hello` in grey, one from the server without a name in red. On `mtrack` nothing shows, though the message is stored.
+
+### Cost
+
+Frame time without a frame limit, with four games running on the PC:
+
+| Remote karts | Mean | Median |
+| ------------ | ---- | ------ |
+| 0 | 1.08 ms | 1.01 ms |
+| 5 | 1.80 ms | 1.75 ms |
+| 10 | 2.84 ms | 2.76 ms |
+
+About 0.2 ms per kart. With one and with two karts nothing was measurable; whether those were in view was not checked.
+
+## Runtime check: simulated drivers (2026-12-22, `release14`)
+
+Method: one game from the probe in a test session on `krptest`, own kart `c_kf1`, and a DLL that followed the [recipe](#recipe). It fed up to ten drivers and a spectator. It logged the drawn pose of a kart in every frame beside the pose it had made up for the same network time. Screenshots showed karts, name tags, chat and swapped looks. No second license and no server check was involved, and the own server knew nothing of these drivers.
+
+Observed, besides the section above:
+
+- **Player list entry** of the first driver: client id, name, `+0x28` = `1` after `0x1C`, `+0x2C` = `0`, `+0x30` = `2`, name colour.
+- **Name tags** show place and name, for example `2 | SimOne`.
+- **`RaceTrackPosition`** had one entry per kart on the track, in the order of the slots. **`RaceVehicleData`** stayed with the player's own kart.
+- **Made-up laps** of 54.000 s for the other driver and 55.500 s for the player gave `RaceSplit` and `RaceLap`, the order 77, 2 and a gap of `1500` ms in `RaceClassification`.
+- **An own camera** at engine call 177 followed the remote kart.
+- **Swapped looks:** helmet, and the whole look of another kart, see [live-swaps.md](live-swaps.md#the-whole-look-0x737f0-and-0x64380).
+
+Not covered: polls, remote karts in the rain or on another track, more than ten karts, a slot table that is full, a remote driver changing the kart, sound (nobody listened).
+
 ## Runtime check (2026-12-22, `release14`)
 
 Method: two games from the probe on the test track, with the setup above. The setup was done from scratch three times, the last time in a separate check that repeated all of it. Memory was read in both games, and packets and engine calls were recorded.
@@ -203,13 +321,12 @@ Observed, callbacks in the guest when a second driver is in the entry list. The 
 - **`RaceClassification`** had two entries. The driver who left stays listed with his best lap. The guest had no lap yet, and his gap (`+0x18`) was minus the leader's best time. `+0x24` was `1` in the pit and `0` on track.
 - **`RaceTrackPosition`** had only the kart on track.
 
-Not covered: two drivers connected at once, polls, a ban, ping limits, a password, a dedicated server.
+Not covered: two drivers connected at once ([simulated](#simulating-other-drivers) later), polls, a ban, ping limits, a password, a dedicated server.
 
 ## Unknowns
 
 These need two people who each own the game, on a server of their own:
 
-- Remote karts: their slots, the smoothing, and what `RaceTrackPosition` and `RaceVehicleData` hold with several karts on track.
-- The player list with someone in it, and `RaceRemoveEntry`.
-- Chat between two clients, and private chat.
-- How a collision between two karts looks and feels on both sides.
+- Whether a real server's packets come in the order and at the times the [simulation](#simulating-other-drivers) assumed, and how irregular they are over the internet.
+- Whether the server passes on chat between two clients, public and private, as read.
+- What the other player sees of a contact, and how contacts feel.

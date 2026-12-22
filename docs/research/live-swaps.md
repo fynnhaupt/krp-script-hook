@@ -306,13 +306,15 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, `c_kf
 | `0x8290` = 1, then 2, in the pit | Back to 0 both times; 71 models after 1, 94 after 2, with a new outside set and no cockpit. The old kart, without driver, stayed in the air above the start for the rest of the run |
 | `0x72DE0` | Returned 0, nothing changed; two crashes after a preload (first run only), see above |
 
-Not covered: remote karts and karts of a replay, multiplayer, sounds after a swap (nobody listened), a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
+**On a remote kart** ([simulated](two-clients.md#simulating-other-drivers), later check): `0x737F0`, then `0x64380` with flag `4` gave it another helmet, and in a second try the whole look of `t_kz1`. Screenshots showed both. The slot's id strings stayed. The game stood still for about 1 s, and the kart was gone from the picture until new data came. Another suit paint made no visible difference.
+
+Not covered: karts of a replay, multiplayer, sounds after a swap (nobody listened), a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
 
 ## Unknowns
 
 - Whether engine, tyres and brakes sound right after a swap to another kart. Only a person can hear it.
 - What the shadow looks like once the groups are full. The pictures showed no difference.
-- Whether the same swaps work on a remote kart, and what the network does to them. The functions take any graphics object; use flag 4 there (inferred).
+- Whether a swapped look on a remote kart lasts when that driver changes something or joins again.
 - Whether the cockpit camera and the wheels sit right on a kart whose size differs much from the loaded one: they come from the physics vehicle, not from the look. `t_kz1` on `c_kf1` looked right.
 - Why `0x72DE0` crashed after the preload.
 - A loose file in the game folder overriding a packed one, and a server accepting it, at runtime.

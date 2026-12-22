@@ -455,7 +455,7 @@ Fields of the kart slot that tell them apart:
 | `0x8598` | int | pool 3 handle, for engine calls 529–534 |
 | `0x9EBC` | int | pool 2 handle, for engine calls 524–528 |
 
-For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, damage and wear stay 0**, because the game does not send them. All of this is read, not observed.
+For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, damage and wear stay 0**, because the game does not send them. Read; pose, speed, throttle, engine speed and wheel contact were also [observed](two-clients.md#what-the-client-does-with-other-drivers) with simulated drivers.
 
 ## Runtime check (2026-12-22, `release14`)
 

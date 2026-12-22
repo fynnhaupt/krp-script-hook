@@ -158,7 +158,7 @@ So at engine call 868, where a script switches screens, a slot is usually behind
 | Acceleration at `0x8624` | no | no; of the averages, only the sideways part at `0x9958` in both |
 | Fuel, temperatures, steering torque, wheel loads in newtons, `0x99C8`–`0x9A38` | no | no (observed: fuel, temperatures, torque and the load at `0x86A4` were `0`) |
 
-The remote column was only read in the code. What is packed, and how exactly: [network.md](network.md#what-is-sent-about-a-kart) and [replays.md](replays.md#kart-state).
+The remote column was read in the code. With [simulated drivers](two-clients.md#simulating-other-drivers), pose, velocity, speed, throttle, engine speed, wheel contact and load were filled (observed). When no data comes for 800 ms, the whole block is `0` (observed). What is packed, and how exactly: [network.md](network.md#what-is-sent-about-a-kart) and [replays.md](replays.md#kart-state).
 
 ### Reading the vehicle directly
 
@@ -370,11 +370,11 @@ Observed, besides what is marked above:
 - With `b_kz1`, gear, clutch and engine speed followed the driving; `RaceVehicleData` showed gear `2`, then `3`.
 - The nine aids at `0x66DE80` were `1` at the start, their default.
 
-Not covered: remote karts, spectating, a server, saved replays, drivers who leave, challenges, real input devices, and the debug overlay's labels against its picture.
+Not covered: remote karts (simulated later, see [two-clients.md](two-clients.md#what-the-client-does-with-other-drivers)), spectating, a server, saved replays, drivers who leave, challenges, real input devices, and the debug overlay's labels against its picture.
 
 ## Unknowns
 
-- Which fields a remote kart fills in practice; the table above comes from the decoder.
+- Whether a remote kart's brakes, clutch, gear, tuck and driver's hand arrive as the table says. The simulated karts stood or drove with throttle only.
 - What a server with the changing track surface turned off looks like at `0x67BA2C` (not run).
 - Whether each control in `0x6F7AA0` reaches its value range with a real wheel and pedals (needs a person).
 - Whether the instant replay opened with the player's key closes after 10 s, as the code says.
