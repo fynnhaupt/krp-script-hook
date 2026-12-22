@@ -4,7 +4,7 @@
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: static analysis of a decompiled and disassembled export of the unpacked executable, and [runtime checks](#runtime-check).
 
-How the game records a session, what is in a `.rpy` file, how the `replay` screen plays it, and what else keeps lap data: trainers (the game's ghosts), best lines, best laps and CSV files. Terms as in [game-state.md](game-state.md), [game-events.md](game-events.md) and [plugin-interface.md](plugin-interface.md). "512 struct" is the kart state described in [engine-calls.md](engine-calls.md#the-512-struct).
+How the game records a session, what is in a `.rpy` file, how the `replay` screen plays it, and what else keeps lap data: trainers (the game's ghosts), best lines, best laps and CSV files. Terms as in [game-state.md](game-state.md), [game-events.md](game-events.md) and [plugin-interface.md](plugin-interface.md). "512 struct" is the kart state described in [vehicle.md](vehicle.md#the-512-struct).
 
 Marks: "observed" was seen at runtime, "inferred" is a conclusion. Everything else was read in the code.
 
@@ -282,9 +282,11 @@ The `replay` screen: enter `0xf6d40`, frame `0xf7390`, leave `0xfe110`. The argu
 | `1` | the file at `0x66C200` | at the beginning, paused |
 | `3` | live, see [Live](#live-spectating) | |
 | `4` | the intro; goes to the menu at its end | |
-| `5` | instant replay, from the control `SYST_INSTANTREPLAY` on track | 10 s before the end, playing. When it reaches the end, back to the track |
+| `5` | instant replay, from the control `SYST_INSTANTREPLAY` on the track screen of a test session (`mtrack`, `0x123cd0`) | 10 s before the end, playing. When it reaches the end, back to the track |
 
-- During `0` and `5` the session goes on and is still recorded, so the end moves away as fast as the replay runs: at normal speed an instant replay stays about 10 s behind and never ends by itself (observed). At eight times the speed it caught up and closed (observed).
+- During `0` and `5` the end of the recording moves on as long as the session does. Whether it does depends on the [pause](game-state.md#pause), which the screen itself doesn't change:
+  - **Opened by the game on track,** with the control or from the pause panel, the session is paused first (engine call 834, `0x1630a0(1)`; it works only when the player is alone). Then nothing is recorded, the end stands still, and an instant replay closes itself after its 10 s at normal speed (read). The pause stays on, so the track screen comes back with its pause panel (read).
+  - **Opened by a script with `0x11a5d0` alone,** the session goes on. At normal speed the instant replay stays about 10 s behind and never ends by itself; at eight times the speed it caught up and closed (observed). To get what the control does, pause first (not tried).
 - Leaving with `0x11aa10()` goes back to the screen before. From the track screen the same call goes on to the pit without the usual clean-up (observed: the kart stayed on track, and `RunDeinit` did not come), so check the current screen first.
 
 ### Opening a file
@@ -321,7 +323,7 @@ Useful functions: `0xef480(n)` returns the slot of the *n*th kart, counted from 
 
 The game fills the kart slots from the recording in every frame: the 512 struct at slot `0x85A4`, the setup values at `0x9BF8` and "on track" at `0x85A0`. Scripts that read slots therefore work in a replay too, with one trap:
 
-- **In a session (arguments `0` and `5`), the live game writes the same slots first.** At the start of a frame, before the screen runs, a slot can hold the live kart, or zeros while it is in the pit (observed). The recorded state is there after the replay's part of the frame, for example in the plugin callbacks the screen sends.
+- **In a session that isn't paused (arguments `0` and `5`), the live game writes the same slots first.** At the start of a frame, before the screen runs, a slot can hold the live kart, or zeros while it is in the pit (observed). The recorded state is there after the replay's part of the frame, for example in the plugin callbacks the screen sends.
 - With a file there is no session, and the slots held only recorded values (observed).
 
 ### What plugins get
@@ -389,7 +391,7 @@ In a test session argument `3` worked from the pit with a single kart (observed)
 
 Trainers are the game's ghosts: other karts, drawn from a recorded lap, while driving alone. Files end in `.trn`; the magic is `GHS`.
 
-- **Only in test sessions** (`0x67BA4C` = `0`), and only with `[testing] trainer` in `profile.ini` (default `1`; `0x66E08C`).
+- **Only in test sessions** (`0x67BA4C`, the [session mode](network.md#alone-or-online), is `0`), and only with `[testing] trainer` in `profile.ini` (default `1`; `0x66E08C`).
 - **The best lap** is recorded automatically and saved when the session is left, if it was faster: `profiles\<profile>\trainers\<track>[-<layout>]_<kart>.trn`, where `<kart>` was `KF1` for `c_kf1` (observed). At the next session on that track it is loaded again (observed), even if the track has changed since (`0x35670`, read).
 - **Up to ten more** can be added in the pit. They come from `trainers\*.trn` in the user data folder, or from the profile's own best laps of other karts.
 - **Lead:** `[testing] trainer_lead` (`0x66E090`, `float`, −1 to 1 s) lets trainers run ahead or behind.
