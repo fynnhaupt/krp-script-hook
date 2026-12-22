@@ -55,6 +55,13 @@ impl<const N: usize> PartialEq<str> for Text<N> {
     }
 }
 
+/// Compares the texts, not what lies behind them.
+impl<const N: usize> PartialEq for Text<N> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
 impl<const N: usize> PartialEq<&str> for Text<N> {
     fn eq(&self, other: &&str) -> bool {
         **self == **other

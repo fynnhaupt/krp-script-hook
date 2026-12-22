@@ -58,6 +58,7 @@ mod error;
 mod input;
 mod log;
 mod panel;
+mod replay;
 #[doc(hidden)]
 pub mod runtime;
 mod session;
@@ -72,6 +73,7 @@ pub use error::{Error, Result};
 pub use input::*;
 pub use log::Log;
 pub use panel::{Panel, Ui};
+pub use replay::*;
 pub use session::*;
 pub use sound::*;
 pub use world::*;

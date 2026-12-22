@@ -42,6 +42,10 @@ crate-type = ["cdylib"]
 name = "day_and_night"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "highlights"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

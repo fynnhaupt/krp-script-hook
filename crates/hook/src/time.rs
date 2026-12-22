@@ -168,6 +168,12 @@ fn pause(on: bool) {
     unsafe { game::engine()(PAUSE, c_int::from(on)) };
 }
 
+/// Pauses as the game does when it opens its pause menu, with which the player goes on.
+pub fn pause_for_game() {
+    GAME_PAUSES.set(true);
+    pause(true);
+}
+
 pub fn hold_pause(script: ScriptId) -> Result<(), Refusal> {
     check_alone()?;
     // Client and server stand still in a pause, and could never finish

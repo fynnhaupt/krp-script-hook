@@ -349,7 +349,7 @@ pub struct RayHit {
 /// A bodywork or helmet that is empty or doesn't fit the kart is replaced by one that does. An empty
 /// paint leaves a part white.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KartLook {
     /// The kart, such as `c_kf1`.
     pub kart: Text<32>,

@@ -17,6 +17,8 @@ use crate::{ansi, game, karts};
 
 const SCREEN_NAMES: usize = 0x3E98E0;
 const SCREEN_STACK: usize = 0x66E300;
+/// In the stack: the size of an entry.
+const SCREEN_SIZE: usize = 596;
 const SCREEN_DEPTH: usize = 0x5722D8;
 const PAUSED: usize = 0x663BDC;
 const SERVER_STATE: usize = 0x9954A4;
@@ -117,7 +119,7 @@ pub fn screen() -> String {
         let Ok(depth @ 1..) = usize::try_from(game::read::<i32>(SCREEN_DEPTH)) else {
             return String::new();
         };
-        let entry = SCREEN_STACK + 596 * (depth - 1);
+        let entry = SCREEN_STACK + SCREEN_SIZE * (depth - 1);
         let count = game::read::<i32>(entry + 0x4).clamp(0, 4) as usize;
         let names: Vec<_> = (0..count)
             .map(|index| match game::read::<i32>(entry + 0x8 + 4 * index) {
@@ -176,6 +178,34 @@ fn player_slot() -> Option<usize> {
     (1..=SLOT_COUNT as i32)
         .contains(&slot)
         .then(|| SLOTS + SLOT_SIZE * (slot as usize - 1))
+}
+
+/// The slot of a kart, by its race number.
+pub fn slot(kart: i32) -> Option<usize> {
+    slots().find(|slot| number(*slot) == kart)
+}
+
+/// Whether a slot begins at this place.
+pub fn is_slot(place: usize) -> bool {
+    place
+        .checked_sub(SLOTS)
+        .is_some_and(|place| place % SLOT_SIZE == 0 && place / SLOT_SIZE < SLOT_COUNT)
+}
+
+/// The race number of the kart in a slot, by the slot's place.
+pub fn kart_in_slot(index: i32) -> Option<i32> {
+    let slot = SLOTS + SLOT_SIZE * usize::try_from(index).ok()?;
+    slots().find(|other| *other == slot).map(number)
+}
+
+/// Whether the open screen was opened from another one. Going back from it would end the game or
+/// leave the server otherwise.
+pub fn can_go_back() -> bool {
+    // SAFETY: static data; the callers have an open screen.
+    unsafe {
+        let depth = game::read::<i32>(SCREEN_DEPTH);
+        depth > 0 && game::read::<i32>(SCREEN_STACK + SCREEN_SIZE * (depth as usize - 1) + 0x20) > 0
+    }
 }
 
 /// The race numbers of the drivers who are there, sorted.

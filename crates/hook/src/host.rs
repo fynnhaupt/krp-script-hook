@@ -15,9 +15,9 @@ use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, Script
 use krp_script_hook_sdk::{
     Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
     GhostPose, Ground, Hotkey, ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key,
-    Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit, Segment, Session, SessionPlan,
-    SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry, TrackInfo,
-    TrackPosition, Vec3, Weather, WorldShape, WorldValue,
+    Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit, Replay, Segment, Session,
+    SessionPlan, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry,
+    Text, TimeSpan, TrackInfo, TrackPosition, Vec3, Weather, WorldShape, WorldValue,
 };
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
@@ -26,8 +26,8 @@ use windows_sys::Win32::System::LibraryLoader::{
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, guard, input, karts, log, objects, race, scene, screen, setup, sounds, state,
-    time, weather,
+    camera, chat, guard, input, karts, log, looks, objects, race, replay, scene, screen, setup,
+    sounds, state, time, weather,
 };
 
 struct Script {
@@ -162,6 +162,21 @@ static API: Api = Api {
     chat: api_chat,
     show_chat: api_show_chat,
     send_chat: api_send_chat,
+    recording: api_recording,
+    save_replay: api_save_replay,
+    replay: api_replay,
+    open_replay: api_open_replay,
+    open_replay_file: api_open_replay_file,
+    close_replay: api_close_replay,
+    seek_replay: api_seek_replay,
+    set_replay_speed: api_set_replay_speed,
+    watch_kart: api_watch_kart,
+    replay_cameras: api_replay_cameras,
+    set_replay_camera: api_set_replay_camera,
+    hold_look: api_hold_look,
+    release_look: api_release_look,
+    hold_paints: api_hold_paints,
+    release_paints: api_release_paints,
 };
 
 /// The hook's own commands, with their help.
@@ -399,6 +414,7 @@ fn remove(id: ScriptId) -> String {
     vehicle::remove(id);
     time::remove(id);
     race::end(id);
+    looks::remove(id);
     weather::release_light(id);
     weather::release_weather(id);
     with(|host| {
@@ -1222,6 +1238,71 @@ unsafe extern "C" fn api_send_chat(id: ScriptId, text: Str) -> Status {
     attempt(id, || chat::send(&unsafe { text.read() }))
 }
 
+unsafe extern "C" fn api_save_replay(id: ScriptId, path: Str, part: *const TimeSpan) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a valid text, and a part or null.
+        let (path, part) = unsafe { (path.read(), part.as_ref()) };
+        replay::save(&path, part.copied())
+    })
+}
+
+unsafe extern "C" fn api_open_replay(id: ScriptId) -> Status {
+    attempt(id, replay::open)
+}
+
+unsafe extern "C" fn api_open_replay_file(id: ScriptId, path: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || replay::open_file(&unsafe { path.read() }))
+}
+
+unsafe extern "C" fn api_close_replay(id: ScriptId) -> Status {
+    attempt(id, replay::close)
+}
+
+unsafe extern "C" fn api_seek_replay(id: ScriptId, position: f32) -> Status {
+    attempt(id, || replay::seek(position))
+}
+
+unsafe extern "C" fn api_set_replay_speed(id: ScriptId, speed: f32) -> Status {
+    attempt(id, || replay::set_speed(speed))
+}
+
+unsafe extern "C" fn api_watch_kart(id: ScriptId, kart: i32) -> Status {
+    attempt(id, || replay::watch(kart))
+}
+
+unsafe extern "C" fn api_set_replay_camera(id: ScriptId, index: i32) -> Status {
+    attempt(id, || replay::set_camera(index))
+}
+
+unsafe extern "C" fn api_hold_look(id: ScriptId, kart: i32, look: *const KartLook) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || looks::hold_look(id, kart, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_release_look(id: ScriptId, kart: i32) {
+    ask((), || looks::release_look(id, kart));
+}
+
+unsafe extern "C" fn api_hold_paints(
+    id: ScriptId,
+    kart: i32,
+    files: *const Str,
+    count: usize,
+) -> Status {
+    attempt(id, || {
+        let files: Vec<_> = (0..count)
+            // SAFETY: the script passes this many valid texts.
+            .map(|index| unsafe { in_folder(id, files.add(index).read()) })
+            .collect();
+        looks::hold_paints(id, kart, &files)
+    })
+}
+
+unsafe extern "C" fn api_release_paints(id: ScriptId, kart: i32) {
+    ask((), || looks::release_paints(id, kart));
+}
+
 unsafe extern "C" fn api_restore_sound(id: ScriptId, kart: i32, what: GameSound, sample: i32) {
     ask((), || sounds::restore(id, kart, what, sample));
 }
@@ -1346,9 +1427,12 @@ questions! {
     api_camera() -> Camera = camera::seen;
     api_game_camera(index: i32) -> Camera = camera::game_camera;
     api_kart_look(kart: i32) -> KartLook = state::kart_look;
+    api_recording() -> TimeSpan = replay::recording;
+    api_replay() -> Replay = replay::replay;
 }
 
 lists! {
+    api_replay_cameras() -> Text<128> = replay::cameras;
     api_karts() -> Kart = state::karts;
     api_standings() -> Standing = state::standings;
     api_drivers() -> Driver = state::drivers;
