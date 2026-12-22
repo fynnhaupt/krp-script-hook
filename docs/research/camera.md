@@ -15,7 +15,7 @@ All of this runs on the main thread; engine call 868 in a forwarder is a good mo
 | Switch between cockpit and chase camera while driving | Write `0` (cockpit) or `1` (chase) to the `int` at `0x408860`, or call `0x1c230()`, which toggles it like the player's key | observed |
 | Change the cockpit field of view | Write the `float` at `0x66E040`. It works from the next frame | observed |
 | Change the chase camera's field of view | Replace the value of engine call 176; the game uses a fixed 75 | 75 observed |
-| Put the driving camera anywhere | Replace the matrix of 177 and the value of 176 in a forwarder. Set `0x408860` to `1` first: the cockpit view draws the kart with separate models for the inside (`0x7c8a0`) | replacing 177 and 176 observed, see [engine-calls.md](engine-calls.md#runtime-check-overriding-the-camera); the advice is derived |
+| Put the driving camera anywhere | Replace the matrix of 177 and the value of 176 in a forwarder. Set `0x408860` to `1` first: in the cockpit view the driver has no head and helmet, and the visor's dirt lies over the picture. See [script-camera-and-panels.md](script-camera-and-panels.md#cockpit-or-chase-view) | observed |
 | Show an onboard or trackside camera while driving | Ask engine call 393 for it and use its matrix and field of view in 177 and 176, see [Any camera at any time](#any-camera-at-any-time) | 393's results observed; the combination is derived |
 | Add own onboard cameras | Load an own `cameras.cfg` with engine call 394 | observed |
 | Switch the replay camera | Return `1` from the plugin callback `SpectateCameras`, or write the `int` at `0x56939C` | writing observed; the callback's answer read only |
@@ -27,7 +27,7 @@ There is no free camera while driving. The player has two views there, and no ot
 
 - Matrices are 16 `float`s, row by row: the columns are right, up, forward and position, so the position is in elements 3, 7 and 11. `y` is up. Distances are metres.
 - Angles are degrees. Positive yaw turns right, positive pitch looks down (observed).
-- The field of view is the horizontal angle on a 4:3 screen. On a wider screen the engine widens it (`0x2ab8a0`): the picture shows `2·atan(tan(fov / 2) · aspect / 1.3333)`. At 16:9, `65` shows about 81° and `75` about 91°.
+- The field of view is the horizontal angle on a 4:3 screen. On a wider screen the engine widens it (`0x2ab8a0`): the picture shows `2·atan(tan(fov / 2) · aspect / 1.3333)`. At 16:9, `65` shows about 81° and `75` about 91°. The full formula from a point in the world to the picture is in [world-drawing.md](world-drawing.md#world-to-screen).
 
 A camera that the game computes, `out` below, starts the same everywhere:
 
@@ -51,7 +51,7 @@ Afterwards the caller sends 177 and 176 and keeps copies:
 | `0x66C878` | camera velocity |
 | `0x66C884` | look yaw. Game event 24 (`0x91b20`) reads it (inferred: to turn the driver's head) |
 
-The sound listener (`0x7d3f0`) and engine call 837, which tells the server what this player watches, take the game's own camera. A camera replaced in 177 does not change them.
+The sound listener (`0x7d3f0`) and engine call 837, which tells the server what this player watches, take the game's own camera. A camera replaced in 177 does not change them (observed for the listener, read for 837). To move the listener too, see [script-camera-and-panels.md](script-camera-and-panels.md#the-sound-listener).
 
 The server uses 837 to send the near karts first (`0x307780`): it measures from the kart with the id in `0x66C834`, and from the camera's position in `0x66C838` only if there is no such kart. See [network.md](network.md#how-fresh-the-values-are).
 
@@ -220,7 +220,7 @@ The game poses the local kart's set in every frame while driving, because the bi
 
 For a helmet camera, pose the set yourself, right before 393 (observed):
 
-1. Get the number of the driver model's `helmet` node: engine call 120 `(out node, model, "helmet")`, with the model from slot offset `0x0A0C`.
+1. Get the number of the helmet model's `helmet` node: engine call 120 `(out node, model, "helmet")`, with the model from slot offset `0x0A0C`. The driver's body, at `0x0A08`, has no such node (observed).
 2. Get the node's matrix: engine call 124 `(model, node, out matrix)`.
 3. Send 398 with `slot + 0x85BC` as the kart matrix, that matrix as the helmet matrix, and `slot + 0x8608` as the velocity.
 4. Send 393.
@@ -367,8 +367,10 @@ A plugin that returns `1` after filling in argument 4 switches to that camera (r
 
 | Screen | Function | Camera |
 | ------ | -------- | ------ |
-| Home and viewer | `0x115c60` | Orbit or free, computed by `0x33af0` from a struct at `0x569DE0`: mode `+0x00` (`0` orbit, `1` free), distance `+0x04`, angles `+0x08`, `+0x0C`, shift `+0x10`, `+0x14`, free angles `+0x18`, `+0x1C`, free position `+0x20`. Starts from `home_camera…` and `home_freecamera…` in the profile's `[ui]` |
-| Pit | `0xb8300` | Orbit round the kart or the setup view; the automatic camera of set `0` (393) while `0x67AD0C` is not `0` |
+| Home, with the viewer and the kart selection (`bike_choose`) | `0x115c60` | Orbit or free, computed by `0x33af0` from a struct at `0x569DE0`, or at `0x569E0C` while the `int` at `0x569D68` is `1`, as the kart selection sets it (read): mode `+0x00` (`0` orbit, `1` free), distance `+0x04`, angles `+0x08`, `+0x0C`, shift `+0x10`, `+0x14`, free angles `+0x18`, `+0x1C`, free position `+0x20`. Starts from `home_camera…` and `home_freecamera…` in the profile's `[ui]`, the second struct from `home_camera2…` and `home_freecamera2…` |
+| Pit | `0xb8300` | Orbit round the kart or the setup view; the automatic camera of set `0` (393) while `0x67AD0C` is not `0`. The photo screen uses `0x33af0` with a struct of the same layout at `0x563078` |
+
+The player moves the camera (`0x32c30`) only in the viewer, the kart selection and the pit's photo screen, not in the main menu. The keys are in [script-camera-and-panels.md](script-camera-and-panels.md#per-screen).
 
 ## VR
 
@@ -406,10 +408,9 @@ While driving, 176, 177, 393 and 398 came once per frame each (about 1,500 frame
 
 Opening the replay from the track and going back starts the run again: `RunInit` and `RunStart` came, and the kart stood at the start.
 
-Not covered: how any of it looks, because the window was minimized; other players; the pit and home cameras; look back and side look with the real keys.
+Not covered: how any of it looks, because the window was minimized (for a replaced camera, see the screenshots' results in [script-camera-and-panels.md](script-camera-and-panels.md#free-camera)); other players; the pit and home cameras; look back and side look with the real keys.
 
 ## Unknowns
 
-- What the picture looks like with a replaced camera in the cockpit view: which parts of the driver and kart are hidden, and what the visor does. A person has to look.
 - Whether `SpectateCameras` really switches the camera when a plugin answers. The probe doesn't export it.
 - VR: everything beyond the code.
