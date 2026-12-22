@@ -220,7 +220,7 @@ Every kart, local or remote, has a kart slot (`0x6F8540 + i * 0x9ED8`, see [game
 | `0x8590` | `int` | the kart's client is connected |
 | `0x8594` | `int` | entity id: what the network calls the kart |
 | `0x8598` | `int` | handle of the body that stands for a remote kart in world 1 (engine calls 529–534, see [vehicle.md](vehicle.md#vehicle-pools)) |
-| `0x85A0` | `int` | the kart is on track (observed: `1` on track, `0` in the pit) |
+| `0x85A0` | `int` | the kart is on track (observed for the own kart: `1` on track, `0` in the pit). A remote kart can have `1` here without a pose: test `0x85B8` |
 | `0x85A4` | 5,716 bytes | the kart's state in the layout of [the 512 struct](engine-calls.md#the-512-struct) |
 | `0x85B8` | `int` | the state above is valid; part of it, at `0x14`. For a remote kart it goes to `0` when no data comes, while `0x85A0` stays `1` (observed). Use this one to test for a pose |
 | `0x9BF8` | | the kart's static data (setup part) |
