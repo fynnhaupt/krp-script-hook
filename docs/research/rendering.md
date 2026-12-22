@@ -17,6 +17,7 @@ How the game draws a frame, and where a script can draw into it. Terms and call 
 | Draw 2D over everything | Before `SwapBuffers` (`0x1ab100`) | Read |
 | Put a box or ball in the world | Calls 89 and 86, then 91 or 90 to place it, 92 to remove it | Observed |
 | Put text in the world | Calls 204, 205, 206 | Observed |
+| Draw lines, pictures and textured triangles in the world, hidden where they should be | Strip sets, calls 198–203, see [world-drawing.md](world-drawing.md#strips-198203) | Observed |
 | Load a model into the world | Call 81, then 91 or 90 | Observed |
 | Change fog, ambient light, the sun's colour and direction | Calls 72, 71, 181, 180. The sun is light 0 | Observed |
 | Read the camera | View and viewport structs, see [Camera](#camera) | Observed |
@@ -28,7 +29,7 @@ Drawing calls made **before** call 66, such as in the forwarder at call 868, do 
 
 ## Frame order
 
-The frame function `0x1aac80`, outside a dedicated server:
+The frame function `0x1aac80`, outside a dedicated server. Which point suits which task, and what each screen sends, is in [frame-order.md](frame-order.md).
 
 | Step | Function | What |
 | ---- | -------- | ---- |
@@ -67,7 +68,7 @@ Where call 66 comes from, by screen. Screens without a 3D scene don't send it.
 | `mtrack`, `mtrackm` (on track) | `0x121100`, `0x125380` | Step 7, event 5 of the HUD panel |
 | `pit` | `0xb8840` | Step 7, event 5 of the panel `idd_home` |
 | `home` | `0x115c60`, from the panel callback `0x118b50` | Step 7, event 19 of a widget: among the widgets, not before them |
-| `replay` | `0xf7390`, its frame function | **Step 4**, with 946, 947 and 948; so before 20 and 21, and before all of the UI |
+| `replay` | `0xf7390`, its frame function | **Step 4**: 177, 176, 66, 946, 947, 948, then 20 and 21; so before all of the UI drawing (observed, see [frame-order.md](frame-order.md#what-each-screen-does)) |
 
 ### Runtime check (2026-12-22, `release14`)
 
@@ -80,7 +81,7 @@ Observed:
 - The order in the log was 20, 164, 177, 176, 90, 66, 946, 947, 948.
 - A full-width rectangle drawn with call 243 at call 868 was not in the picture: the world covered it.
 
-Not covered: 187, 235 and 241 (the HUD was not on screen, so they were not sent), the replay, other screens, VR. The place of 174 and 175 in the order is read, not traced.
+Not covered: 187, 235 and 241 (the HUD was not on screen, so they were not sent), VR. The replay and more screens were checked later, see [frame-order.md](frame-order.md#runtime-check). The place of 174 and 175 in the order is read, not traced.
 
 ## After call 66
 
@@ -96,16 +97,23 @@ What else it leaves behind depends on the pass that ran last. Observed directly 
 | Blending | on | on | on | off |
 | Depth buffer | the scene's | the scene's | the scene's | **empty** (1.0 everywhere) |
 
+The replay and the pit leave the same state as the track (observed).
+
+**With several viewports, the matrices and the depth buffer are those of the viewport drawn last.** In the others the depth buffer is empty (observed), so nothing drawn there with OpenGL is hidden. See [world-drawing.md](world-drawing.md#several-viewports).
+
 With a clear visor and with HDR, the shader program and the framebuffer were 0 and lighting was off. Face culling and fog (with the track's density) were on and the alpha test was off with a clear visor. The active texture unit was 7 (`GL_TEXTURE7`) with a clear visor and 0 with dirt or rain.
 
 The visor gets dirty by driving: the game sends call 174 with a growing opacity every frame in the cockpit view, and the effect is drawn from 1/255 on. So a script that relies on the leftover matrices works at the start of a run and breaks later (inferred: the dirt was forced in the check, not driven up).
 
 Rules for drawing here:
 
-1. **Load your own matrices**, from the view and the viewport. [Camera](#camera) has the formulas.
+1. **Load your own matrices**, from the view and the viewport. [Camera](#camera) has the formulas. This works over a dirty visor too (observed).
 2. **Turn the depth test on.** Select texture unit 0 and switch its texture off, or bind your own: a texture of the scene is still enabled there.
-3. **Put the OpenGL state back, or go through the state cache.** The engine remembers the state it set and skips calls it thinks are not needed.
-4. With HDR on, use objects and world text instead: the scene's depth stays in another framebuffer.
+3. **Fog is still on**, so it colours what you draw with distance, like the world (observed). Disable `GL_FOG` if you don't want that.
+4. **Put the OpenGL state back, or go through the state cache.** The engine remembers the state it set and skips calls it thinks are not needed.
+5. With HDR on, use objects, strips and world text instead: the scene's depth stays in another framebuffer.
+
+The steps in full are in [world-drawing.md](world-drawing.md#opengl-after-call-66).
 
 ### Runtime check (2026-12-22, `release14`)
 
@@ -119,7 +127,7 @@ Observed:
 - The same below the ground did not show at the pixel read inside it, so the depth test works.
 - A rectangle drawn after that with call 243 had exactly its own colour.
 
-Not covered: several viewports, the replay, VR, and a triangle drawn with own matrices over a dirty visor.
+Not covered: VR. Several viewports, the replay, fog and own matrices over a dirty visor were checked later, see [world-drawing.md](world-drawing.md#runtime-checks).
 
 ### State cache
 
@@ -191,9 +199,9 @@ Observed:
 - The first viewport (handle 0) had near 0.1, far 1000, all of the target. The view had field of view 65 and the camera at (−95.63, 0.76, −30.00), with the kart at (−95.58, 0.04, −30.00).
 - With `t` = tan(32.5°) × 1.7778 ÷ 1.3333 = 0.8494, the formulas give [0] = 1.177, [5] = 2.093 and a near distance of 0.0208. The matrix held 1.177, 2.093 and −0.0415 in [14], which is a near distance of 0.0208.
 - The modelview matrix was the inverse of the camera matrix.
-- The target read 1280, 720, 1.7778. In a minimized window the size is 0 and the aspect is not a number.
+- The target read 1280, 720, 1.7778. In a window **started** minimised the size is 0 and the aspect is not a number. The game reads the window's size only when it makes the window (`0x66B9C8`, `0x66BE70`), so minimising it later keeps 1280 × 720 there, see [frame-order.md](frame-order.md#minimised-and-in-the-background).
 
-Not covered: several viewports, orthographic viewports, VR, mirrors.
+Not covered: orthographic viewports, VR, mirrors. Other window shapes, fields of view and a second viewport fitted the formulas in a later check, see [world-drawing.md](world-drawing.md#runtime-checks).
 
 ## The world pass (call 66)
 
@@ -231,17 +239,21 @@ Calling 66 a second time in a frame works (observed), and the game does so itsel
 
 | Call | Function | Effect |
 | ---- | -------- | ------ |
-| 69 `(p sky, f, f, p background, f, f, f, p colour)` | `0x26b500` | Sky and background models with rotation, height and (background) size. The colour is 3 `float`; it fills the reflection's sky. **Returns 1 and does nothing while a sky is set** (`0x977140`): send 70 first |
-| 70 `()` | `0x26b620` | Remove the sky |
+| 69 `(p sky, f, f, p background, f, f, f, p colour)` | `0x26b500` | Sky and background models with rotation in degrees, height and (background) size. The colour is 3 `float`; it fills the reflection's sky. **Returns 1 and does nothing while a sky is set** (`0x977140`): send 70 first |
+| 70 `()` | `0x26b620` | Remove the sky and the background. The clear colour at `0x977170` then shows in their place (observed) |
 | 71 `(f r, f g, f b)` | `0x26b680` | Ambient light, kept at `0x977160` |
 | 72 `(f density, f r, f g, f b)` | `0x26b6e0` | Fog, kept at `0x977090` (density) and `0x977130` (colour, limited to 0–1). `GL_EXP`; density 0 is no fog. The sky gets no fog |
 | 180 `(i light, f x, f y, f z)` | | Direction **towards** the light |
 | 181 `(i light, f r, f g, f b)` | | Its colour |
 | 182 `(out, i type)` / 183 `(i light)` | | Create / free a light: 0 directional, 1 point, 2 spot. Handles count from 0 |
-| 73 `()` | | Work out the track's lighting again after a weather change |
+| 73 `()` | `0x26b760` | Work out the light on the track's static objects again: walls, fences, boards, trees beside the track. Ground, karts and background follow a change without it. Takes 15–21 ms on `essay` (observed) |
 | 184 `(out, p .lgh, p glow.cfg)` / 185 | | Load / free a track's lamps |
 
 Lights are 100 × 60 bytes at `0x96F540`: +0 in use, +4 type, +8 position, +20 1 ÷ `attenuationfactor` of the lamp's file, +24 direction, +36 colour, +48 and +52 cosines of the cone, +56 falloff. **The sun is light 0**; the game keeps its handle at `0x8F15A8`. The shadow maps are drawn from its direction, too.
+
+The sky is drawn unlit: 71, 72 and 181 do not change it (observed). How to tint it, fade one sky into another or change the time of day is in [live-conditions.md](live-conditions.md).
+
+In each frame the scene (`0x2b1ad0`) places only two models around the camera: the sky, whose handle is at `0x977144`, and the background, at `0x977148`. The sky doesn't reach below the horizon, so a high camera shows black beyond the edge of the terrain (observed, see [script-camera-and-panels.md](script-camera-and-panels.md#free-camera)).
 
 ### Where the values come from (`.amb`)
 
@@ -275,7 +287,7 @@ Observed:
 - With the track's sky set, call 69 returned 1 and changed nothing. After 70, which returned 0, 69 with `misc\skies\rainysky.edf` and no background returned 0 and set the sky.
 - Use call 72, not `poke`: setting the "fog on" flag `0x977094` to 0 by hand left fog on for everything, the sky too, because of the state cache.
 
-Not covered: a picture of the changed sky, 73, 182–185.
+Not covered: 182–185. Pictures of a changed sky and the effect of 73 come from a later check, see [live-conditions.md](live-conditions.md#runtime-check-2026-12-22-release14).
 
 ## Objects in the world
 
@@ -288,12 +300,12 @@ Objects are found by handle in the pool at `0x975990`, 6416 bytes each. Only som
 | 85 `(out)` | Empty object |
 | 86 `(out, f radius, i segments, i colour)` | Ball |
 | 87 `(out, f radius, f height, i segments, i colour, p matrix)` | Cylinder |
-| 89 `(out, f x, f y, f z, i colour, p matrix)` | Box with these side lengths. **The matrix must not be null** |
+| 89 `(out, f x, f y, f z, i colour, p matrix)` | Box with these side lengths. The matrix is the box's pose **inside** the object and adds to the pose from 90 or 91: pass an identity matrix and place the object afterwards (observed). **It must not be null** |
 | 90 `(i object, p matrix)` | Place it with a matrix |
 | 91 `(i object, f x, f y, f z)` | Place it by position |
 | 92 `(i object)` | Remove it |
 | 93 `(i object, i hide)` | Hide or show |
-| 94 / 95 `(i object, i viewport)` | Hide it in this viewport / show it only there. The number is the viewport's handle **+ 1**; 0 is none |
+| 94 / 95 `(i object, i viewport)` | Hide it in this viewport / show it only there. The number is the viewport's handle **+ 1**; 0 is none. Observed with a second viewport |
 | 96 `(i object, f alpha)` | Transparency, 0–1 |
 | 99 `(out, i object, p name)` | Find a texture by name; counts from 1 |
 | 112 `(i object, i texture, i frame)` | Choose a frame of an animated texture |
@@ -334,7 +346,9 @@ A label is hidden nearer than `near` and fades in over the next `fade in`; it fa
 
 ### Lines
 
-There is no engine call for a line in the world. The game draws none itself: its only code for 3D lines, a list of boxes at `0x9759A0`, is never filled. Draw lines with OpenGL after call 66, or use a thin box (89). Calls 244 and 245 draw 2D lines.
+Strip sets (calls 198–203) draw flat ribbons, textured quads and triangles in the world, with depth: karts and walls hide them (observed). A line is a thin ribbon turned to the camera. The calls and recipes are in [world-drawing.md](world-drawing.md#strips-198203).
+
+Lines with a width in pixels need OpenGL after call 66. The engine's own code for such 3D lines, a list of boxes at `0x9759A0`, is never filled. Calls 244 and 245 draw 2D lines.
 
 ### Runtime check (2026-12-22, `release14`)
 
@@ -352,7 +366,7 @@ Observed:
 
 Turning and moving nodes (122, 123), attaching (83), animations (129–133) and texture frames (112) were tried in another check and work, see [model-files.md](model-files.md#runtime-check).
 
-Not covered: what calls 94 and 95 change in the picture.
+Calls 94 and 95, strips and boxes with an identity matrix were checked in [world-drawing.md](world-drawing.md#runtime-checks).
 
 ## 2D drawing
 
@@ -363,7 +377,7 @@ All of these draw at once, into the current target, and load identity matrices. 
 | 186 `(out, p .fnt)` / 188 `(i font)` | Load / free a font. `misc\misc.fnt` is the game's |
 | 187 `(i font, f x, f y, f height, i colour, p text, i align)` | Text. Align 0 left, 1 centre, 2 right |
 | 190 `(p float, i font, f height, p text)` | The text's width, in the same unit as `x` |
-| 233 `(p file, out)` / 238 | Load / free a picture |
+| 233 `(out, p file)` / 238 | Load / free a picture |
 | 235 `(i picture, f left, f top, f right, f bottom)` | Draw it |
 | 237 `(i picture, f position)` | Which frame of an animated `.frm` picture to draw, 0–1. No effect on other pictures; see [ui.md](ui.md#pictures) |
 | 239, 240 | Free quads, without and with a picture: 4 points of 12 bytes |
@@ -438,7 +452,7 @@ Without HDR and lens effects there is no post-processing.
 - `0x26b890` writes `e3dlog.txt` with the driver's name, version and limits.
 - The window is made by `0x1a6f70`, its window procedure is `0x1a6d10`. In a window it is centred with a title bar; in fullscreen it is a topmost popup.
 - Call 61 `(width, height, colour depth, fullscreen, refresh, vsync, multisample)` sets the mode: at once the first time, later after the next swap (`0x1aaf60`). `fullscreen` 1 changes the display mode with `ChangeDisplaySettingsEx`, 2 only covers the screen. `vsync` 0 and 1 set the swap interval; other values leave it.
-- **A mode change makes a new context** (observed: the handle at `0x625420` changed after call 61), so textures, buffers and shaders a script made are lost. Compare `wglGetCurrentContext` with the last one to notice it.
+- **A mode change makes a new window and a new context** (observed: the handles at `0x66BE60` and `0x625420` changed after call 61), so textures, buffers and shaders a script made are lost, and so are its hooks on the window. Compare `wglGetCurrentContext` with the last one to notice it. Engine handles stay valid, see [lifetimes.md](lifetimes.md#change-of-the-display-mode).
 - `core.ini` `[display] setup` names a file for several monitors. The extra pictures are read back and copied to windows with `BitBlt`.
 
 ## Frame timing
@@ -481,10 +495,10 @@ Read only, nothing checked.
 - Command line: `-vr` tries Oculus, then OpenVR; `-vro` Oculus only; `-vrs` OpenVR only. `0x621B54` (call 63) is 0 none, 1 Oculus, 2 OpenVR; `0x975E4C` holds the same for the current frame.
 - Each eye is a viewport with the headset's own frustum, in one call 66.
 - After call 66 the UI's own texture is bound. 2D goes there, and it is shown as a panel in the world (`0x2b71d0`), placed by call 80. So a script that draws 3D after call 66 draws into the **UI panel** in VR, not into the eyes.
-- For 3D in both eyes use objects and world text, which call 66 draws itself.
+- For 3D in both eyes use objects, strips and world text, which call 66 draws itself.
 
 ## Unknowns
 
-- What call 66 leaves behind in VR, with several viewports and in the replay.
+- What call 66 leaves behind in VR.
 - How mirrors, video screens and the ground reflection look when switched: they were read, not seen. In the rain, two pictures with `0x9770D0` 0 and 1 did not differ visibly.
 - Whether the VR path works as read. Only a person with a headset can check it.
