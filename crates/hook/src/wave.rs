@@ -9,6 +9,8 @@ pub struct Wave {
 }
 
 const PCM: u16 = 1;
+/// Over 20 minutes in stereo.
+const MAXIMUM_SAMPLES: usize = 1 << 27;
 const FLOAT: u16 = 3;
 /// The real format stands further back.
 const EXTENSIBLE: u16 = 0xFFFE;
@@ -48,6 +50,9 @@ impl Wave {
         }
         if samples.is_empty() || !samples.len().is_multiple_of(channels as usize) {
             return Err("there are no samples, or not the same number for each channel".into());
+        }
+        if samples.len() > MAXIMUM_SAMPLES {
+            return Err("this sound is too long".into());
         }
         Ok(Self {
             rate,

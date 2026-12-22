@@ -271,7 +271,9 @@ impl Context {
 
     /// Holds how loud some of the game's sounds are, as a multiple of what the game wants, from 0
     /// to 4: for one kart, or with `None` for everything of this kind. Volumes for one kart and
-    /// for all multiply. A single sound doesn't get louder than its file.
+    /// for all multiply. A single sound doesn't get louder than its
+    /// file, nor [`EVERYTHING`](SoundGroup::EVERYTHING) and [`INTERFACE`](SoundGroup::INTERFACE)
+    /// louder than the highest setting of the game.
     pub fn hold_volume(&mut self, kart: Option<i32>, group: SoundGroup, volume: f32) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.hold_volume)(self.script, kart_code(kart), group, volume) })

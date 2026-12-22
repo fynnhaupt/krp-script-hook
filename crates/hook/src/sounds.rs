@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_int;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use krp_script_hook_sdk::abi::{Level, NO_KART, ScriptId};
 use krp_script_hook_sdk::{GameSound, Playback, SoundGroup, Vec3};
@@ -41,6 +41,7 @@ const CLOSE_MUSIC: c_int = 686;
 /// The player's volumes.
 const MASTER_SETTING: usize = 0x66DE48;
 const INTERFACE_SETTING: usize = 0x66DE4C;
+const MUSIC_SETTING: usize = 0x66DE50;
 /// The wind's two layers: number of samples and their sources.
 const WIND: [(usize, usize); 2] = [(0x4088A8, 0x4088A8 + 244), (0x4088A8 + 256, 0x4088A8 + 500)];
 const SIGNAL: usize = 0x410190;
@@ -116,6 +117,8 @@ thread_local! {
     static PLAYING: RefCell<BTreeMap<u32, Playing>> = RefCell::default();
     /// The script that plays music, and the engine's handle.
     static MUSIC: Cell<Option<(ScriptId, c_int)>> = const { Cell::new(None) };
+    /// The volume that the script wants, and the one the engine got.
+    static MUSIC_VOLUMES: Cell<(f32, f32)> = const { Cell::new((1.0, 1.0)) };
     static VOLUMES: RefCell<Vec<Volume>> = const { RefCell::new(vec![]) };
     static REPLACEMENTS: RefCell<Vec<Replacement>> = const { RefCell::new(vec![]) };
     /// The group and the kart of the game's sources, while a script holds a volume.
@@ -126,6 +129,8 @@ thread_local! {
     static GIVEN: RefCell<HashMap<c_int, c_int>> = RefCell::default();
     /// The entries of the impact sets that are changed: the game's buffer and the script's.
     static CHANGED_SETS: RefCell<HashMap<usize, (c_int, c_int)>> = RefCell::default();
+    /// The source of the start signal exists.
+    static HAS_SIGNAL: Cell<bool> = const { Cell::new(false) };
     /// The game has made or removed sources, or a script has changed what it wants.
     static IS_STALE: Cell<bool> = const { Cell::new(false) };
 }
@@ -163,10 +168,17 @@ fn make_buffer(wave: &Wave, flags: c_int) -> Result<c_int, Refusal> {
         std::process::id(),
         next_number()
     );
-    let path = std::env::temp_dir().join(name);
+    // The game can't read from a folder whose name its code page doesn't have
+    let folders = [
+        Some(std::env::temp_dir()),
+        std::env::var_os("PUBLIC").map(PathBuf::from),
+    ];
+    let path = |folder: &PathBuf| ansi::path(folder).is_some();
+    let folder = folders.into_iter().flatten().find(path);
+    let path = folder.unwrap_or_default().join(name);
     std::fs::write(&path, wave.write())
         .map_err(|error| Refusal::Failed(format!("can't write {}: {error}", path.display())))?;
-    let file = ansi::encode(&path.to_string_lossy());
+    let file = ansi::path(&path).unwrap_or_default();
     let mut buffer: c_int = 0;
     // SAFETY: the engine writes one handle and reads the file, whose name lives until it returns.
     let failed = unsafe {
@@ -419,7 +431,12 @@ pub fn play_music(script: ScriptId, path: &Path, volume: f32) -> Result<(), Refu
         return Err(NO_DEVICE.into());
     }
     stop_music(script);
-    let file = ansi::encode(&path.to_string_lossy());
+    let Some(file) = ansi::path(path) else {
+        return Err(Refusal::Failed(format!(
+            "the game can't read the name {}",
+            path.display()
+        )));
+    };
     let mut handle: c_int = 0;
     // SAFETY: the engine writes a handle and reads the file, whose name lives until it returns.
     let failed = unsafe { game::engine()(OPEN_MUSIC, &raw mut handle, file.as_ptr()) != 0 };
@@ -429,11 +446,9 @@ pub fn play_music(script: ScriptId, path: &Path, volume: f32) -> Result<(), Refu
         );
     }
     MUSIC.set(Some((script, handle)));
-    // SAFETY: the calls take a handle and a number.
-    unsafe {
-        tell(MUSIC_VOLUME, handle, Some(volume));
-        tell(PLAY_MUSIC, handle, None);
-    }
+    send_music_volume(handle, volume);
+    // SAFETY: the call takes a handle.
+    unsafe { tell(PLAY_MUSIC, handle, None) };
     Ok(())
 }
 
@@ -453,8 +468,17 @@ pub fn set_music_volume(script: ScriptId, volume: f32) {
     if let Some(handle) = own_music(script)
         && vehicle::check_range(volume, 0.0..=1.0).is_ok()
     {
-        // SAFETY: the call takes a handle and a number.
-        unsafe { tell(MUSIC_VOLUME, handle, Some(volume)) };
+        send_music_volume(handle, volume);
+    }
+}
+
+/// The player's setting applies to a script's music as well.
+fn send_music_volume(handle: c_int, volume: f32) {
+    // SAFETY: static data, and the call takes a handle and a number.
+    unsafe {
+        let sent = volume * game::read::<f32>(MUSIC_SETTING);
+        MUSIC_VOLUMES.set((volume, sent));
+        tell(MUSIC_VOLUME, handle, Some(sent));
     }
 }
 
@@ -596,8 +620,9 @@ fn sources() -> Vec<Source> {
                 add(game::read(list + 4 * sample), SoundGroup::WIND);
             }
         }
+        // The game deletes the source, but keeps its number
         let signal: c_int = game::read(SIGNAL);
-        if signal != 0 {
+        if signal != 0 && HAS_SIGNAL.get() {
             sources.push(Source {
                 handle: signal,
                 kart: NO_KART,
@@ -841,7 +866,8 @@ fn give_buffers() {
             unsafe {
                 let now: c_int = game::read(entry);
                 match (wanted, changed) {
-                    (Some(buffer), changed) if now != buffer => {
+                    // 0 while the game has none loaded
+                    (Some(buffer), changed) if now != buffer && now != 0 => {
                         let original = match changed {
                             Some((original, ours)) if ours == now => original,
                             _ => now,
@@ -871,6 +897,45 @@ fn signal_buffer(now: c_int, is_replaced: bool) -> c_int {
         ORIGINAL.set(now);
     }
     ORIGINAL.get()
+}
+
+/// The game deletes the buffers of its impact sets, and must not take a script's.
+///
+/// # Safety
+/// The place must hold a handle that the game is about to delete.
+unsafe fn keep_from_deletion(place: *mut c_int) {
+    // SAFETY: guaranteed by the caller.
+    let buffer = unsafe { place.read_unaligned() };
+    let changed = CHANGED_SETS.with_borrow(|sets| {
+        let is_here = |entry: usize| game::base() + entry == place as usize;
+        sets.iter()
+            .find(|(entry, (_, ours))| *ours == buffer && is_here(**entry))
+            .or_else(|| sets.iter().find(|(_, (_, ours))| *ours == buffer))
+            .map(|(entry, (original, _))| (*entry, *original))
+    });
+    if let Some((entry, original)) = changed {
+        // SAFETY: as above, and the entry is static data.
+        unsafe {
+            place.write_unaligned(original);
+            game::write(entry, original);
+        }
+        CHANGED_SETS.with_borrow_mut(|sets| sets.remove(&entry));
+        IS_STALE.set(true);
+    }
+}
+
+/// Whether a sound would start without being heard. The game may start it before it sends the
+/// volume.
+fn is_muted(source: c_int) -> bool {
+    let group = GROUPS.with_borrow(|groups| groups.get(&source).copied());
+    let Some((group, kart)) = group else {
+        return false;
+    };
+    match VOLUMES.with_borrow(|volumes| amount(volumes, group, kart)) {
+        amount if f64::from(amount) < SILENT => true,
+        amount if amount < 1.0 => MUTED.with_borrow(|muted| muted.contains(&source)),
+        _ => false,
+    }
 }
 
 /// Changes the game's engine calls about sounds. `true` keeps a call from the engine.
@@ -908,7 +973,7 @@ pub fn change(call: &mut EngineCall) -> bool {
         }
         // The engine keeps a silent sound waiting until it is louder. A hit would take its place
         // among the impacts for good.
-        PLAY if MUTED.with_borrow(|muted| muted.contains(&source)) => {
+        PLAY if is_muted(source) => {
             call.answer = 0;
             return true;
         }
@@ -920,16 +985,36 @@ pub fn change(call: &mut EngineCall) -> bool {
                 IS_STALE.set(true);
             }
         }
-        CREATE_SOURCES => IS_STALE.set(true),
+        CREATE_SOURCES => {
+            IS_STALE.set(true);
+            // SAFETY: only compares addresses.
+            if call.argument(1) as usize == game::base() + SIGNAL {
+                HAS_SIGNAL.set(true);
+            }
+        }
+        DELETE_BUFFERS => {
+            let list = call.argument(1) as *mut c_int;
+            for index in 0..source.max(0) as usize {
+                // SAFETY: the call carries this many handles.
+                unsafe { keep_from_deletion(list.add(index)) };
+            }
+        }
         DELETE_SOURCES => {
             IS_STALE.set(true);
             let list = call.argument(1) as *const c_int;
-            GIVEN.with_borrow_mut(|given| {
-                for index in 0..source.max(0) as usize {
-                    // SAFETY: the call carries this many handles.
-                    given.remove(&unsafe { list.add(index).read_unaligned() });
+            // SAFETY: static data.
+            let signal: c_int = unsafe { game::read(SIGNAL) };
+            for index in 0..source.max(0) as usize {
+                // SAFETY: the call carries this many handles.
+                let deleted = unsafe { list.add(index).read_unaligned() };
+                // The next source gets the same number
+                GIVEN.with_borrow_mut(|given| given.remove(&deleted));
+                GROUPS.with_borrow_mut(|groups| groups.remove(&deleted));
+                MUTED.with_borrow_mut(|muted| muted.remove(&deleted));
+                if deleted == signal {
+                    HAS_SIGNAL.set(false);
                 }
-            });
+            }
         }
         _ => {}
     }
@@ -955,10 +1040,14 @@ pub fn frame() {
             end(|own, _| own == number);
         }
     }
-    if let Some((script, _)) = MUSIC.get()
-        && !is_music_playing(script)
-    {
-        stop_music(script);
+    if let Some((script, handle)) = MUSIC.get() {
+        let (volume, sent) = MUSIC_VOLUMES.get();
+        if !is_music_playing(script) {
+            stop_music(script);
+        // SAFETY: static data.
+        } else if sent != volume * unsafe { game::read::<f32>(MUSIC_SETTING) } {
+            send_music_volume(handle, volume);
+        }
     }
     let has_volumes = VOLUMES.with_borrow(|volumes| !volumes.is_empty());
     if !has_volumes && GROUPS.with_borrow(|groups| !groups.is_empty()) {
