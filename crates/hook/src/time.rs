@@ -170,6 +170,10 @@ fn pause(on: bool) {
 
 pub fn hold_pause(script: ScriptId) -> Result<(), Refusal> {
     check_alone()?;
+    // Client and server stand still in a pause, and could never finish
+    if state::screen().contains("connection") {
+        return Err("the session is still loading".into());
+    }
     if let Some(owner) = PAUSED_BY.get().filter(|owner| *owner != script) {
         return Err(Refusal::Taken(owner));
     }

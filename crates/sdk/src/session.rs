@@ -151,9 +151,9 @@ impl SessionPlan {
 pub struct ChatLine {
     /// Who wrote it, in brackets if only for the player. Empty for messages of the server and the
     /// game.
-    pub name: Text<128>,
+    pub name: Text<300>,
     /// What it says.
-    pub text: Text<256>,
+    pub text: Text<456>,
     /// The colour the game shows it in.
     pub color: Color,
 }
@@ -254,8 +254,8 @@ impl Context {
     /// Turns a test session into another one, with the game's own rules, lights and times. For a
     /// race, the player's kart goes to its place on the grid.
     ///
-    /// The test session is back a few seconds after the end, with [`end_session`] or when the
-    /// script stops. Starting another one in place of the script's own is fine.
+    /// The test session is back after the end, with [`end_session`] or when the script stops. After
+    /// a race the results stay for a minute first, after others for a few seconds. Starting another one in place of the script's own is fine.
     ///
     /// Works only in a test session, while the player [is alone](Self::is_alone) and on the track.
     ///

@@ -86,7 +86,6 @@ fn recurse(context: &mut Context) {
     std::hint::black_box(context);
 }
 
-/// What the test plays.
 /// Weather, light, time, sessions and the chat: a word for the function, then its arguments.
 fn change_session(context: &mut Context, arguments: &[String]) -> Option<String> {
     let number = |index: usize| arguments.get(index + 1)?.parse::<f32>().ok();
@@ -147,6 +146,7 @@ fn change_session(context: &mut Context, arguments: &[String]) -> Option<String>
     })
 }
 
+/// What the test plays.
 #[derive(Default)]
 struct Sounds {
     made: Vec<Sound>,

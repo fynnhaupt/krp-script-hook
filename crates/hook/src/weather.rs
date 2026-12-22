@@ -81,15 +81,41 @@ struct HeldWeather {
     script: ScriptId,
     record: Record,
     wetness: f32,
-    before: Record,
+    /// What the game had in each of the records that have `record` now
+    before: Vec<(*mut Record, Record)>,
     wetness_before: f32,
+}
+
+impl HeldWeather {
+    fn before(&self, place: *mut Record) -> Option<Record> {
+        let mut all = self.before.iter();
+        all.find(|(other, _)| *other == place)
+            .map(|(_, record)| *record)
+    }
+
+    /// Notes what the game wants in a record.
+    fn note(&mut self, place: *mut Record, record: Record) {
+        self.before.retain(|(other, _)| *other != place);
+        self.before.push((place, record));
+    }
+
+    /// Notes what the records of the current session have, unless it is the script's.
+    fn note_current(&mut self) {
+        for place in current_records() {
+            // SAFETY: the records are static data.
+            let record = unsafe { place.read() };
+            if record != self.record || self.before(place).is_none() {
+                self.note(place, record);
+            }
+        }
+    }
 }
 
 struct HeldLight {
     script: ScriptId,
     light: Light,
     /// What walls and trees have, and since when the light is another one or stands still
-    baked: Light,
+    baked: Option<Light>,
     since_baked: f32,
     since_changed: f32,
 }
@@ -149,6 +175,17 @@ fn server_record(session: i32) -> Option<*mut Record> {
     (!record.is_null()).then_some(record)
 }
 
+/// The records of the current session, of the client and of the server.
+fn current_records() -> impl Iterator<Item = *mut Record> {
+    let own = record();
+    let server = if own.is_some() && has_server() {
+        server_record(session_number())
+    } else {
+        None
+    };
+    own.into_iter().chain(server)
+}
+
 fn wetness() -> f32 {
     // SAFETY: static data.
     unsafe { game::read(WETNESS) }
@@ -159,12 +196,19 @@ fn wetness() -> f32 {
 /// # Safety
 /// As for [`game::write`], with places for records.
 pub unsafe fn copy_to(places: &[usize]) {
-    if let Some(record) = record() {
+    let Some(current) = record() else { return };
+    WEATHER.with_borrow_mut(|held| {
         for place in places {
+            let place = (game::base() + place) as *mut Record;
+            if let Some(held) = held
+                && let Some(before) = held.before(current)
+            {
+                held.note(place, before);
+            }
             // SAFETY: guaranteed by the caller; the record is static data.
-            unsafe { game::write(*place, record.read()) };
+            unsafe { place.write(current.read()) };
         }
-    }
+    });
 }
 
 /// Switches everything to other weather. Both worlds, both sessions and the picture each have
@@ -267,13 +311,16 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
             Ok(is_other.then_some(weather.wetness))
         }
         None => {
-            *held = Some(HeldWeather {
+            let mut new = HeldWeather {
                 script,
-                record,
+                record: now,
                 wetness: weather.wetness,
-                before: now,
+                before: vec![],
                 wetness_before: self::wetness(),
-            });
+            };
+            new.note_current();
+            new.record = record;
+            *held = Some(new);
             Ok(Some(weather.wetness))
         }
     })?;
@@ -285,8 +332,14 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
 
 pub fn release_weather(script: ScriptId) {
     let held = WEATHER.with_borrow_mut(|held| held.take_if(|held| held.script == script));
-    if let Some(held) = held {
-        switch(held.before, Some(held.wetness_before));
+    let Some(held) = held else { return };
+    // Also those of other sessions, which may come back
+    for (place, record) in &held.before {
+        // SAFETY: the records are static data.
+        unsafe { place.write(*record) };
+    }
+    if let Some(before) = record().and_then(|place| held.before(place)) {
+        switch(before, Some(held.wetness_before));
     }
 }
 
@@ -313,7 +366,15 @@ pub fn change(call: &mut EngineCall) -> bool {
         }
         // SAFETY: static data of a known game.
         _ if call.argument(0) as c_int != unsafe { game::read::<c_int>(SUN) } => return false,
-        SUN_DIRECTION => light.sun = Vec3::new(number(1), number(2), number(3)),
+        SUN_DIRECTION => {
+            light.sun = Vec3::new(number(1), number(2), number(3));
+            // Only a track that was just loaded gets it, and that has no light yet
+            LIGHT.with_borrow_mut(|held| {
+                if let Some(held) = held {
+                    held.baked = None;
+                }
+            });
+        }
         _ => light.sun_color = color(1),
     }
     GAME_LIGHT.set(Some(light));
@@ -404,7 +465,7 @@ fn tint_sky(tint: Color, ambient: Color) {
         TINTED.set(Some(Tinted { handle, materials }));
         set_pass(model, SKY_PASS, BACKGROUND_PASS);
     }
-    let part = |tint: f32, ambient: f32| tint / ambient.max(0.001);
+    let part = |tint: f32, ambient: f32| tint / ambient.clamp(0.001, 1.0);
     let light = [
         part(tint.red, ambient.red),
         part(tint.green, ambient.green),
@@ -474,7 +535,7 @@ pub fn hold_light(script: ScriptId, light: &Light) -> Result<(), Refusal> {
             *held = Some(HeldLight {
                 script,
                 light: *light,
-                baked: before,
+                baked: Some(before),
                 since_baked: LONGEST,
                 since_changed: 0.0,
             });
@@ -506,9 +567,9 @@ pub fn frame(elapsed: f32) {
         held.since_changed += elapsed;
         // Moving light in steps, and then once more when it has settled
         let is_due = held.since_changed > SETTLED || held.since_baked >= LONGEST;
-        let bakes = is_due && held.baked != held.light;
+        let bakes = is_due && held.baked != Some(held.light);
         if bakes {
-            held.baked = held.light;
+            held.baked = Some(held.light);
             held.since_baked = 0.0;
         }
         Some((held.light, bakes))
@@ -519,14 +580,22 @@ pub fn frame(elapsed: f32) {
             bake();
         }
     }
-    // The next session of an event starts with weather of its own
-    let held = WEATHER.with_borrow(|held| held.as_ref().map(|held| (held.record, held.wetness)));
-    if let Some((wanted, wetness)) = held
-        && let Some(record) = record()
+    // The next session of an event starts with weather of its own, and a server may change it
+    let is_other = |held: &mut HeldWeather| {
         // SAFETY: static data.
-        && unsafe { record.read() } != wanted
-    {
-        switch(wanted, Some(wetness));
+        let now = unsafe { record()?.read() };
+        if now == held.record {
+            return None;
+        }
+        held.note_current();
+        if now.conditions == Conditions::RAIN.0 {
+            held.wetness_before = 1.0;
+        }
+        Some((held.record, held.wetness))
+    };
+    let wanted = WEATHER.with_borrow_mut(|held| held.as_mut().and_then(is_other));
+    if let Some((record, wetness)) = wanted {
+        switch(record, Some(wetness));
     }
 }
 
