@@ -198,6 +198,8 @@ The first argument is always the world, and calls on a grid take the area next, 
 | 357 | `0x1e6030` | `float` | Factor on the deformation |
 | 369 | `0x1e51f0` | weather record | Sets the weather of the world |
 
+Calls 371 and 372 have nothing to do with the weather: they create invisible solid boxes and switch them on, see [physics-worlds.md](physics-worlds.md#boxes-from-a-script).
+
 Calls 326, 345 and 357 get `groove_multiplier`, `wet_multiplier` and `deformation_multiplier` from `[testing]` in the profile's `profile.ini` (`0x11b3c0`, `0`–`20`, default `1`). On the track the game makes them on every frame for world 1 (`0x123cd0`), so a script has to change the values at `0x66E094`, `0x66E098` and `0x66E09C` instead.
 
 The client sends what its own tyres changed; the server adds it to its grids and sends the changed blocks back (`0xb2a30`, `0x85410`). The network layer finds those by itself: engine call 769 (`0x302ee0`) gives it the grids of world 2, and it keeps a copy of each to compare with (comparison inferred). So a cell written straight into memory reaches the clients too.
@@ -312,7 +314,7 @@ Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is vi
 
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
-| 186 | `0x2a41e0` | `(…, file)` | Loads a `.fnt` |
+| 186 | `0x2a41e0` | `(out, file)` | Loads a `.fnt` |
 | 187 | `0x2a51a0` | `(font, x, y, size, colour, text, align)` | Draws text; align `1` centres it on x, `2` ends it at x, else it starts at x |
 | 188 | `0x2a5510` | `(font)` | Releases it |
 | 189 | `0x2a50b0` | `(font, x, y, size, colour, text)` | Draws text without correcting for the screen's shape; no caller |
@@ -351,22 +353,22 @@ The racing line is the set in `0x8F1694`; `0x1b7c0(on)` shows and hides it. The 
 
 ### 2D drawing and widget events (233–247)
 
-Positions are `0`–`1` across the screen.
+Positions are `0`–`1`, `(0, 0)` at the top left. When to call these, the picture formats and the UI events are in [ui.md](ui.md#drawing).
 
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
-| 233 | `0x2a8a20` | `(file, out)` | Loads a texture |
-| 234 | `0x2a8a30` | `(file, …, out)` | The same with a second string; no caller |
-| 235 | `0x2a9130` | `(texture, left, top, right, bottom)` | Draws it |
-| 236 | `0x2a9200` | the same and a colour | No caller |
-| 237 | `0x2a8b70` | `(texture, alpha)` | Its opacity |
-| 238 | `0x2a8b10` | `(texture)` | Releases it |
+| 233 | `0x2a8a20` | `(out, file)` | Loads a picture |
+| 234 | `0x2a8a30` | `(out, file, paint)` | The same with a `.pnt` file whose pictures replace those of the same name; no caller |
+| 235 | `0x2a9130` | `(picture, left, top, right, bottom)` | Draws it |
+| 236 | `0x2a9200` | `(picture, cell, left, top, right, bottom)` | Draws one cell of an `.arr` picture; no caller |
+| 237 | `0x2a8b70` | `(picture, position)` | Picks the frame of an animated `.frm` picture, `0`–`1` |
+| 238 | `0x2a8b10` | `(picture)` | Releases it |
 | 239 | `0x2aa050` | `(4 points, colour)` | Quad |
-| 240 | `0x2aa4a0` | `(texture, points, colour)` | Quad with a texture |
+| 240 | `0x2aa4a0` | `(picture, 4 points, colour)` | Quad with a picture |
 | 241 | `0x2a9850` | `(left, top, right, bottom, colour)` | Filled rectangle |
 | 242 | `0x2a9b00` | the same | Outline of a rectangle |
 | 243 | `0x2a9690` | the same | Filled, without correcting for the screen's shape |
-| 244, 245 | `0x2a9d60`, `0x2a9bd0` | | Line; 245 without that correction |
+| 244, 245 | `0x2a9d60`, `0x2a9bd0` | `(x0, y0, x1, y1, colour)` | Line between two points; 245 without that correction |
 | 246 | `0x16f4b0` | `(out, out, out, out text)` | Reads the widget event that game event 3 is being raised for (set by `0x16f420`) |
 | 247 | `0x16f5b0` | four `int`s | Answers when game event 3 asks (`0x16f530`) |
 
@@ -457,6 +459,5 @@ Not covered:
 
 - Why the engine stops at a density of 1.0 or 3.44 kg/m³; the mixture is a guess.
 - What engine calls 166 and 168 set, the first two `float`s of 217, and the `float` of 174 (stored at layer `+0x1C`; `0` for rain).
-- What engine call 371 (`0x1e6390`, no caller) is for.
 - Whether changing conditions in the middle of a session upsets anything that was set up at its start, such as the choice of tyres.
 - How rain, spray and a wet track sound, and whether they follow a live change: someone has to listen.
