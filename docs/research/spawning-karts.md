@@ -138,7 +138,7 @@ The game then refreshed the live block at `0x85A4` from the vehicle by itself, a
 Limits:
 
 - The `mtrack` screen of a test session draws only the player's slot. The `mtrackm` screen of a race session poses the model of every slot in use; not tried with a spawned kart.
-- Slots also feed the recorder, the timing and the server's entry list. Lap times, the replay and online sessions with such a slot are not tried, so in an online session leave the slots alone.
+- Slots also feed the recorder and the timing. Lap times, the replay and online sessions with such a slot are not tried, so in an online session leave the slots alone.
 - Do not write `0x0194` unless everything it stands for is loaded: at the end of the session the game then frees model, cameras and name tag.
 - Clear `0x0000` before removing the vehicle.
 
