@@ -10,7 +10,7 @@
 //! struct Hello;
 //!
 //! impl Script for Hello {
-//!     fn load(context: &mut Context) -> Result<Self> {
+//!     fn load(_context: &mut Context) -> Result<Self> {
 //!         Ok(Self)
 //!     }
 //!

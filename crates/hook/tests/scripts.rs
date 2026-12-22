@@ -163,7 +163,10 @@ fn says_what_is_wrong() {
     fs::write(game.scripts.join("broken/broken.dll"), "no DLL").unwrap();
     host::start_all();
     assert_eq!(host::running(), ["two words"]);
+    game.command("two words", "name\nsay \"C:\\a b\" c");
+    assert_eq!(logged("two words"), ["two words", "C:\\a b|c"]);
     assert!(hook_logged("ERROR ancient was built for version 0.9999"));
+    assert!(hook_logged("update the hook"));
     assert!(hook_logged("empty.dll is missing"));
     assert!(hook_logged("ERROR broken can't be loaded"));
 }

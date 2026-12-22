@@ -1,5 +1,5 @@
 //! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
-//! say, which a test puts into its folder: misbehaving too.
+//! say, which a test puts into its folder: misbehaving too. Words in quotes stay together.
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
@@ -641,6 +641,17 @@ fn change(context: &mut Context, kart: i32, arguments: &[String]) -> Option<Stri
     })
 }
 
+/// The words of a line; what is in quotes is one.
+fn words(line: &str) -> Vec<String> {
+    line.split('"')
+        .enumerate()
+        .flat_map(|(index, part)| match index % 2 {
+            0 => part.split_whitespace().map(str::to_owned).collect(),
+            _ => vec![part.to_owned()],
+        })
+        .collect()
+}
+
 impl TestScript {
     /// Runs the lines of `commands.txt` in the script's folder, and removes the file first: a
     /// crash must not come again.
@@ -653,7 +664,7 @@ impl TestScript {
             return;
         }
         for line in lines.lines() {
-            let mut words = line.split_whitespace().map(str::to_owned);
+            let mut words = words(line).into_iter();
             if let Some(name) = words.next() {
                 self.command(context, &name, &words.collect::<Vec<_>>());
             }
@@ -664,6 +675,7 @@ impl TestScript {
         let log = context.log();
         match name {
             "say" => log.info(arguments.join("|")),
+            "name" => log.info(context.name()),
             "frames" => log.info(format!("{} frames", self.frames)),
             "panic" => panic!("on command"),
             // SAFETY: none; the test wants the fault.

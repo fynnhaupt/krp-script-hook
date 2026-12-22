@@ -1,5 +1,5 @@
-//! A panel for what goes on around the kart. Ctrl+F2 opens it: it lets the day pass, changes
-//! the weather, and turns a test session into a race.
+//! A panel for what goes on around the kart. Ctrl+Shift+F6 opens it: it lets the day pass,
+//! changes the weather, and turns a test session into a race.
 //!
 //! While N is held, time goes at half speed.
 //!
@@ -90,7 +90,8 @@ impl Script for DayAndNight {
     fn load(context: &mut Context) -> Result<Self> {
         context.register_hotkey(Hotkey {
             ctrl: true,
-            ..Hotkey::new(Key::F2)
+            shift: true,
+            ..Hotkey::new(Key::F6)
         })?;
         Ok(Self {
             panel: Panel::new("Day and night"),

@@ -1,6 +1,6 @@
-//! A camera to fly around with: F2 turns it on and off. W, A, S and D fly, E and Q go up and down,
-//! Shift is faster, dragging the mouse looks around and its wheel zooms. While it flies, nobody
-//! drives the kart.
+//! A camera to fly around with: Ctrl+Shift+F1 turns it on and off. W, A, S and D fly, E and Q go
+//! up and down, Shift is faster, dragging the mouse looks around and its wheel zooms. While it
+//! flies, nobody drives the kart.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example free_camera`, and copy
 //! `target\release\examples\free_camera.dll` to `scripts\free_camera\free_camera.dll` in the
@@ -87,7 +87,11 @@ impl FreeCamera {
 
 impl Script for FreeCamera {
     fn load(context: &mut Context) -> Result<Self> {
-        context.register_hotkey(Key::F2)?;
+        context.register_hotkey(Hotkey {
+            ctrl: true,
+            shift: true,
+            ..Hotkey::new(Key::F1)
+        })?;
         Ok(Self { flight: None })
     }
 
