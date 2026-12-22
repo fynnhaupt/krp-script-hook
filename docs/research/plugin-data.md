@@ -11,6 +11,7 @@ Field names come from the code: where a value is read, how it is converted, and 
 
 ## Traps for script authors
 
+- **Read strings only up to the zero.** The bytes after it are leftovers (observed).
 - **An invalid lap has two forms.** In a race: `invalid = 1` and a lap time. In a timed or test session: `invalid = 0` and lap time `0` (observed). Check both.
 - **`RaceLap`'s best-lap marker is off by one**: it marks the second-best lap. Work out the best lap from the lap times, or from `RunLap`'s rank.
 - **`RaceCommunication` leaves unused fields unset.** Read only the fields that belong to its type. Its numbers differ from the header's.
@@ -62,7 +63,7 @@ What the sessions are and how they follow each other is in [sessions.md](session
 | `512` | | over: `0x857d0` writes the CSV export; the session time counts up from 0 (code and observed) |
 | `1024` | | completed, 5 s before the next session (observed) |
 
-**Conditions** (`int`) and two `float`: the weather record of the session (`0x7d510`), copied into each session record by `0x147d00`. Conditions: `0` clear, `1` cloudy, `2` rain (`0x48230`, header). The `float` are the air and the track temperature in °C: the CSV export labels them `AirTemperature` and `GroundTemperature`.
+**Conditions** (`int`) and two `float`: `0` clear, `1` cloudy, `2` rain, then the air and the track temperature in °C. They come from the session's [weather record](effects-and-weather.md#the-weather-record) (`0x7d510`), the same one the game passes to the physics with engine call 369 when a session starts (`0x85550`).
 
 **Lap record** (24 bytes), one per lap in each entry's list: the `float` at `+0x4` and `+0x8` are the split times, `+0xC` is the lap time, `+0x14` the speed from `RaceSpeed`. `+0x0` holds flags (bit 0: invalid), `+0x10` the session time at which the lap ended, in seconds.
 
@@ -72,21 +73,22 @@ What the sessions are and how they follow each other is in [sessions.md](session
 
 ## `EventInit` (748 bytes)
 
-Built at the end of `0x8f2d0` (offline event start) and in `0x87260` (`connection` screen). Most kart values come from engine call 490, the local vehicle's 7,520-byte setup buffer (see [engine-calls.md](engine-calls.md)).
+Built in `0x87260` (`connection` screen) when the player joins an event, test sessions included, and at the end of `0x8f2d0`, when a spectator changes to driver. The kart values from `0x12C` to `0x150` are copies from the [kart description](setup.md#kart-description) that engine call 490 returns; "description" below means that buffer.
 
 | Offset | Content |
 | ------ | ------- |
 | `0x000` | driver name, `char[100]` (the first non-empty of three profile strings at `0x66D514`, `0x66D578`, `0x66D9E9`) |
 | `0x064` | kart id, `char[100]`: the kart's folder name under `karts\` |
 | `0x0C8` | kart name, `char[100]`: `name` from the kart's `.ini` |
-| `0x12C` | `2` if setup `+0x1D10` is non-zero, else `0` or `1` from another vehicle flag (drive type: `0` direct, `1` clutch, `2` shifter; header). `1` for a KF1 kart (observed) |
-| `0x130` | setup `+0x1D10` (`int`): number of gears (header). `0` for the KF1 kart (observed) |
-| `0x134` | setup `+0x1D28` × 60, `int` (maximum engine speed in RPM; header). `15999` (observed) |
-| `0x138` | setup `+0x1D20` × 60 if setup `+0x1D1C` is non-zero, else `0` (rev limiter in RPM; header). `15999` (observed) |
-| `0x13C` | setup `+0x1D2C` × 60 (shift point in RPM; header). `12000` (observed) |
-| `0x140` | setup `+0x1D30`, engine cooling: `0` air, `1` water (header). `1` (observed) |
-| `0x144`–`0x14C` | setup `+0x1D34`–`+0x1D3C`, three `float`: `50`, `40`, `60` (observed): the engine's optimum temperature, and the lower and upper alarm limits, in °C (header) |
-| `0x150` | `float`: setup `+0x08` + `+0x0C` × `+0x10` (fuel capacity in litres; header). `9` (observed) |
+| `0x12C` | drive (description `+0x1D14`): `0` direct, `1` clutch, `2` gearbox. Observed `1` for a KF1 kart, `2` for a KZ1 |
+| `0x130` | number of gears (`+0x1D10`), `0` without a gearbox. Observed `0` and `6` |
+| `0x134` | maximum engine speed in RPM (`+0x1D28` × 60). Observed `15999` and `14000` |
+| `0x138` | first rev limiter in RPM (`+0x1D20` × 60), `0` without one (`+0x1D1C` is `0`). Observed `15999` and `0` |
+| `0x13C` | shift speed in RPM (`+0x1D2C` × 60). Observed `12000` and `13600` |
+| `0x140` | `1` if the kart has a radiator cover that can be adjusted (`+0x1D30`), else `0`. The header calls it the cooling: `0` air, `1` water. Observed `1` (KF1) |
+| `0x144` | best engine temperature in °C (`float`, `+0x1D34`). Observed `50` (KF1) |
+| `0x148`, `0x14C` | lower and upper limit of the temperature alarm in °C (`float`, `+0x1D38`, `+0x1D3C`). Observed `40` and `60` (KF1) |
+| `0x150` | largest fuel load in litres (`float`): least + step × number of steps (`+0x08`, `+0x0C`, `+0x10`). Observed `9` (KF1) |
 | `0x154` | categories, `char[100]`: `cat` from the kart's `.ini`, up to three, joined (`0x152a0`) |
 | `0x1B8` | a string from the kart slot (`+0x154`), `char[100]`: the dashboard (header). `"mychron4"` (observed) |
 | `0x21C` | track id, `char[100]`: the track's folder, or `folder/layout` (`0x67B900`, `0x67B920`) |
@@ -104,7 +106,7 @@ Built when a track screen opens (`0x1243d0`, `0x12c880`), right after the kart i
 | `0x04` | session group; `0` with event types `1` and `4` |
 | `0x08` | conditions |
 | `0x0C`, `0x10` | air and track temperature in °C |
-| `0x14` | setup file name, `char[100]` (`0x66CB64`; empty at event start, set by `0x84c20`) |
+| `0x14` | setup name, `char[100]` (`0x66CB64`), with a prefix: `*` for unsaved changes (observed), `\` for a shipped setup, `:` for the server's; empty for the kart's defaults. More in [setup.md](setup.md#names) |
 
 ## `RunLap` (16 bytes) and `RaceLap` (40 bytes)
 
@@ -177,9 +179,11 @@ Built in `0x87260` (`connection` screen) and `0xef5a0` (`replay` screen) from th
 | Offset | Content |
 | ------ | ------- |
 | `0x00` | event type |
-| `0x04` | event name, `char[100]` (the message's `+0x4`) |
+| `0x04` | event name, `char[100]` (the message's `+0x4`); empty for a replay (observed) |
 | `0x68` | track name, `char[100]` |
 | `0xCC` | track length in metres (`float`), as in `EventInit` (header) |
+
+Opening a replay file sends it with type `-1`; closing the file sends `RaceDeinit` (observed). See [replays.md](replays.md#what-plugins-get).
 
 ## `RaceAddEntry` (416 bytes) and `RaceRemoveEntry` (4 bytes)
 
@@ -192,11 +196,11 @@ Built in `0x87260` (`connection` screen) and `0xef5a0` (`replay` screen) from th
 | `0x068` | kart name, `char[100]`: `name` from the kart's `.ini` |
 | `0x0CC` | kart short name, `char[100]`: `short name` from the kart's `.ini` |
 | `0x130` | categories, `char[100]` |
-| `0x194` | `0` where the sender has the entry's kart data; `1` in `0x87260` and `0xef5a0` where it does not, with the field at `0x19C` `0`. Observed on joining a server: the same entry came twice within 1 ms, first with `0`, then with `1` and `0x19C` `0`. The header calls it `m_iUnactive`: with `1`, the driver has left the event and the next fields are not set. In `release14` a `1` does not prove that: it also came for the player's own kart |
-| `0x198` | setup `+0x1D10` from engine call 527 for the entry's vehicle (as `EventInit` `0x130`) |
-| `0x19C` | setup `+0x1D28` × 60 (as `EventInit` `0x134`) |
+| `0x194` | `0`: the game has loaded this entry's kart. `1`: it has not, and the next two fields are `0`. `1` comes for the entries in the server's messages while joining (`0x87260`), and for a kart in a replay file whose data is not fully loaded (`0xef5a0`). Observed on joining a server: the player's own entry came twice within 1 ms, first with `0`, then with `1`. The header calls it `m_iUnactive`, the driver has left the event; do not rely on that |
+| `0x198` | number of gears, from the [kart description](setup.md#kart-description) (engine call 527), as `EventInit` `0x130` |
+| `0x19C` | maximum engine speed in RPM, as `EventInit` `0x134` |
 
-`RaceRemoveEntry` (`0x86c30`) carries the race number only.
+`RaceRemoveEntry` (`0x86c30`) carries the race number only. The game's handler for a driver who leaves (`0x846f0`) sends no `RaceAddEntry`.
 
 ## `RaceSession` (444 bytes)
 
@@ -212,7 +216,7 @@ Built in `0x85550` when a session starts, and in `0x87260`.
 | `0x018` | number of laps, for sessions with laps |
 | `0x01C` | number of entries (up to 50) |
 | `0x020` | race numbers of the entries, `int[50]` |
-| `0x0E8` | the starting grid: the race number at each position (`0x147480`; session record `+0x24D0`), `int[50]`. `0` in a timed session (observed). Both lists hold garbage behind the last entry (observed) |
+| `0x0E8` | the starting grid: the race number at each position (`0x147480`; session record `+0x24D0`), `int[50]`. `0` in a timed session (observed), `-1` in a testing event. Both lists hold garbage behind the last entry (observed) |
 | `0x1B0` | conditions |
 | `0x1B4`, `0x1B8` | air and track temperature in °C |
 
@@ -291,10 +295,10 @@ Segment (28 bytes):
 | ------ | ------- |
 | `0x00` | type (`int`, converted from the engine's `float`): `0` straight, `1` curve (observed: `0x08` is `0` exactly for type `0`) |
 | `0x04` | length in metres (`float`; observed: the lengths add up to the track length) |
-| `0x08` | curve radius in metres (`float`), signed by the direction of the turn; `0` for a straight |
+| `0x08` | curve radius in metres (`float`), positive to the right, negative to the left; `0` for a straight |
 | `0x0C` | heading at the segment's start, in degrees (`float`) |
 | `0x10`, `0x14` | start position x and z (`float`) |
-| `0x18` | the start's height in metres (`float`; header) |
+| `0x18` | height of the centre line at the segment's **end**, in metres (`float`). The start height is the end height of the segment before; for the first segment, that of the last. The header says "height at the start", but the engine reads it as the end (`0x2545e0`), and so do the stock tracks; see [track-files.md](track-files.md#trp) |
 
 The runtime check confirms the geometry: from one segment's start to the next is the segment's length, in the direction of its heading as `atan2(Δx, Δz)`, the same yaw convention as the kart pose ([engine-calls.md](engine-calls.md#placing-a-vehicle)). A curve turns the heading by its length divided by its radius (in radians): a positive radius turns it up.
 
@@ -306,22 +310,24 @@ Race data (16 bytes), from `0x13fc30`:
 | `0x04`, `0x08` | `0x5BC558`, `0x5BC57C`: the two splits |
 | `0x0C` | `0x5BC5A0`: the speed trap |
 
-On joining, all four are `0` (observed): `0x141fc0` clears the event struct just before `TrackCenterline`, and the lines come in a later message (`0x13fd90`). Afterwards the addresses hold them (observed: `60`, `250`, `400`, `90` on the test track, as in its `.rdf`). When a replay is loaded, the four come from the replay's header (`0x158e40`), and saved replays hold the right values (`60`, `250`, `400`, `90` in four files from the test track). So the race data is set there; the callback itself was not watched.
+On every join, all four are `0` (observed): `0x141fc0` clears the event struct just before `TrackCenterline`, and the lines come in a later message (`0x13fd90`). Afterwards the addresses hold them (observed: `60`, `250`, `400`, `90` on the test track, as in its `.rdf`). When a replay is loaded, the four come from the replay's header (`0x158e40`), and saved replays hold the right values (`60`, `250`, `400`, `90` in four files from the test track). So the race data is set there; the callback itself was not watched.
 
 ## `RaceVehicleData`
 
-Its fields come from the kart slot of `0x5693A4`; see [game-state.md](game-state.md#kart-slots). The names are the header's; they fit the values while driving:
+On the track, its fields come from the local kart's slot (`0x67AD10`; `0x121100`, `0x125380`). Only the `replay` screen, which also shows live spectating, takes the slot of the watched kart, `0x5693A4` (`0xf7390`); without one, the race number is `-1` and the rest `0`. All values but the race number are in the slot's copy of the 512 struct; see [game-state.md](game-state.md#live-block).
 
 | Offset | Content |
 | ------ | ------- |
 | `0x00` | race number |
-| `0x04` | active (`1` on track); with `0`, the next fields are not set |
+| `0x04` | `1` on the track, else `0`; the next fields then mean nothing |
 | `0x08` | engine speed in RPM (`int`) |
-| `0x0C` | `int`, always `0` with the KF1 kart, which has no gearbox: gear, `0` neutral |
-| `0x10` | `float`, 0–28: speed in metres per second |
-| `0x14` | `float`, −0.25 to 0.5: steering, from −1 (left) to 1 (right) |
-| `0x18` | `float`, 0–1: throttle |
-| `0x1C` | `float`, always `0` in the samples: brake, 0–1 |
+| `0x0C` | gear (`int`), `0` for neutral or no gearbox. Observed `2` and `3` with a KZ1 |
+| `0x10` | speed in metres per second (`float`) |
+| `0x14` | steering (`float`), from `-1` (left) to `1` (right) |
+| `0x18` | throttle (`float`), `0` to `1` |
+| `0x1C` | brake (`float`), `0` to `1` |
+
+Steering, throttle and brake were observed in their fields with the controls held. Throttle and brake are the values **after** the driving aids: with automatic idle, the throttle showed `0.216` with the control at `0` (observed).
 
 ## Runtime check
 
@@ -346,5 +352,4 @@ Not covered by any: several karts, sessions `1` and `3`–`6` with event type `2
 
 ## Unknowns
 
-- How the callbacks look with several drivers, in particular gaps, `RaceRemoveEntry`, and `RaceAddEntry` when a driver leaves.
-- What `RaceAddEntry`'s field at `0x194` is meant to say when it comes as `1` for the player's own kart.
+- How the callbacks look with several drivers, in particular gaps and `RaceRemoveEntry`.

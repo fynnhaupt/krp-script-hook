@@ -61,7 +61,7 @@ The event type is the first `int` of the struct.
 | `2` | race event, also a quick race (qualify and final only) | `0` waiting, `1` practice, `2` qualify, `3` warmup, `4` qualify heats, `5` second chance, `6` prefinal, `7` final |
 | `4` | challenge | `0` waiting, 120 s; then either `1` practice, in minutes, or `2` race, in laps. **The race never ends by its laps**: `0x12f220` marks karts as finished only with type `2` (observed: length 1, still running after 2 laps). It ends when every kart has retired or is disqualified |
 
-A replay sends `RaceEvent` with type `-1` (`0xef5a0`).
+Opening a [replay](replays.md#what-plugins-get) file sends `RaceEvent` with type `-1` (`0xef5a0`).
 
 **Session `0`** is the time before the first session, or an empty server: the console calls it `WAITING`. When the last kart leaves, the server goes back to it (`0x13acb0`), unless the setting `force_start` (`0x9C`) is on.
 
@@ -359,7 +359,7 @@ Functions of the client that only read its struct. They return `0`, or `1` when 
 A test session can be turned into a race, which helps to test scripts. The steps, on the main thread:
 
 1. In both structs, set `0xC608` (session) to `0`, `0x00` (type) to `2`, `0x80` to the laps, `0x84` to `1`, `0x90` to `36`, `0x94` to `6`, `0x98` to `10`, and the other lengths and flags to `0`.
-2. Fill the race's weather at `0x410168` (`int` conditions, then `float` air temperature, track temperature, air density, wind) from the test session's at `0x410120`. With the air density at `0`, the motor gives no power (observed).
+2. Fill the race's weather at `0x410168` (`int` conditions, then `float` air temperature, track temperature, air density, wind) from the test session's at `0x410120` ([layout](effects-and-weather.md#the-weather-record)). With the air density at `0`, the motor gives no power (observed).
 3. Place the kart in its grid stall with engine call 481 ([engine-calls.md](engine-calls.md#placing-a-vehicle)). The point it places is the middle of the front axle (observed). Stall 0 is at `0x5736A0`.
 4. Call `0x139000(7, 0, t)`, with `t` from `0x562F80` (`int`, the server's time).
 
