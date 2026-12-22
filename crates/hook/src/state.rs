@@ -168,9 +168,13 @@ fn is_connected(slot: usize) -> bool {
 }
 
 fn player_slot() -> Option<usize> {
+    if !is_open() {
+        return None;
+    }
     // SAFETY: static data.
     let slot = unsafe { game::read::<i32>(LOCAL_SLOT) };
-    (is_open() && (1..=SLOT_COUNT as i32).contains(&slot))
+    (1..=SLOT_COUNT as i32)
+        .contains(&slot)
         .then(|| SLOTS + SLOT_SIZE * (slot as usize - 1))
 }
 
@@ -310,14 +314,23 @@ impl Block {
     }
 }
 
-/// The player's kart, read from the vehicle itself: the copy in the slot is up to a frame old.
-pub fn player_state() -> Option<KartState> {
+/// The race number of the player's kart and the engine's handle for its vehicle.
+pub fn player_vehicle() -> Option<(i32, i32)> {
     let slot = player_slot()?;
     // SAFETY: the slots are static data.
     let vehicle = unsafe { game::read::<i32>(slot + 0x4) };
-    if vehicle == 0 {
-        return None;
-    }
+    (vehicle != 0).then(|| (number(slot), vehicle))
+}
+
+/// The number of the player's kart in the network.
+pub fn player_entity() -> Option<i32> {
+    // SAFETY: the slots are static data.
+    player_slot().map(|slot| unsafe { game::read(slot + 0x8594) })
+}
+
+/// The player's kart, read from the vehicle itself: the copy in the slot is up to a frame old.
+pub fn player_state() -> Option<KartState> {
+    let (_, vehicle) = player_vehicle()?;
     let mut block = Block([0; LIVE_BLOCK_SIZE]);
     // SAFETY: the handle belongs to a vehicle as long as the slot is in use, and the engine writes
     // a block of this size.

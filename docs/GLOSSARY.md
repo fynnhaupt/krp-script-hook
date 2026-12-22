@@ -41,6 +41,10 @@ _Avoid_: HUD (that is the game's own)
 A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered it. Not a control, which the player binds in the game.
 _Avoid_: shortcut, key binding
 
+**Hold**:
+What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops.
+_Avoid_: lock, override, claim
+
 **Panel**:
 A window with buttons and other widgets that the SDK draws for a script. Not a window of the game's own interface.
 _Avoid_: menu, dialog

@@ -269,6 +269,18 @@ impl EngineCall {
             _ => self.stack[index - 3],
         }
     }
+
+    /// Replaces the second argument after the id, which is in a register, with an `int`.
+    pub fn set_int(&mut self, value: i32) {
+        self.registers[1] = value as u32 as u64;
+    }
+
+    /// Replaces the same argument with a `double`: among variable arguments it comes in both kinds
+    /// of register.
+    pub fn set_double(&mut self, value: f64) {
+        self.registers[1] = value.to_bits();
+        self.xmm[2][0] = value.to_bits();
+    }
 }
 
 unsafe extern "C" {

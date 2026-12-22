@@ -14,7 +14,9 @@ pub mod log;
 mod overlay;
 mod paint;
 mod screen;
+mod setup;
 mod state;
+mod vehicle;
 mod window;
 
 use std::cell::RefCell;
@@ -74,6 +76,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     if call.id() == FRAME {
         protect("the frame", frame);
     }
+    vehicle::change(call);
     // SAFETY: the call is on its way to the engine.
     unsafe { input::answer(call) }
 }
@@ -105,6 +108,7 @@ fn frame() {
         host::hotkey(script, hotkey);
     }
     events::watch();
+    vehicle::frame();
     host::frame(elapsed);
 }
 

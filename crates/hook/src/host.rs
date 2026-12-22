@@ -13,16 +13,17 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Button, Control, Driver, Event, Focus, Font, Ground, Hotkey, ImageInfo, Kart, KartState, Key,
-    Lap, Mouse, Player, Pose, Segment, Session, Shape, Standing, Telemetry, TrackInfo,
-    TrackPosition, Vec3,
+    Aid, Button, Control, Driver, Event, Focus, Font, Ground, Hotkey, ImageInfo, Kart, KartState,
+    KartValue, Key, Lap, Mouse, Player, Pose, Segment, Session, SetupChange, SetupChoices,
+    SetupItem, Shape, Standing, Telemetry, TrackInfo, TrackPosition, Vec3, WorldValue,
 };
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
     AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
 };
 
-use crate::{guard, input, log, screen, state};
+use crate::vehicle::{self, Refusal};
+use crate::{guard, input, log, screen, setup, state};
 
 struct Script {
     name: String,
@@ -92,6 +93,24 @@ static API: Api = Api {
     load_image: api_load_image,
     create_image: api_create_image,
     free_image: api_free_image,
+    hold_control: api_hold_control,
+    release_control: api_release_control,
+    hold_aid: api_hold_aid,
+    release_aid: api_release_aid,
+    shift: api_shift,
+    place_kart: api_place_kart,
+    move_kart: api_move_kart,
+    set_velocity: api_set_velocity,
+    set_angular_velocity: api_set_angular_velocity,
+    kart_value: api_kart_value,
+    set_kart_value: api_set_kart_value,
+    release_kart_value: api_release_kart_value,
+    world_value: api_world_value,
+    hold_world_value: api_hold_world_value,
+    release_world_value: api_release_world_value,
+    setup_item: api_setup_item,
+    setup_choice: api_setup_choice,
+    change_setup: api_change_setup,
 };
 
 /// The hook's own commands, with their help.
@@ -319,6 +338,7 @@ pub fn restart(name: &str) -> Result<(), String> {
 fn remove(id: ScriptId) -> String {
     input::remove(id);
     screen::remove(id);
+    vehicle::remove(id);
     with(|host| {
         host.commands.retain(|_, command| command.script != id);
         host.scripts
@@ -809,6 +829,133 @@ unsafe extern "C" fn api_create_image(
 
 unsafe extern "C" fn api_free_image(id: ScriptId, image: u32) {
     ask((), || screen::free_image(id, image));
+}
+
+/// Changes something about a kart or the world.
+fn attempt(id: ScriptId, change: impl FnOnce() -> Result<(), Refusal>) -> Status {
+    // Not inside `answer`: a fault in the game or in the script's data would leave the state borrowed
+    let result = ask(Err("the hook failed".into()), change);
+    answer(id, |host| {
+        result.map_err(|refusal| match refusal {
+            Refusal::Taken(owner) => taken(host, owner),
+            Refusal::Failed(reason) => (abi::FAILED, reason),
+        })
+    })
+}
+
+unsafe extern "C" fn api_hold_control(id: ScriptId, control: Control, value: f32) -> Status {
+    attempt(id, || vehicle::hold_control(id, control, value))
+}
+
+unsafe extern "C" fn api_release_control(id: ScriptId, control: Control) {
+    ask((), || vehicle::release_control(id, control));
+}
+
+unsafe extern "C" fn api_hold_aid(id: ScriptId, aid: Aid, is_on: bool) -> Status {
+    attempt(id, || vehicle::hold_aid(id, aid, is_on))
+}
+
+unsafe extern "C" fn api_release_aid(id: ScriptId, aid: Aid) {
+    ask((), || vehicle::release_aid(id, aid));
+}
+
+unsafe extern "C" fn api_shift(id: ScriptId, kart: i32, up: bool) -> Status {
+    attempt(id, || vehicle::shift(kart, up))
+}
+
+unsafe extern "C" fn api_place_kart(
+    id: ScriptId,
+    kart: i32,
+    position: Vec3,
+    heading: f32,
+    reset: bool,
+) -> Status {
+    attempt(id, || vehicle::place(kart, position, heading, reset))
+}
+
+unsafe extern "C" fn api_move_kart(id: ScriptId, kart: i32, pose: *const Pose) -> Status {
+    // SAFETY: the script passes a pose.
+    attempt(id, || vehicle::move_to(kart, unsafe { &*pose }))
+}
+
+unsafe extern "C" fn api_set_velocity(id: ScriptId, kart: i32, velocity: Vec3) -> Status {
+    attempt(id, || vehicle::set_velocity(kart, velocity))
+}
+
+unsafe extern "C" fn api_set_angular_velocity(id: ScriptId, kart: i32, velocity: Vec3) -> Status {
+    attempt(id, || vehicle::set_angular_velocity(kart, velocity))
+}
+
+unsafe extern "C" fn api_kart_value(
+    _id: ScriptId,
+    kart: i32,
+    value: KartValue,
+    out: *mut f32,
+) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || vehicle::value(kart, value)) }
+}
+
+unsafe extern "C" fn api_set_kart_value(
+    id: ScriptId,
+    kart: i32,
+    value: KartValue,
+    amount: f32,
+) -> Status {
+    attempt(id, || vehicle::set_value(id, kart, value, amount))
+}
+
+unsafe extern "C" fn api_release_kart_value(id: ScriptId, kart: i32, value: KartValue) {
+    ask((), || vehicle::release_value(id, kart, value));
+}
+
+unsafe extern "C" fn api_world_value(_id: ScriptId, value: WorldValue, out: *mut f32) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || vehicle::world_value(value)) }
+}
+
+unsafe extern "C" fn api_hold_world_value(id: ScriptId, value: WorldValue, amount: f32) -> Status {
+    attempt(id, || vehicle::hold_world_value(id, value, amount))
+}
+
+unsafe extern "C" fn api_release_world_value(id: ScriptId, value: WorldValue) {
+    ask((), || vehicle::release_world_value(id, value));
+}
+
+unsafe extern "C" fn api_setup_item(
+    _id: ScriptId,
+    kart: i32,
+    item: SetupItem,
+    out: *mut SetupChoices,
+) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || setup::item(kart, item)) }
+}
+
+unsafe extern "C" fn api_setup_choice(
+    id: ScriptId,
+    kart: i32,
+    item: SetupItem,
+    index: i32,
+    buffer: *mut c_char,
+    size: usize,
+) -> usize {
+    let name = ask(None, || setup::choice(kart, item, index)).unwrap_or_default();
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| name) }
+}
+
+unsafe extern "C" fn api_change_setup(
+    id: ScriptId,
+    kart: i32,
+    changes: *const SetupChange,
+    count: usize,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes as many changes as it says.
+        let changes = unsafe { std::slice::from_raw_parts(changes, count) };
+        setup::change(kart, changes)
+    })
 }
 
 /// Makes the functions that only pass a question on. In all of them the script passes a place for
