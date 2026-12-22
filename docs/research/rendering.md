@@ -12,7 +12,8 @@ How the game draws a frame, and where a script can draw into it. Terms and call 
 | ---- | --- | ------- |
 | Draw own 3D over the world, hidden by it where it should be | In the engine dispatcher forwarder, let call 66 through, then load the camera's matrices, turn the depth test on and draw with OpenGL. Not with HDR: the depth buffer is empty then. See [After call 66](#after-call-66) | Observed with a clear visor |
 | Draw 2D under the game's HUD | The same place | 2D after 66 observed |
-| Draw 2D over the HUD, under the menus' widgets | The plugin callback `Draw` | Read |
+| Draw 2D over what the HUD draws, under the widgets of all panels | The plugin callback `Draw` | Read |
+| Draw 2D over a panel's widgets | Event 19 of an own panel, see [ui.md](ui.md#events) | Observed |
 | Draw 2D over everything | Before `SwapBuffers` (`0x1ab100`) | Read |
 | Put a box or ball in the world | Calls 89 and 86, then 91 or 90 to place it, 92 to remove it | Observed |
 | Put text in the world | Calls 204, 205, 206 | Observed |
@@ -34,16 +35,16 @@ The frame function `0x1aac80`, outside a dedicated server:
 | 1 | `0x2f90a0`, `0x2fb2b0`, `0x1e8a30` | Input, network, physics world 3 |
 | 2 | `0x1a95f0` → `0x26b440` | Begin frame: in VR it gets the head poses and binds the eye target; then clears colour and depth. The clear colour is at `0x977170` |
 | 3 | `0x262100`, `0x26ba60` | UI update |
-| 4 | `0x197cb0` | **Game event 1**: the game module's frame. The 3D world, the HUD and the plugin callback `Draw` are drawn in here. If it returns non-zero, steps 5–10 are skipped |
+| 4 | `0x197cb0` | **Game event 1**: the game module's frame (`0x11eed0`), with the frame function of the open [screen](game-events.md#screens). Of the 3D scenes, only the replay's is drawn in here. If it returns non-zero, steps 5–11 are skipped |
 | 5 | `0x2ebe10` | Sound update (no drawing) |
 | 6 | `0x16ebc0` | Video decoding (no drawing) |
-| 7 | `0x2624b0` | UI widgets |
+| 7 | `0x2624b0` | UI drawing: first event 5 to every visible panel, then the widgets of all panels. **On track, the 3D world, the HUD and the plugin callback `Draw` are drawn in event 5 of the HUD panel**, so all widgets lie over them |
 | 8 | `0x1a9830`, `0x1a9f20` | FPS, version and render statistics (`0x1a9830`); network statistics (`0x1a9f20`) |
 | 9 | `0x1a7610` | Screenshot, if `0x621A48` is set |
 | 10 | `0x1ab100` | Buffer swap; in VR it also hands over the eye images |
 | 11 | `0x1aaf60` | Applies a waiting change of the display mode |
 
-On track (`0x121100`), game event 1 makes these engine calls in this order:
+On track, the engine calls of a frame come in this order. The first two are made in game event 1, the others in the callback of the HUD panel (`0x121100` for `testing_hud`, `0x125380` for `idd_multi_hud` in multiplayer), which the engine calls in step 7:
 
 | Order | Call | What |
 | ----- | ---- | ---- |
@@ -55,9 +56,18 @@ On track (`0x121100`), game event 1 makes these engine calls in this order:
 | 6 | **66** | **Draws the world** |
 | 7 | 235, 187, 241 | HUD |
 | 8 | 946, 947 | Plugin callbacks `RaceTrackPosition`, `RaceVehicleData` |
-| 9 | 948 | Plugin callback `Draw`. Only debug text can follow |
+| 9 | 948 | Plugin callback `Draw`. In this callback, only debug text can follow |
 
-Call 66 is sent from five functions: `0xb8840`, `0xf7390` (replay), `0x115c60`, `0x121100` (on track) and `0x125380`. Screens without a 3D scene don't send it.
+The frame functions of the two track screens, `0x123cd0` and `0x12c060`, run in game event 1 and draw no world.
+
+Where call 66 comes from, by screen. Screens without a 3D scene don't send it.
+
+| Screen | Function | Runs in |
+| ------ | -------- | ------- |
+| `mtrack`, `mtrackm` (on track) | `0x121100`, `0x125380` | Step 7, event 5 of the HUD panel |
+| `pit` | `0xb8840` | Step 7, event 5 of the panel `idd_home` |
+| `home` | `0x115c60`, from the panel callback `0x118b50` | Step 7, event 19 of a widget: among the widgets, not before them |
+| `replay` | `0xf7390`, its frame function | **Step 4**, with 946, 947 and 948; so before 20 and 21, and before all of the UI |
 
 ### Runtime check (2026-12-22, `release14`)
 
@@ -213,7 +223,7 @@ The scene (`0x2b1ad0`), for the main picture as for mirrors, screens and cube ma
 | 6 | `0x2b0ad0` | Opaque objects, sorted by state |
 | 7 | `0x2b08c0` | Things on the ground: skid marks, marbles, 3D grass |
 | 8 | `0x2b0ad0` | Transparent objects |
-| 9 | `0x2a0ad0`, `0x2a0690`, `0x2a2d80` | World text; lamp glows, put into the particles; particles (calls 191–195) |
+| 9 | `0x2a0ad0`, `0x2a0690`, `0x2a2d80` | World text; lamp glows, put into the particles; particles (calls 191–195, see [effects-and-weather.md](effects-and-weather.md#particles)) |
 
 Calling 66 a second time in a frame works (observed), and the game does so itself for high-resolution screenshots (call 30, `0x1a7860`). It costs a full scene.
 
@@ -290,12 +300,14 @@ Objects are found by handle in the pool at `0x975990`, 6416 bytes each. Only som
 | 114 `(i object, i texture, f, f)` | Move the texture |
 | 120 `(out, i object, p name)` | Find a node by name; counts from 1 |
 | 121 `(i object, i node, i hide)` | Hide or show a node |
-| 122 `(i object, i node, f x, f y, f z)` | Turn a node, in degrees about these axes |
-| 123 `(i object, i node, f x, f y, f z)` | Move a node away from its place |
+| 122 `(i object, i node, f x, f y, f z)` | Turn a node about its own axes, in degrees |
+| 123 `(i object, i node, f x, f y, f z)` | Move a node away from its place, in its parent's space |
 | 124 `(i object, i node, p out)` | A node's matrix in the world |
 | 129 `(i object, p .anm)`, 131 `(i object, i animation, i mode)`, 132, 133 `(i object, i animation, f 0–1)` | Load, play (mode 1–5), stop, set an animation |
 | 153, 154, 156, 157, 155 | Shared models: load, make instances, free |
 | 158 `(i object, p paints)` | Paint again; several names are separated by `\|` |
+
+All calls from 81 to 161 are in [model-files.md](model-files.md#engine-calls-81161), which calls an object a model and a node an object.
 
 Colours for 86, 87 and 89 are `0xRRGGBB`. Every other colour below is `0xAABBGGRR`.
 
@@ -322,7 +334,7 @@ A label is hidden nearer than `near` and fades in over the next `fade in`; it fa
 
 ### Lines
 
-There is no engine call for a line in the world. The game draws none itself: its only code for 3D lines, a list of boxes at `0x9759A0`, is never filled. Draw lines with OpenGL after call 66, or use a thin box (89). Call 242 draws 2D lines.
+There is no engine call for a line in the world. The game draws none itself: its only code for 3D lines, a list of boxes at `0x9759A0`, is never filled. Draw lines with OpenGL after call 66, or use a thin box (89). Calls 244 and 245 draw 2D lines.
 
 ### Runtime check (2026-12-22, `release14`)
 
@@ -338,7 +350,9 @@ Observed:
 - With far 20 and height 0.5, the formula gives a limit of 9.1 m. A label 8.6 m away showed, one 9.6 m away did not.
 - A label 0.6 m below the ground showed through it.
 
-Not covered: turning and moving nodes, animations, textures, calls 94 and 95 (seen only as the game sends them, with viewport number 1).
+Turning and moving nodes (122, 123), attaching (83), animations and textures were tried in another check and work, see [model-files.md](model-files.md#runtime-check).
+
+Not covered: what calls 94 and 95 change in the picture.
 
 ## 2D drawing
 
@@ -351,13 +365,16 @@ All of these draw at once, into the current target, and load identity matrices. 
 | 190 `(p float, i font, f height, p text)` | The text's width, in the same unit as `x` |
 | 233 `(p file, out)` / 238 | Load / free a picture |
 | 235 `(i picture, f left, f top, f right, f bottom)` | Draw it |
-| 237 `(i picture, f alpha)` | Its transparency |
+| 237 `(i picture, f position)` | Which frame of an animated `.frm` picture to draw, 0–1. No effect on other pictures; see [ui.md](ui.md#pictures) |
 | 239, 240 | Free quads, without and with a picture: 4 points of 12 bytes |
 | 241 `(f left, f top, f right, f bottom, i colour)` | Filled rectangle |
-| 242 `(f x1, f y1, f x2, f y2, i colour)` | Line |
-| 243 | As 241, in parts of the whole window |
+| 242, the same | Outline of a rectangle |
+| 243, the same | As 241, in parts of the whole window |
+| 244, 245 `(f x1, f y1, f x2, f y2, i colour)` | Line between two points; 245 in parts of the whole window |
 
-Coordinates are 0–1 with (0, 0) at the top left. Except for 243 and 245 they are **not** parts of the window, but of a rectangle with the UI's aspect (`0x9770F0`), in the middle of the window. If the window has another aspect, values below 0 and above 1 reach the edges. `0x26bbd0 (float* left, float* top, float* right, float* bottom)` gives that rectangle in parts of the window.
+The remaining calls and the runtime check of all of them are in [ui.md](ui.md#drawing).
+
+Coordinates are 0–1 with (0, 0) at the top left. Except for 189, 243 and 245 they are **not** parts of the window, but of a rectangle with the UI's aspect (`0x9770F0`), in the middle of the window. If the window has another aspect, values below 0 and above 1 reach the edges. `0x26bbd0 (float* left, float* top, float* right, float* bottom)` gives that rectangle in parts of the window.
 
 Two aspects are easy to mix up:
 
@@ -452,8 +469,8 @@ Observed, on track:
 | 20 `(i show, i corner)` | FPS. The game sends it every frame with its own value, so a script has to change the argument in the forwarder. Ctrl+F switches it |
 | 21 `(i show, i corner)` | The game version, also sent every frame. Ctrl+V switches it |
 | 22 `(i show, i corner)` | Render statistics: triangles, batches, textures. Stays on (observed). Ctrl+R switches it |
-| 29 `(p folder)` | Screenshot at the end of the frame, `.jpg` or `.tga` by `core.ini` `[screenshot] format`. F11 |
-| 30 `(p folder)` | High-resolution screenshot as `.tga`: draws the world again at the size in `core.ini` `[hrs]`, without HUD. F10 |
+| 29 `(p folder)` | Normal screenshot at the end of the frame, with HUD and UI, `.jpg` or `.tga` by `core.ini` `[screenshot] format`. F11 |
+| 30 `(p folder)` | High-resolution screenshot as `.tga`, at once in the call: draws the world again at the size in `core.ini` `[hrs]`, without HUD. F10 |
 
 Corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right. The network statistics (`0x1a9f20`) have no part in these calls; the engine switches them itself with a key (`0x621A00`).
 
@@ -470,6 +487,4 @@ Read only, nothing checked.
 
 - What call 66 leaves behind in VR, with several viewports and in the replay.
 - How mirrors, video screens and the ground reflection look when switched: they were read, not seen. In the rain, two pictures with `0x9770D0` 0 and 1 did not differ visibly.
-- Whether 122 and 123 work as read.
-- The layout of a particle (call 192, 36 bytes each).
 - Whether the VR path works as read. Only a person with a headset can check it.
