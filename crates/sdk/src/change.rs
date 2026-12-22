@@ -281,7 +281,11 @@ impl Context {
         unsafe { (self.api.release_control)(self.script, control) }
     }
 
-    /// Switches a driving aid of the player's kart on or off, whatever the player has chosen.
+    /// Switches a driving aid of the player's kart on or off, whatever the player has chosen. Fails
+    /// for the first four [aids](Aid) on a server that doesn't allow them.
+    ///
+    /// With automatic shifting the game also switches the [help for shifting](Aid::SHIFT_HELP) on.
+    /// Hold both to have one without the other.
     pub fn hold_aid(&mut self, aid: Aid, is_on: bool) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe { (self.api.hold_aid)(self.script, aid, is_on) })
@@ -302,6 +306,8 @@ impl Context {
     /// Puts a kart on the ground at a place, standing, with a heading in degrees as in
     /// [`Pose::upright`]. Its height only says where to look for the ground from, a metre above is
     /// fine. Fails where there is no ground.
+    ///
+    /// A kart that isn't on the track yet is put there as new.
     pub fn place_kart(&mut self, kart: i32, position: Vec3, heading: f32) -> Result<()> {
         self.place(kart, position, heading, false)
     }
@@ -395,8 +401,8 @@ impl Context {
     /// Changes the setup of a kart, all items or none. The garage shows the change, and other
     /// players' games get it.
     ///
-    /// It counts at once, even while driving, but for the gears and what a new kart starts with:
-    /// those wait until the kart is next [placed](Self::place_kart). Another
+    /// It counts at once, even while driving, but for the gears, part of the
+    /// [brake leverage](SetupItem::BRAKE_LEVERAGE) and what a new kart starts with: those wait until the kart is next [placed](Self::place_kart). Another
     /// [tyre type](SetupItem::TYRE_TYPE) without a [set](SetupItem::TYRE_SET) takes its first set.
     pub fn change_setup(&mut self, kart: i32, changes: &[SetupChange]) -> Result<()> {
         if changes.is_empty() {

@@ -97,6 +97,17 @@ fn change(context: &mut Context, arguments: &[String]) -> Option<String> {
         "reset" => context.reset_kart(kart, vector()?, number(3)?),
         "move" => context.move_kart(kart, &Pose::upright(vector()?, number(3)?)),
         "speed" => context.set_velocity(kart, vector()?),
+        // All in one frame, as far as there are numbers
+        "all" => context
+            .move_kart(kart, &Pose::upright(vector()?, number(3)?))
+            .and_then(|()| match numbers[4..] {
+                [x, y, z, ..] => context.set_velocity(kart, Vec3::new(x, y, z)),
+                _ => Ok(()),
+            })
+            .and_then(|()| match numbers.get(7) {
+                Some(spin) => context.set_angular_velocity(kart, Vec3::new(0.0, *spin, 0.0)),
+                None => Ok(()),
+            }),
         "spin" => context.set_angular_velocity(kart, vector()?),
         "get" => {
             return Some(format!(

@@ -20,6 +20,7 @@ const SEND: i32 = 860;
 
 // Values in use, in the vehicle
 const FUEL: usize = 0x23958;
+const PRESSURES: [usize; 4] = [0x25528, 0x25D90, 0x265F8, 0x26E60];
 const IDLE: usize = 0x23C6C;
 const CARBURETTOR: usize = 0x23CD0;
 const SPROCKETS: usize = 0x24690;
@@ -50,15 +51,15 @@ enum Choices {
 }
 
 impl Description {
-    fn new(vehicle: Vehicle) -> Self {
+    /// The record says for which tyre type the pressures are.
+    fn new(vehicle: Vehicle, record: &Record) -> Self {
         let mut description = Self([0; DESCRIPTION_SIZE]);
-        let no_record: *const i32 = std::ptr::null();
         // SAFETY: the vehicle exists, and the engine writes a description of this size.
         unsafe {
             game::engine()(
                 DESCRIBE,
                 vehicle.handle,
-                no_record,
+                record.as_ptr(),
                 description.0.as_mut_ptr(),
             );
         }
@@ -215,7 +216,8 @@ fn record(vehicle: Vehicle) -> Record {
 
 pub fn item(kart: i32, item: SetupItem) -> Option<SetupChoices> {
     let vehicle = vehicle::find(kart).ok()?;
-    let description = Description::new(vehicle);
+    let record = record(vehicle);
+    let description = Description::new(vehicle, &record);
     let choices = description.choices(item);
     let count = description.count(choices);
     let (minimum, step) = match choices {
@@ -223,7 +225,7 @@ pub fn item(kart: i32, item: SetupItem) -> Option<SetupChoices> {
         _ => (0.0, 0.0),
     };
     (count > 0).then(|| SetupChoices {
-        index: record(vehicle)[item.0 as usize],
+        index: record[item.0 as usize],
         count,
         minimum,
         step,
@@ -231,23 +233,48 @@ pub fn item(kart: i32, item: SetupItem) -> Option<SetupChoices> {
 }
 
 pub fn choice(kart: i32, item: SetupItem, index: i32) -> Option<String> {
-    Description::new(vehicle::find(kart).ok()?).name(item, index)
+    let vehicle = vehicle::find(kart).ok()?;
+    Description::new(vehicle, &record(vehicle)).name(item, index)
 }
 
 pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
     let vehicle = vehicle::find(kart)?;
-    let description = Description::new(vehicle);
     let mut record = record(vehicle);
+    let mut types = record;
+    for change in changes {
+        if change.item == SetupItem::TYRE_TYPE {
+            types[change.item.0 as usize] = change.index;
+        }
+    }
+    let mut description = Description::new(vehicle, &record);
+    if types != record {
+        // Only with a type that the kart has
+        description
+            .change(&mut types, &[])
+            .map_err(Refusal::Failed)?;
+        description = Description::new(vehicle, &types);
+    }
     description
         .change(&mut record, changes)
         .map_err(Refusal::Failed)?;
 
     let fuel: f64 = vehicle.read(FUEL);
+    let pressures: [f32; 4] = PRESSURES.map(|place| vehicle.read(place));
     // SAFETY: the vehicle exists, and every index is one that the kart offers.
     unsafe { game::engine()(APPLY, vehicle.handle, record.as_ptr()) };
     if !has(changes, SetupItem::FUEL) {
         // The engine has filled the tank
         vehicle.write(FUEL, fuel);
+    }
+    let brings_pressures = |change: &SetupChange| {
+        let item = change.item;
+        item == SetupItem::TYRE_TYPE || item == SetupItem::TYRE_SET || (29..=32).contains(&item.0)
+    };
+    if !changes.iter().any(brings_pressures) {
+        // The engine has set those of the setup, which a script may have changed since
+        for (place, pressure) in PRESSURES.into_iter().zip(pressures) {
+            vehicle.write(place, pressure);
+        }
     }
 
     // What the engine only takes over when it places the kart

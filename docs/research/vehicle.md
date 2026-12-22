@@ -103,7 +103,7 @@ Observed not to work:
 
 | Offset | Content | Why |
 | ------ | ------- | --- |
-| `0x24CC0`, `0x37B60` | matrix, velocity | rewritten every step from the bodies |
+| `0x24CC0`, `0x37B60` | matrix, velocity | rewritten every step from the bodies. Until that step they are out of date after a move; writing them too made the kart jump and turn by itself (observed) |
 | `0x37AEC`, `0x37AFC`, `0x37B08`, `0x37B2C`, `0x37B30`, `0x37B44`, `0x37B4C` | driving aids | the game sets them again every frame (observed for `0x37B30`) |
 | `0x24D4C`–`0x24D78` | inputs | the same; override the engine calls instead, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) (read) |
 | `0x23DC0` | engine stalled | a result of the engine speed: `1` written to a running engine was back at `0` |

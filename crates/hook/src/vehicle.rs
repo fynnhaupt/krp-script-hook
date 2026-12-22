@@ -16,6 +16,8 @@ use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, Vec3, WorldValue};
 use crate::game::{self, EngineCall};
 use crate::state;
 
+/// The server's rule against aids. The game doesn't send them then.
+const NO_AIDS: usize = 0x67BA38;
 /// The ODE world of the player's kart, as a pointer.
 const WORLD: usize = 0x95A0E0;
 const FIND_VEHICLE: usize = 0x1E90B0;
@@ -24,9 +26,12 @@ const SET_ROTATION: usize = 0x30DB30;
 
 /// The engine calls that carry controls and aids.
 const DRIVE_CALLS: std::ops::RangeInclusive<u32> = 494..=523;
+/// Those of them that take any number between their limits.
+const ANALOG_CALLS: std::ops::RangeInclusive<u32> = 494..=498;
 const PLACE: c_int = 481;
 const RESET: c_int = 482;
 const HOLD: c_int = 483;
+const STARTER_CALL: u32 = 507;
 const SHIFT_UP: c_int = 499;
 const SHIFT_DOWN: c_int = 500;
 const BRAKE_BIAS: c_int = 502;
@@ -43,6 +48,7 @@ const TORQUE_CURVE: usize = 0x23C48;
 const ENGINE_TEMPERATURE: usize = 0x23CF8;
 const WATER_TEMPERATURE: usize = 0x23D20;
 const CYLINDER_TEMPERATURE: usize = 0x23D40;
+const HAS_RADIATOR: usize = 0x23D70;
 const RADIATOR: usize = 0x23D7C;
 const ENGINE_DAMAGE: usize = 0x23DC8;
 const ENGINE_BROKEN: usize = 0x23DD0;
@@ -60,7 +66,10 @@ const MATRIX: usize = 0x24CC0;
 const WHEELS: usize = 0x25510;
 const WHEEL_SIZE: usize = 0x868;
 const IS_SIMULATED: usize = 0x37F90;
+/// The velocity of the kart, taken from its bodies in each step, as [`MATRIX`] is.
+const VELOCITY: usize = 0x37B60;
 const IS_FROZEN: usize = 0x37FA0;
+const FROZEN_AT: usize = 0x37FA4;
 
 // In a wheel
 const COLD_PRESSURE: usize = 0x18;
@@ -135,6 +144,10 @@ impl Vehicle {
         self.read::<i32>(IS_SIMULATED) != 0
     }
 
+    fn has_radiator(self) -> bool {
+        self.read::<i32>(HAS_RADIATOR) != 0
+    }
+
     fn has_gears(self) -> bool {
         self.read::<i32>(GEAR_COUNT) > 0
     }
@@ -191,6 +204,15 @@ fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
     }
 }
 
+/// For what only has steps, such as on and off.
+fn check_whole(value: f32) -> Result {
+    if value == value.round() {
+        Ok(())
+    } else {
+        Err(Refusal::Failed(format!("{value} is not a whole number")))
+    }
+}
+
 fn check_vector(vector: Vec3, most: f32) -> Result {
     for part in [vector.x, vector.y, vector.z] {
         check_range(part, -most..=most)?;
@@ -210,6 +232,8 @@ thread_local! {
     static DRIVE: RefCell<Drive> = RefCell::default();
     /// Whether anything is held, for the many engine calls that come when nothing is.
     static IS_DRIVING: Cell<bool> = const { Cell::new(false) };
+    /// Whether the engine of the player's kart is held off.
+    static IS_OFF: Cell<bool> = const { Cell::new(false) };
     static HELD: RefCell<Vec<Held>> = const { RefCell::new(vec![]) };
 }
 
@@ -267,10 +291,13 @@ fn hold<K: PartialEq, V>(
 }
 
 pub fn hold_control(script: ScriptId, control: Control, value: f32) -> Result {
-    let Some((_, least, most)) = control_call(control) else {
+    let Some((id, least, most)) = control_call(control) else {
         return Err(Refusal::Failed(format!("{control:?} can't be held")));
     };
     check_range(value, least..=most)?;
+    if !ANALOG_CALLS.contains(&id) {
+        check_whole(value)?;
+    }
     with_drive(|drive| hold(&mut drive.controls, script, control, value))
 }
 
@@ -283,8 +310,13 @@ pub fn release_control(script: ScriptId, control: Control) {
 }
 
 pub fn hold_aid(script: ScriptId, aid: Aid, is_on: bool) -> Result {
-    if aid_call(aid).is_none() {
+    let Some(id) = aid_call(aid) else {
         return Err(Refusal::Failed(format!("there is no {aid:?}")));
+    };
+    // SAFETY: static data.
+    let are_forbidden = game::is_hooked() && unsafe { game::read::<i32>(NO_AIDS) } != 0;
+    if are_forbidden && matches!(id, 516..=518 | 521) {
+        return Err("the server doesn't allow driving aids".into());
     }
     with_drive(|drive| hold(&mut drive.aids, script, aid, is_on))
 }
@@ -299,7 +331,8 @@ pub fn release_aid(script: ScriptId, aid: Aid) {
 
 /// Puts what the scripts hold into a call of the game that carries a control or an aid.
 pub fn change(call: &mut EngineCall) {
-    if !IS_DRIVING.get() || !DRIVE_CALLS.contains(&call.id()) {
+    let is_off = IS_OFF.get() && call.id() == STARTER_CALL;
+    if !(IS_DRIVING.get() || is_off) || !DRIVE_CALLS.contains(&call.id()) {
         return;
     }
     let vehicle = state::player_vehicle().map(|(_, handle)| handle);
@@ -309,7 +342,7 @@ pub fn change(call: &mut EngineCall) {
     with_drive(|drive| {
         for (_, control, value) in &drive.controls {
             if control_call(*control).is_some_and(|(id, ..)| id == call.id()) {
-                if call.id() <= 498 {
+                if ANALOG_CALLS.contains(&call.id()) {
                     call.set_double(f64::from(*value));
                 } else {
                     call.set_int(value.round() as i32);
@@ -322,6 +355,10 @@ pub fn change(call: &mut EngineCall) {
             }
         }
     });
+    if is_off {
+        // Or the player's starter would win
+        call.set_int(-1);
+    }
 }
 
 pub fn shift(kart: i32, up: bool) -> Result {
@@ -392,8 +429,36 @@ fn column(matrix: &Matrix, index: usize) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
+/// What the hook has done to a kart since the last step of the simulation. The vehicle's own pose
+/// and velocity are results of a step, and writing them makes the kart jump.
+#[derive(Clone, Copy)]
+struct Moved {
+    vehicle: Vehicle,
+    /// The result that is out of date
+    matrix: Matrix,
+    pose: Pose,
+    velocity: Vec3,
+}
+
+thread_local! {
+    static MOVED: Cell<Option<Moved>> = const { Cell::new(None) };
+}
+
+fn moved(vehicle: Vehicle) -> Option<Moved> {
+    MOVED
+        .get()
+        .filter(|moved| moved.vehicle == vehicle && moved.matrix == vehicle.read::<Matrix>(MATRIX))
+}
+
+fn velocity(vehicle: Vehicle) -> Vec3 {
+    moved(vehicle).map_or_else(|| vehicle.read(VELOCITY), |moved| moved.velocity)
+}
+
 fn pose(vehicle: Vehicle) -> Pose {
     let matrix: Matrix = vehicle.read(MATRIX);
+    if let Some(moved) = moved(vehicle) {
+        return moved.pose;
+    }
     Pose {
         right: column(&matrix, 0),
         up: column(&matrix, 1),
@@ -453,8 +518,12 @@ pub fn move_to(kart: i32, to: &Pose) -> Result {
     let Some(to) = straighten(to) else {
         return Err("the pose has no direction".into());
     };
-    if state::ground(to.position + Vec3::new(0.0, 1.0, 0.0)).is_none() {
-        return Err("there is no ground below that place".into());
+    // Under both axles and a bit further
+    for beside in [-0.8, 0.0, 0.8] {
+        let place = to.position + to.forward * beside + Vec3::new(0.0, 1.0, 0.0);
+        if state::ground(place).is_none() {
+            return Err("there is no ground below that place".into());
+        }
     }
     let turn = Turn {
         from: pose(vehicle),
@@ -487,6 +556,16 @@ pub fn move_to(kart: i32, to: &Pose) -> Result {
             vehicle.write(contact, turn.point(vehicle.read(contact)));
         }
     }
+    let velocity = turn.direction(velocity(vehicle));
+    MOVED.set(Some(Moved {
+        vehicle,
+        matrix: vehicle.read(MATRIX),
+        pose: to,
+        velocity,
+    }));
+    if vehicle.read::<i32>(IS_FROZEN) != 0 {
+        vehicle.write(FROZEN_AT, to.position);
+    }
     Ok(())
 }
 
@@ -507,20 +586,26 @@ pub fn set_velocity(kart: i32, velocity: Vec3) -> Result {
         vehicle.write(WHEELS + WHEEL_SIZE * wheel + WHEEL_SPEED, turning(wheel));
     }
     vehicle.write(AXLE_SPEED, turning(2));
+    MOVED.set(Some(Moved {
+        vehicle,
+        matrix: vehicle.read(MATRIX),
+        pose: pose(vehicle),
+        velocity,
+    }));
     Ok(())
 }
 
-pub fn set_angular_velocity(kart: i32, velocity: Vec3) -> Result {
+pub fn set_angular_velocity(kart: i32, spin: Vec3) -> Result {
     let vehicle = on_track(kart)?;
-    check_vector(velocity, TOP_SPIN)?;
+    check_vector(spin, TOP_SPIN)?;
     let pose = pose(vehicle);
-    let in_world = pose.point(velocity) - pose.position;
+    let in_world = pose.point(spin) - pose.position;
     let middle = pose.position;
     for body in bodies(vehicle) {
         // SAFETY: as above. The parts go around the kart's middle, or the hinges would stop them.
         unsafe {
             let away = read::<Vec3>(body + BODY_POSITION) - middle;
-            let center = vehicle.read::<Vec3>(0x37B60);
+            let center = velocity(vehicle);
             write(body + BODY_SPIN, in_world);
             write(body + BODY_VELOCITY, center + cross(in_world, away));
         }
@@ -572,7 +657,7 @@ pub fn value(kart: i32, value: KartValue) -> Option<f32> {
         KartValue::ENGINE_DAMAGE if vehicle.read::<i32>(ENGINE_BROKEN) != 0 => 100.0,
         KartValue::ENGINE_DAMAGE => double(ENGINE_DAMAGE),
         KartValue::BRAKE_BIAS if vehicle.read::<i32>(BRAKING_SYSTEM) == 2 => float(BIAS),
-        KartValue::RADIATOR_COVER => float(RADIATOR),
+        KartValue::RADIATOR_COVER if vehicle.has_radiator() => float(RADIATOR),
         KartValue::DRAG => float(DRAG),
         KartValue::LIFT => float(LIFT),
         KartValue::REV_LIMIT if vehicle.read::<i32>(LIMITER_COUNT) > 0 => float(LIMITER) * 60.0,
@@ -631,7 +716,8 @@ pub fn set_value(script: ScriptId, kart: i32, value: KartValue, amount: f32) -> 
                 return Err("the kart has no gearbox".into());
             }
             check_range(amount, 0.0..=vehicle.read::<i32>(GEAR_COUNT) as f32)?;
-            vehicle.write(GEAR, amount.round() as i32);
+            check_whole(amount)?;
+            vehicle.write(GEAR, amount as i32);
         }
         KartValue::ENGINE_TEMPERATURE => temperature(ENGINE_TEMPERATURE)?,
         KartValue::WATER_TEMPERATURE => temperature(WATER_TEMPERATURE)?,
@@ -644,6 +730,9 @@ pub fn set_value(script: ScriptId, kart: i32, value: KartValue, amount: f32) -> 
         KartValue::BRAKE_BIAS | KartValue::RADIATOR_COVER => {
             check_range(amount, 0.0..=1.0)?;
             let call = if value == KartValue::RADIATOR_COVER {
+                if !vehicle.has_radiator() {
+                    return Err("the kart has no radiator".into());
+                }
                 RADIATOR_COVER
             } else if vehicle.read::<i32>(BRAKING_SYSTEM) == 2 {
                 BRAKE_BIAS
@@ -789,7 +878,16 @@ impl Held {
             self.target = target;
         }
         let Some(target) = target else { return };
-        let changes = changes(self.what, target, self.amount);
+        // SAFETY: `changes` gives fields of 4 bytes in the target, which exists.
+        unsafe { self.change(&changes(self.what, target, self.amount)) };
+        self.freeze(target, self.amount != 0.0);
+    }
+
+    /// Changes these fields, and gives back those that aren't changed any more.
+    ///
+    /// # Safety
+    /// The places must be fields of 4 bytes, as must those of the call before.
+    unsafe fn change(&mut self, changes: &[(usize, Change)]) {
         let is_grip = self.is_grip();
         // Those that the new amount leaves alone
         self.fields.retain(|field| {
@@ -799,8 +897,8 @@ impl Held {
             }
             stays
         });
-        for (place, change) in changes {
-            // SAFETY: `changes` gives fields of 4 bytes in the target.
+        for (place, change) in changes.iter().copied() {
+            // SAFETY: guaranteed by the caller.
             unsafe {
                 let found = read::<u32>(place);
                 match self.fields.iter_mut().find(|field| field.place == place) {
@@ -822,7 +920,6 @@ impl Held {
                 }
             }
         }
-        self.freeze(target, self.amount != 0.0);
     }
 
     /// After a change of tyres the old ones keep their changed grip until the value is released.
@@ -889,6 +986,7 @@ fn hold_what(script: ScriptId, what: What, amount: f32) -> Result {
         };
         held[index].amount = amount;
         held[index].apply();
+        watch_ignition(held);
         Ok(())
     })
 }
@@ -902,6 +1000,7 @@ fn release_all(keep: impl Fn(&Held) -> bool) {
             }
             stays
         });
+        watch_ignition(held);
     });
 }
 
@@ -921,6 +1020,7 @@ fn hold_value(script: ScriptId, kart: i32, value: KartValue, amount: f32) -> Res
         }
         KartValue::WALLS | KartValue::IGNITION | KartValue::FROZEN => {
             check_range(amount, 0.0..=1.0)?;
+            check_whole(amount)?;
         }
         _ => return Err(Refusal::Failed(format!("there is no {value:?}"))),
     }
@@ -955,6 +1055,15 @@ pub fn release_world_value(script: ScriptId, value: WorldValue) {
 /// Keeps what the scripts hold, for a new vehicle too.
 pub fn frame() {
     HELD.with_borrow_mut(|held| held.iter_mut().for_each(Held::apply));
+}
+
+/// Notes whether the player's starter counts.
+fn watch_ignition(held: &[Held]) {
+    let player = state::player_vehicle().map(|(kart, _)| kart);
+    IS_OFF.set(held.iter().any(|held| {
+        matches!(held.what, What::Kart(kart, KartValue::IGNITION) if Some(kart) == player)
+            && held.amount == 0.0
+    }));
 }
 
 /// Gives everything back that a stopped script held.
@@ -1036,6 +1145,48 @@ mod tests {
         assert_eq!(Change::AtLeast(1).apply(0), 1);
         assert_eq!(Change::AtLeast(1).apply(2), 2);
         assert_eq!(Change::Int(-1).apply(0), u32::MAX);
+    }
+
+    #[test]
+    fn fields_go_back_to_what_they_were() {
+        let mut fields = [10.0_f32, 20.0, 30.0];
+        let first = fields.as_mut_ptr() as usize;
+        let places = [first, first + 4, first + 8];
+        // SAFETY: the places are in the array, which nothing else uses meanwhile.
+        let show = || unsafe { places.map(|place| read::<f32>(place)) };
+        let mut held = Held {
+            script: 1,
+            what: What::World(WorldValue::GRAVITY),
+            amount: 0.0,
+            target: None,
+            fields: vec![],
+        };
+        let times = |factor| [places[0], places[1]].map(|place| (place, Change::Times(factor)));
+        // SAFETY: as above.
+        unsafe {
+            held.change(&times(2.0));
+            held.change(&times(2.0));
+            assert_eq!(show(), [20.0, 40.0, 30.0]);
+            // The game puts one back, and the next frame changes it again
+            write(places[0], 10.0_f32);
+            held.change(&times(3.0));
+            assert_eq!(show(), [30.0, 60.0, 30.0]);
+            // One is no longer changed
+            held.change(&times(3.0)[..1]);
+            assert_eq!(show(), [30.0, 20.0, 30.0]);
+            // Somebody else's number stays
+            held.change(&times(3.0));
+            write(places[1], 7.0_f32);
+        }
+        held.fields.iter().for_each(Field::restore);
+        assert_eq!(show(), [10.0, 7.0, 30.0]);
+    }
+
+    #[test]
+    fn switches_have_nothing_in_between() {
+        assert!(hold_control(1, Control::TUCK, 0.5).is_err());
+        assert_eq!(hold_control(1, Control::TUCK, 1.0), Ok(()));
+        assert_eq!(hold_control(1, Control::STARTER, -1.0), Ok(()));
     }
 
     #[test]

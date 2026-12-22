@@ -168,9 +168,13 @@ fn is_connected(slot: usize) -> bool {
 }
 
 fn player_slot() -> Option<usize> {
+    if !is_open() {
+        return None;
+    }
     // SAFETY: static data.
     let slot = unsafe { game::read::<i32>(LOCAL_SLOT) };
-    (is_open() && (1..=SLOT_COUNT as i32).contains(&slot))
+    (1..=SLOT_COUNT as i32)
+        .contains(&slot)
         .then(|| SLOTS + SLOT_SIZE * (slot as usize - 1))
 }
 

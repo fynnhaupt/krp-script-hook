@@ -833,8 +833,10 @@ unsafe extern "C" fn api_free_image(id: ScriptId, image: u32) {
 
 /// Changes something about a kart or the world.
 fn attempt(id: ScriptId, change: impl FnOnce() -> Result<(), Refusal>) -> Status {
+    // Not inside `answer`: a fault in the game or in the script's data would leave the state borrowed
+    let result = ask(Err("the hook failed".into()), change);
     answer(id, |host| {
-        change().map_err(|refusal| match refusal {
+        result.map_err(|refusal| match refusal {
             Refusal::Taken(owner) => taken(host, owner),
             Refusal::Failed(reason) => (abi::FAILED, reason),
         })
@@ -938,12 +940,9 @@ unsafe extern "C" fn api_setup_choice(
     buffer: *mut c_char,
     size: usize,
 ) -> usize {
+    let name = ask(None, || setup::choice(kart, item, index)).unwrap_or_default();
     // SAFETY: as for the texts above.
-    unsafe {
-        copy(id, buffer, size, |_| {
-            setup::choice(kart, item, index).unwrap_or_default()
-        })
-    }
+    unsafe { copy(id, buffer, size, |_| name) }
 }
 
 unsafe extern "C" fn api_change_setup(
@@ -952,9 +951,11 @@ unsafe extern "C" fn api_change_setup(
     changes: *const SetupChange,
     count: usize,
 ) -> Status {
-    // SAFETY: the script passes as many changes as it says.
-    let changes = unsafe { std::slice::from_raw_parts(changes, count) };
-    attempt(id, || setup::change(kart, changes))
+    attempt(id, || {
+        // SAFETY: the script passes as many changes as it says.
+        let changes = unsafe { std::slice::from_raw_parts(changes, count) };
+        setup::change(kart, changes)
+    })
 }
 
 /// Makes the functions that only pass a question on. In all of them the script passes a place for
