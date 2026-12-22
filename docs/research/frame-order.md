@@ -23,7 +23,7 @@ Where in a frame a script should run and draw, and what it sees there. Terms as 
 | Draw in 2D under the HUD | After 66 | Observed on track and in the replay |
 | Draw in 2D over the HUD, on track and in the replay | The plugin callback `Draw`, or 948 | The game's widgets still lie over it |
 | Draw in 2D in the pit and the garage | After 66; the game's panels lie over it (observed). Over them: event 19 of an own panel, see [ui.md](ui.md#events) | `Draw` does not come there |
-| Draw over everything, on every screen | Before `SwapBuffers`: replace its import at `0x383070`, or detour `0x2bc3a0` | No engine call comes between the widgets and the swap. Observed in the menu, pit, track, pause and replay; how to: [hook-points.md](hook-points.md#overlay-before-the-swap) |
+| Draw over everything, on every screen | Before `SwapBuffers`: detour `0x2bc3a0`, or replace the import at `0x383070` | No engine call comes between the widgets and the swap. Observed in the menu, pit, track, pause and replay; how to: [hook-points.md](hook-points.md#overlay-before-the-swap) |
 | Play or change a sound | 868 | The sound update follows in the same frame. The game's own kart sounds are set later, while drawing, so they reach that update one frame later (read) |
 | Load textures or make OpenGL objects | Any of these points | The OpenGL context is current at all of them (observed) |
 | Slow work, files, network | A thread of its own that never calls the game | A blocked frame is made up for in one go, see [Long frames](#long-frames) |

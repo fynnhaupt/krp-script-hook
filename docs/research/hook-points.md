@@ -63,7 +63,7 @@ From the least to the most invasive.
 | Game event entry `0x3beb0` | Detour the function | Every engine → game module event (init, frame, telemetry tick, …) | Yes, also dropping one. Needs a code patch, see [Inline hooks](#inline-hooks) |
 | Collision callback `0x1e79d0` | Detour the function | Every contact of the physics worlds, before it acts; the return value decides whether it does | Yes: with all contacts dropped the kart went through a wall. Needs a code patch, see [Inline hooks](#inline-hooks). To only read contacts, see [physics-worlds.md](physics-worlds.md#contacts) |
 | Input update `0x2f90a0` | Detour the function, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | Yes for `0x2f90a0`: a key pressed by the hook. Needs a code patch, see [Inline hooks](#inline-hooks). What it does: [input.md](input.md#update-order) |
-| `SwapBuffers` (`GDI32`) | Replace the import pointer at `0x383070`, or detour `0x2bc3a0` or `0x1ab100` | A per-frame point with the OpenGL context current, for an overlay over everything, menus included | Yes, all three ways, see [Overlay before the swap](#overlay-before-the-swap). OpenGL 4.6 context (from `e3dlog.txt`) |
+| `SwapBuffers` (`GDI32`) | Replace the import pointer at `0x383070`, or detour `0x2bc3a0` or `0x1ab100` | A per-frame point with the OpenGL context current, for an overlay over everything, menus included | Yes, all three are called and drawing from `0x2bc3a0` shows, see [Overlay before the swap](#overlay-before-the-swap). OpenGL 4.6 context (from `e3dlog.txt`) |
 | Engine functions behind engine dispatcher cases | Detour the function a case calls | One engine feature, also when the engine calls it itself | No. Needs a code patch; addresses change with each game update |
 
 ### What to change in the forwarder
@@ -163,16 +163,15 @@ What changing the result does (observed):
 
 What is drawn here lies over everything, on every screen: panels, HUD and the mouse pointer are in the picture already. Seen in the pit, on track, with the pause menu open, in the replay and in the main menu. The proof is a picture read with `glReadPixels` from the back buffer before the swap, and in the pit, menu and replay also from the front buffer after it. The game's own screenshot is taken earlier and does not show the overlay.
 
-Three places work: detour `0x2bc3a0` or `0x1ab100`, or replace the import pointer of `SwapBuffers` at `0x383070`. The pointer is the simplest: one 8-byte write, after `VirtualProtect`, as its page is read-only (`0x2`). It gets the `HDC`, and nothing else in `kart.exe` calls `SwapBuffers`. A small frame rate counter in the corner was only in the picture after the swap, so Steam's overlay draws later still (inferred).
+Three places were called once per frame: detours of `0x2bc3a0` and `0x1ab100`, and a function put in place of the import pointer of `SwapBuffers` at `0x383070`. The pictures were drawn from `0x2bc3a0`. The import pointer is the simplest: one 8-byte write, after `VirtualProtect`, as its page is read-only (`0x2`). It gets the `HDC`, nothing else in `kart.exe` calls `SwapBuffers`, and only the drawing left over from `0x2bc3a0` itself comes before it, so drawing there should look the same (derived). A small frame rate counter in the corner was only in the picture after the swap, so Steam's overlay draws later still (inferred).
 
 State at the swap, in 11 samples on these screens:
 
 | Always the same | Differs |
 | --------------- | ------- |
-| program `0`, framebuffer `0`, client texture unit 7 (`0x84C7`), an array and an element buffer bound, vertex array on, depth test on without depth writes, face culling on, fog on, blending on (`770`, `771`), scissor off, viewport the whole picture, attribute stack empty with room for 16 | active texture unit (0 or 7), `GL_TEXTURE_2D`, the texture and buffers bound, colour array, projection and modelview: identity in the pit and on track, the camera's in two samples of other screens |
+| program `0`, framebuffer `0`, client texture unit 7 (`0x84C7`), an array and an element buffer bound, vertex array on, depth test on without depth writes, face culling on, fog on, blending on (`770`, `771`), scissor off, viewport the whole picture, attribute stack empty with room for 16 | active texture unit (0 or 7), `GL_TEXTURE_2D`, the texture and buffers bound, colour array, projection and modelview: identity in the pit and the main menu, the camera's on track and in the replay |
 
 So set everything you rely on.
-
 
 - **Drawing without setting state shows nothing** (observed). Turn off texture, depth test and culling at least.
 - **Clear the error first.** `glGetError` already returned `0x501` from the game.
