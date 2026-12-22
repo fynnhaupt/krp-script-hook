@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis (IDA export, Hex-Rays) and a [runtime check](#runtime-check-2026-12-22-release14). "Observed" was seen in the running game, "inferred" is a conclusion; the rest was read in the code.
+- Source: static analysis (IDA export, Hex-Rays) and two runtime checks, [of every kind of thing](#runtime-check-2026-12-22-release14) and [of what is left behind](#runtime-check-of-leftovers-2026-12-22-release14). "Observed" was seen in the running game, "inferred" is a conclusion; the rest was read in the code.
 
 What happens to the models, pictures, sounds, panels, boxes and karts a script made when the kart goes to the pit, the session ends, another event loads, a replay opens or the display mode changes.
 
@@ -32,6 +32,25 @@ What happens to the models, pictures, sounds, panels, boxes and karts a script m
 
 `EventDeinit` and `RaceDeinit` are sent at the start of the session's end (`0x962f0`), before anything with a handle is freed, so the game's own handles still work inside them. `RaceEvent` and `RaceDeinit` come for events and replay files alike (observed), so they are the pair to use. Which screens and calls lead to these ends is in [sessions.md](sessions.md) and [replays.md](replays.md).
 
+### Clean-up checklist
+
+One of each thing was made on the track and removed in this order, in one call, twice: in the pit, and in the main menu after the session's end. Both times nothing of it was left, and the next event had the same counts as in a game without a script (observed). What a script doesn't have, it skips.
+
+1. Stop everything that runs per frame with the kart: controls, 512, the pose, particles.
+2. Kart slot filled by hand: write `0` to `0x0000`.
+3. Sounds off `0x744b0(model)`, then free the particles `0x74c70(block)` and the kart's model `0x737f0(model)`.
+4. Kart for looks: 528. For one in a slot the game has already done this if the session has ended; 528 then returns `1`, which does no harm (observed).
+5. Simulated kart: 480. Then zero the whole slot.
+6. Racing line: 362, and set the handle to `0` at once: [a freed one crashes the game](#what-goes-stale).
+7. Label set 209, strip set 199.
+8. Models: 92, those attached to a kart first. Preloaded models last: 155.
+
+Boxes of group A can't be removed; they go with the track.
+
+A script without a clean-up left its kart, line, strip set, label set and preloaded model in the menu and in the next event (observed).
+
+**A new session within the same event needs no clean-up.** When a test session became a race, and when the race started again, there was no `EventDeinit`, no `RaceDeinit` and no 311, only `RaceSession` (with `RaceSessionState` before it on the restart). The spawned kart, its slot and its model were unchanged (observed).
+
 ## All resources
 
 "Table" means no fixed limit: the table grows until the memory is full. "Stays" means the handle still names the same object. All frees take the handle as a plain number, except 665 and 667.
@@ -60,12 +79,12 @@ What happens to the models, pictures, sounds, panels, boxes and karts a script m
 | Camera set | 394, 402 / 395 | 50 | stays | stays | Free with 395. Only pass a handle you got: 395 doesn't check the range |
 | Camera file | 400, 401 / 403 | table | stays | stays | Free with 403 |
 | Track cameras (392), `.env` file (679) | 399, 680 | one each | the game's own | freed by the game | Don't load your own over them |
-| Racing line | 360 / 362 | 100, the game uses 2 | stays | **stays, but belongs to a track that is gone** | Free with 362 at `RaceDeinit`. Pass `1` as fourth argument: a 360 that fails uses up a place, see [below](#how-handles-work) |
+| Racing line | 360 / 362 | 100, the game uses 2 | stays | **stays, but belongs to a track that is gone; 366 then crashes** | Free with 362 at `RaceDeinit`. Pass `1` as fourth argument: a 360 that fails uses up a place, see [below](#how-handles-work) |
 | Recorder | 896 / 901 | **10**, the game uses 1 | stays | stays | Free with 901 |
 | Timing object | 888 / 889 | **10**; the game uses 2, 3 with a ghost, and one more for each loaded trainer (read) | stays | stays | Free with 889 |
 | Panel | 260 or `0x268a80` / 261 | 20 open at once (read) | stays open | **stays open over the menu** | Close with 263 or free with 261. 260 returns `1` if the panel is already loaded |
 | Menu definitions from an own file | `0x265ad0` / none | 50 menus, of which the game has 15. **Not checked:** the 51st writes outside the array (read) | stay | stay | Load each file only once: only the game's shutdown (249) frees them |
-| Simulated kart | 479 / 480 | table | stays and is simulated once placed | **stays, without ground** | Free with 480 at `RaceDeinit` |
+| Simulated kart | 479 / 480 | table; about 10 before the [frame rate drops](spawning-karts.md#how-many) | stays and is simulated once placed | **stays, stands still until the next event** | Free with 480 at `RaceDeinit` |
 | Kart for looks | 524 / 528 | table | stays | stays | Free with 528 |
 | Box group A | 371 / none | 50 boxes, **not checked:** more overwrite the pointer to their space (read); one group per world | stays | **gone, with a stale pointer left** | Call 371 and 372 again after each load, never 372 alone |
 
@@ -77,9 +96,19 @@ What happens to the models, pictures, sounds, panels, boxes and karts a script m
 
 **Box group A.** The boxes hang in the static space of the world, which engine call 311 (`0x1e50a0`) destroys with the track. World `+0x516C` (number of boxes) and `+0x5940` (their space) keep their old values (observed), so 372 would write to freed memory. In the next event nothing of the old boxes is hit by a ray, and 371 followed by 372 works again (observed): 371 never looks at the old group. A second 371 on the same track leaves the first boxes solid, with no way left to switch them off (observed).
 
-**A kart of the script's own.** 311 frees the track, not the vehicles. In the menu the kart kept its place and wasn't simulated. When the next event loaded, it was simulated again at its old coordinates; on the new track there was no ground, and about 20 s later it was at y = −961 (observed). 480 still freed it.
+**A kart of the script's own.** 311 frees the track, not the vehicles. In the menu, and while a replay file was open, the kart kept its place and wasn't simulated. When the next event loaded, it was simulated again at its old coordinates; on the new track there was no ground, and about 20 s later it was at y = −961 (observed). On another track with ground at the same place it stood there and could be driven (observed). The player's new kart got another handle, the lowest free one. 480 still freed it.
 
-**Racing lines.** A line points to the track part of its world (`+0xCE8`), a fixed place. 311 empties it and the next track fills it again, so 361, 363 and 366 on an old line work with no track or with another one (read, not tried). They don't check whether the line still exists either. 362 freed an old line both in the menu and in the next event (observed).
+**Racing lines.** A line points to the track part of its world (`+0xCE8`), a fixed place. 311 empties it and the next track fills it again. The calls don't check whether the track or the line still exists (all observed):
+
+| Line | 361, 365, 367 | 363 | 366 |
+| ---- | ------------- | --- | --- |
+| Valid, no track loaded | the old values | works | **crash** at `0x25542a` |
+| Valid, another track loaded | the old values | answers from the old line's shape | a point on the **new** track, at the old line's distance |
+| Freed | **crash**, null pointer at `0x24e5ff`, `0x24ffb5`, `0x250315` | null pointer (read) | **crash** at `0x24e91a` |
+
+362 freed an old line both in the menu and in the next event, and returned `1` for one that was already freed (observed).
+
+**What is still drawn.** A script's label, box, strip set and free kart model show in the instant replay, and in the main menu too, around the menu's own kart if they are near the middle of the world (observed in screenshots). Hide or free them if that disturbs.
 
 **A new kart must be placed with 482 first.** 479 leaves the pointer from each wheel to its tyre data at `0`; only 482 (`0x1db110`) and 488 (`0x1dc3d0`, read) set it. A kart that was never placed is not simulated and does no harm, in the pit or on track. 481 as the first placement crashed the game at the next physics step, in `0x1d2fd0` (all observed).
 
@@ -184,12 +213,25 @@ Leave to the menu this way once per game. After the second time the next event's
 | All made, mode change, menu, new event, all freed | All 35 frees returned `0`, and every table and array was back at its count from before |
 | Game closed with everything alive | It closed normally, exit code 0 |
 
-Not covered: multiplayer, where a session can end and restart without the menu and drivers leave; whether the pictures look right after a mode change (only handles and contexts were compared); more than 20 open panels, 50 menus or 50 boxes.
+Not covered: multiplayer, where drivers leave; whether the pictures look right after a mode change (only handles and contexts were compared); more than 20 open panels, 50 menus or 50 boxes.
+
+## Runtime check of leftovers (2026-12-22, `release14`)
+
+Method: several games on the test track, its variant with pads and `essay`, driven by the probe. A library of the check's own made the calls and caught access violations, so that a crash could be read as an address. New sessions within an event were started with `0x139000(7, 0, …)`.
+
+| Check | Result |
+| ----- | ------ |
+| 361, 363, 365–367 with a valid line, with no track, on another track, with a freed line | The table in [What goes stale](#what-goes-stale). 363 with a freed line was not run |
+| Session left with karts 3 and 4 in slots (`0x0194` = `0`) and 5 without one | The trace showed 528 for the slots' karts for looks, 480 only for the game's own karts, and 311 for worlds 3, 1 and 2. Karts 3 to 5 were all still there |
+| Replay file opened from the menu with these karts alive | Opened and closed without an error; the karts didn't move |
+| Test session to race, then the race again | No 926, 935, 311 or 480; kart, slot and models unchanged |
+| Clean-up list in the pit; in the menu | Karts, models, lines, strip sets, label sets and preloaded models back at the count of a game without a script (menu: 25 models, no karts, no lines, 1 strip set) |
+| The same without the list | In the menu one more kart, model preload, line, strip set and label set; all still there in the next event |
+
+Not covered: the list run from inside the `EventDeinit` callback, and a model attached to the kart as part of the list.
 
 ## Unknowns
 
-- What the player sees and hears: whether a script's models and labels are drawn in the menu and in a replay, and whether a loop sounds the same after a mode change.
-- Whether the game restarts a session on the server's order (next session of an event, `RaceSession`) without `0x962f0`. The frees suggest that only the end of the event counts (inferred).
-- What 361, 363 and 366 do with a racing line whose track is gone, and with one that was freed.
+- Only a person can check: whether a loop sounds the same after a mode change.
 - How long a kart's models stay after its driver left, and whether anything tells a script the moment they go.
 - How many sources OpenAL plays at once on a given sound card.

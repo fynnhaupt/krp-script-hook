@@ -48,6 +48,7 @@ The game draws skid marks, spray trails, the lines of the starting grid and the 
 | 202 | `0x2a2a00` | `(i set, i show)` | Shows (1) or hides (0) the set |
 | 203 | `0x2a2a40` | `(i set, i colour)` | One colour for all segments. **Only for sets without bounds**, and there is no way back to the segments' own colours |
 
+- **A script's set outlives the track.** It is still there, and drawn, in the menu and on the next track (observed), so free it with 199.
 - **At most 10 sets** (pointers at `0x975600`; the handle is the place + 1). In a test session the game had 4, with the handles 1 to 4 (observed), and may need one more for a starting grid (inferred). Make few sets: one per texture.
 - The texture can be an own file, given with its full path (observed with `.tga`). `.tga`, `.bmp`, `.jpg` and `.dds` are known. 32-bit `.tga` with alpha works.
 - **Texture length** is how many metres of a strip one repeat of the texture covers.
@@ -274,4 +275,3 @@ Not covered: mirrors and video screens, rain, more than one monitor, buffers and
 - VR: everything beyond the code. A person with a headset has to look.
 - What call 97 changes in the picture, and for which models.
 - Whether the sharp shadow of a kart falls on strips as those of the track do. Only a soft darkening next to the kart was seen.
-- What happens to a script's strip sets when another track loads. The game frees only the sets it made itself (read), so a script should free its own.

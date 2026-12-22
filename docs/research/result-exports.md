@@ -206,7 +206,7 @@ Plain text without encryption; the password too. Every line ends with `\n`.
 - What `START` asked for stays on for later programs until the feed ends (read).
 - Contacts `1` means between karts, `3` also with walls. `2` gives none: it sets only the flag for walls (814 gave flags `5`; the rest read).
 - A program that sends nothing for 60 s loses its place. Another one got in after about 65 s of asking every 5 s (observed).
-- A packet has at most 1,400 bytes. Each message is built in 1,000 bytes and what doesn't fit is left out, so `CLASSIFICATION` may be cut short with many karts (inferred).
+- A packet has at most 1,400 bytes. Each message is built in 1,000 bytes and what doesn't fit is left out, so `CLASSIFICATION` is cut short with many karts: with 36 that all had a lap it ended in the middle of the 35th, at 1,000 bytes. 36 without a lap needed 399 bytes (observed).
 
 ### Messages
 
@@ -218,7 +218,7 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | ------- | ------ | -------- |
 | `EVENT` | `TESTINGDAY`, `RACE` or `CHALLENGE`; name; track; track length (m); categories and karts, or `OPEN`. A challenge adds its kind, length and tries | test session |
 | `ENTRY` | race number, driver, kart, kart's short name, categories, GUID, extra | yes |
-| `ENTRYREMOVE` | race number | no |
+| `ENTRYREMOVE` | race number; when a driver leaves (`0x131090`) who has no lap in any session. One with a lap stays in the lists and is only marked as gone, without a message | yes |
 | `SESSION` | session; state, `--` in a test session and in `WAITING`; minutes or laps | yes |
 | `SESSIONSTATUS` | session; state, **empty** for the two grid editing states | yes |
 | `SESSIONENTRY` | race number | yes |
@@ -385,13 +385,13 @@ A second, independent check followed this file step by step in two more runs. Wh
 
 - **Third run.** In the test session: a feed reader written from the message table, reconnecting, stopping and restarting the feed, a wall hit, own HTML and XML files, seven writers, the remote admin. The first lap had `59577`, `43297`, `13863`, `24923`, `14.0` in the feed's `LAP`, and `RunLap` gave 43,297. Then a race with weather and grid editing on, up to the driver's disqualification through `0x131790` and the end of the server.
 - **Fourth run.** Own messages of 1,300 and 1,450 bytes. The second size blocked the feed with 815 and hung the game with 816.
+- **Fifth run (`essay`).** 35 made-up drivers were added to the server's own list with `0x1309a0`, after raising the number of pit stalls at `0x572888`: without a free stall it returns `3`. Then `CLASSIFICATION` was read without and with a lap for each, and `0x131090` called for one of each kind. In two earlier runs two such calls in a row for drivers without a lap crashed the game shortly after; the cause is not known, and may be that the drivers were made up.
 
-Not covered: a second real kart, a dedicated or remote server, practice, qualify and warmup, challenges, groups, contacts between karts, `ENTRYREMOVE`, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
+Not covered: a second real kart, a dedicated or remote server, practice, qualify and warmup, challenges, groups, contacts between karts, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
 
 ## Unknowns
 
 - Everything listed as not covered; it is read from the code only.
-- Whether `CLASSIFICATION` is really cut short with a full grid.
 - Whether contacts between karts reach the feed, and why the wall hit left no hit record in world 2.
-- When `ENTRYREMOVE` is sent offline: the client's own disconnect (`0x2fe460`) didn't cause it within a second (observed).
+- Which action offline leads to `0x131090`, and so to `ENTRYREMOVE`: the client's own disconnect (`0x2fe460`) didn't cause it within a second (observed).
 - How the ghost driver looks in the game's own screens; only its data and the files were checked.
