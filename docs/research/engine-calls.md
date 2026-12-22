@@ -632,7 +632,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 871 | `0x2fee70` | `(out reason, out int)` | The two values the server sent when it ejected the player (game event 38): `4` and `0` after 808 (observed). The second is the second `int` of that message (`0x31`); nothing else in the game uses it (read). Never called |
 | 854 | `0x2fee20` | `(out text)` | The server's welcome text, which the game shows in the chat (observed) |
 | 832 | `0x3009e0` | `(settings, 536)` | An admin sends new event settings to the server, which starts the event again with them. From a player without rights nothing changed (observed) |
-| 840 | `0x2ffc10` | `(kind, data, size, client)` | Sends data to another client: kind `0` a setup (840 bytes). Kind `1` sends the wear of the tyre set in use to the server (32 bytes; observed with zeros, server event 20) |
+| 840 | `0x2ffc10` | `(kind, data, size, client)` | Sends data to another client, or to the server with client `0`; also [data of a script](network.md#data-of-a-script). Kind `0` is a setup (840 bytes). Kind `1` sends the wear of the tyre set in use to the server (32 bytes; observed with zeros, server event 20) |
 | 860 | `0x3003a0` | `(entity, 708, setup)` | Sends the setup of the player's kart to the server. The others read it with 858. Server event 18 followed (observed) |
 | 861 | `0x300450` | `(out int)` | The value of 798, which the screen uses in a rolling start (`0x125380`). Arrived unchanged (observed) |
 | 867 | `0x300d50` | `(poll, out yes, out no, out approved)` | The result of the last poll. Returns `1` while it runs or if there was none; `1`, `0`, `1` after one yes (observed) |

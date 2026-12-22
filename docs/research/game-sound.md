@@ -458,7 +458,7 @@ These add to [engine-calls.md](engine-calls.md#sound-651686):
 
 | Id | Finding |
 | -- | ------- |
-| 651 (`0x2e9530`) | `(gain)`: master volume |
+| 651 (`0x2e9530`) | `(gain)`: master volume. The engine keeps it as a `float` at `0x625834` (observed) |
 | 659 | Pitch (OpenAL's `AL_PITCH`; observed) |
 | 661, 674 | Velocity of a source and of the listener, for the Doppler effect. The listener gets the camera's velocity |
 | 673 | Six floats: the forward vector, then the up vector |

@@ -56,6 +56,16 @@ impl Watched {
     }
 }
 
+/// For scripts that have just started: tells them of the event if one is open. The next [`watch`]
+/// tells the session and the drivers again.
+pub fn tell_open() {
+    let kind = state::opened();
+    if kind != EventKind::NONE {
+        WATCHED.take();
+        host::event(Event::Opened(kind));
+    }
+}
+
 /// Looks for what no callback tells. For every frame, before the scripts' own.
 pub fn watch() {
     let mut now = Watched {

@@ -1,5 +1,7 @@
 # Lock nothing online
 
+Superseded by [0007](0007-let-the-server-allow-scripts.md).
+
 The hook offers scripts everything in every session, also when others drive in it, including what affects driving. A lock could be bypassed anyway, because a script is a DLL in the game's process. Scripts can ask whether the player is alone and decide for themselves.
 
 ## Consequences

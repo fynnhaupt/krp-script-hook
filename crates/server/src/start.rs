@@ -12,6 +12,8 @@ pub const GO: u32 = 0x4B52_5053;
 pub const FOLDER: &str = "KRP_SERVER_FOLDER";
 /// Set if the server stays out of the public list.
 pub const PRIVATE: &str = "KRP_SERVER_PRIVATE";
+/// Set if players may not run scripts on this server.
+pub const NO_PLAYER_SCRIPTS: &str = "KRP_SERVER_NO_PLAYER_SCRIPTS";
 /// The launcher's version, which must be that of the hook.
 pub const VERSION: &str = "KRP_SERVER_VERSION";
 

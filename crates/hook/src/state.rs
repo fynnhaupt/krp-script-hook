@@ -24,6 +24,9 @@ const SCREEN_DEPTH: usize = 0x5722D8;
 const PAUSED: usize = 0x663BDC;
 const SERVER_STATE: usize = 0x9954A4;
 const MAXIMUM_CLIENTS: usize = 0x9A22A0;
+const CLIENT_STATE: usize = 0xE07124;
+/// How the game reaches the server that it is connected to. Set when it starts to connect.
+const ADDRESS_FAMILY: usize = 0xE06E40;
 
 const SLOTS: usize = 0x6F8540;
 const SLOT_SIZE: usize = 0x9ED8;
@@ -76,6 +79,11 @@ pub fn close_event() {
 
 pub fn set_replay_lines(lines: [f32; 4]) {
     REPLAY_LINES.set(lines);
+}
+
+/// The event that the game has opened, as it told its plugins.
+pub fn opened() -> EventKind {
+    OPEN.get()
 }
 
 /// The open event. `NONE` without the game, so nothing below reads its memory then.
@@ -136,11 +144,58 @@ pub fn is_paused() -> bool {
 
 /// The game's own test: it runs the server, which takes a single player.
 pub fn is_alone() -> bool {
-    has_sessions()
-        // SAFETY: static data.
-        && unsafe {
-            game::read::<i32>(SERVER_STATE) != 0 && game::read::<i32>(MAXIMUM_CLIENTS) == 1
-        }
+    // The game is hooked if it has sessions
+    has_sessions() && serves_one_player()
+}
+
+/// Whether a server for a single player runs in this game. Only for the hooked game.
+fn serves_one_player() -> bool {
+    // SAFETY: static data.
+    unsafe { game::read::<i32>(SERVER_STATE) != 0 && game::read::<i32>(MAXIMUM_CLIENTS) == 1 }
+}
+
+/// What the game is connected to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    /// To nothing: in the menus, or in the replay of a file.
+    None,
+    /// To its own server, which takes a single player.
+    Alone,
+    /// It asks a server to let the player in.
+    Joining,
+    /// The server has let the player in or starts its event again, and the game loads.
+    Loading,
+    /// The player is in the session.
+    Joined,
+    /// The connection has ended, but the player still is in the pit or on the track.
+    Lost,
+}
+
+/// Where others can play counts as somebody's server also if it runs in this game.
+pub fn connection() -> Connection {
+    const IN_THIS_GAME: i32 = 21;
+    if !game::is_hooked() {
+        return Connection::None;
+    }
+    // SAFETY: static data.
+    let read = |place| unsafe { game::read::<i32>(place) };
+    let client = read(CLIENT_STATE);
+    if client < 2 {
+        return if has_sessions() {
+            Connection::Lost
+        } else {
+            Connection::None
+        };
+    }
+    // The family and the maximum of clients keep their values when the server ends
+    if read(ADDRESS_FAMILY) == IN_THIS_GAME && serves_one_player() {
+        return Connection::Alone;
+    }
+    match client {
+        2 | 3 => Connection::Joining,
+        7 => Connection::Joined,
+        _ => Connection::Loading,
+    }
 }
 
 /// The slots in use.

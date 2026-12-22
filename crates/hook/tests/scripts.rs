@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use krp_script_hook::{host, log};
-use krp_script_hook_sdk::{Event, Telemetry};
+use krp_script_hook::{events, host, log};
+use krp_script_hook_sdk::{Event, EventKind, Telemetry};
 
 /// A scripts folder of its own for each test. The host's state is per thread, so tests don't meet
 /// there either; the log is shared, so they use their own script names.
@@ -88,6 +88,87 @@ fn a_script_gets_frames_until_the_game_closes() {
     host::stop_all();
     assert_eq!(logged("runner"), ["3 frames", "on", "goodbye"]);
     assert!(host::running().is_empty());
+}
+
+#[test]
+fn stopped_scripts_start_anew_but_not_after_a_crash() {
+    let game = Game::new("again");
+    game.install("returns", &built("test_script"));
+    game.install("stays-off", &built("test_script"));
+    host::start_all();
+    game.command("stays-off", "panic");
+    game.command("returns", "frames\nhotkey F7");
+    host::stop_all();
+    assert!(host::running().is_empty());
+    host::frame(0.01);
+    host::start_all();
+    assert_eq!(host::running(), ["returns"]);
+    game.command("returns", "frames\nhotkey F7");
+    host::stop_all();
+    // Nothing is left of the first run, neither its state nor its hotkey
+    assert_eq!(
+        logged("returns"),
+        [
+            "1 frames",
+            "F7: Ok(())",
+            "goodbye",
+            "0 frames",
+            "F7: Ok(())",
+            "goodbye"
+        ]
+    );
+}
+
+#[test]
+fn a_script_that_crashes_while_it_is_loaded_is_not_tried_again() {
+    let game = Game::new("faulty");
+    game.install("faulty", &built("faulty_script"));
+    for _ in 0..2 {
+        host::start_all();
+        host::stop_all();
+    }
+    let tries = logged(log::HOOK)
+        .iter()
+        .filter(|line| line.contains("faulty can't be loaded: access violation"))
+        .count();
+    assert_eq!(tries, 1);
+}
+
+#[test]
+fn stopping_tells_whether_a_script_can_start_again() {
+    let game = Game::new("stopping");
+    fs::create_dir_all(game.scripts.join("only-a-folder")).unwrap();
+    game.install("for-servers", &built("script_for_servers"));
+    host::start_all();
+    assert!(!host::stop_all());
+    game.install("fine", &built("test_script"));
+    host::start_all();
+    assert!(host::stop_all());
+    host::start_all();
+    game.command("fine", "panic");
+    assert!(!host::stop_all());
+}
+
+#[test]
+fn scripts_that_start_during_an_event_are_told_that_it_is_open() {
+    let game = Game::new("late");
+    game.install("latecomer", &built("test_script"));
+    let start = || {
+        host::start_all();
+        events::tell_open();
+        host::stop_all();
+    };
+    // No event yet
+    start();
+    let mut data = [0_u8; 208];
+    data[..4].copy_from_slice(&EventKind::TESTING.0.to_le_bytes());
+    // SAFETY: as the game calls it, with as many bytes as it says.
+    unsafe { events::RaceEvent(data.as_ptr().cast(), 208) };
+    start();
+    assert_eq!(
+        logged("latecomer"),
+        ["goodbye", "Opened(TESTING)", "goodbye"]
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! back into it, and a crash inside would leave it borrowed for good.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, c_char, c_void};
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
@@ -52,6 +52,8 @@ pub struct Host {
     kind: Option<&'static Kind>,
     scripts_folder: PathBuf,
     scripts: BTreeMap<ScriptId, Script>,
+    /// The names of those that crashed, which stay off until the game or the server ends
+    crashed: BTreeSet<String>,
     /// How many calls into scripts are on the stack
     calls: u32,
     /// Tell all scripts what happened while one was called
@@ -111,8 +113,11 @@ pub fn running() -> Vec<String> {
     })
 }
 
+/// Starts all scripts but those that have crashed, also again after [`stop_all`].
 pub fn start_all() {
-    for name in installed() {
+    let mut names = installed();
+    with(|host| names.retain(|name| !host.crashed.contains(name)));
+    for name in names {
         if let Err(error) = start(&name) {
             log::error(error);
         }
@@ -150,6 +155,9 @@ fn start(name: &str) -> Result<(), String> {
         return Ok(());
     }
     remove(id);
+    if result != Ok(abi::FAILED) {
+        note_crash(name);
+    }
     // The script has logged the reason, unless it is a fault
     let reason = match result {
         Err(fault) => format!(": {fault}"),
@@ -160,6 +168,10 @@ fn start(name: &str) -> Result<(), String> {
 
 /// Loads a script's DLL.
 fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
+    let crashed = |fault| {
+        note_crash(name);
+        format!("{name} can't be loaded: {fault}")
+    };
     let folder = with(|host| host.scripts_folder.join(name));
     let dll = folder.join(format!("{name}.dll"));
     if !dll.is_file() {
@@ -180,7 +192,7 @@ fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
             LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
         )
     })
-    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
+    .map_err(crashed)?;
     if module.is_null() {
         // SAFETY: always safe to call.
         let error = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
@@ -209,7 +221,7 @@ fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
             Err(version)
         }
     })
-    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
+    .map_err(crashed)?;
     match descriptor {
         Ok(descriptor) => Ok((folder, descriptor)),
         Err(version) => {
@@ -231,14 +243,25 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-pub fn stop_all() {
+fn note_crash(name: &str) {
+    with(|host| host.crashed.insert(name.to_owned()));
+}
+
+/// Stops all scripts. Must not run while a script is called. Returns whether [`start_all`] can
+/// start any of them again: not those that crash while they stop.
+pub fn stop_all() -> bool {
     let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    let mut can_return = false;
     for id in ids {
         if call_with(id, Call::Unload, std::ptr::null()) {
             let name = remove(id);
             log::info(format!("stopped {name}"));
+            can_return = true;
         }
     }
+    // Not for those that start later
+    with(|host| host.events.clear());
+    can_return
 }
 
 /// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
@@ -279,6 +302,7 @@ fn call_with(id: ScriptId, kind: Call, data: *const c_void) -> bool {
         Ok(_) => return true,
     };
     let name = remove(id);
+    note_crash(&name);
     log::error(format!("{name} is switched off after {reason}"));
     false
 }

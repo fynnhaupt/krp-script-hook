@@ -20,6 +20,10 @@ name = "old_script"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "faulty_script"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "script_for_servers"
 crate-type = ["cdylib"]
 
