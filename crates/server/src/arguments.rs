@@ -9,18 +9,20 @@ const DEFAULT_PORT: u16 = 54410;
 pub const USAGE: &str = "\
 Runs a dedicated server of Kart Racing Pro with scripts, and waits until it ends.
 
-krp-server <server folder> [--port <port>] [--private] [--game <folder>]
+krp-server <server folder> [--port <port>] [--private] [--no-player-scripts] [--game <folder>]
 
-<server folder>  holds the server.ini, the scripts as scripts\\<name>\\<name>.dll, and the log
---port <port>    the UDP port, 54410 by default; each server on a PC needs its own
---private        keeps the server out of the public list; players join by its address
---game <folder>  the folder of kart.exe, if it is not the one that Steam knows";
+<server folder>      holds the server.ini, the scripts as scripts\\<name>\\<name>.dll, and the log
+--port <port>        the UDP port, 54410 by default; each server on a PC needs its own
+--private            keeps the server out of the public list; players join by its address
+--no-player-scripts  forbids the scripts that players run in their own game
+--game <folder>      the folder of kart.exe, if it is not the one that Steam knows";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Arguments {
     pub folder: PathBuf,
     pub port: u16,
     pub is_private: bool,
+    pub allows_player_scripts: bool,
     pub game: Option<PathBuf>,
 }
 
@@ -30,6 +32,7 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Option<Argumen
     let mut folder = None;
     let mut port = DEFAULT_PORT;
     let mut is_private = false;
+    let mut allows_player_scripts = true;
     let mut game = None;
     while let Some(word) = words.next() {
         let mut value = || {
@@ -40,6 +43,7 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Option<Argumen
         match word.to_str() {
             Some("--help" | "-h" | "/?") => return Ok(None),
             Some("--private") => is_private = true,
+            Some("--no-player-scripts") => allows_player_scripts = false,
             Some("--game") => game = Some(value()?.into()),
             Some("--port") => {
                 let value = value()?;
@@ -65,6 +69,7 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<Option<Argumen
         folder: folder.ok_or("The server's folder is missing.")?,
         port,
         is_private,
+        allows_player_scripts,
         game,
     }))
 }
@@ -83,6 +88,7 @@ mod tests {
             folder: "league".into(),
             port: 54410,
             is_private: false,
+            allows_player_scripts: true,
             game: None,
         };
         assert_eq!(parsed(&["league"]), Ok(Some(expected)));
@@ -94,12 +100,14 @@ mod tests {
             folder: r"C:\my servers\league".into(),
             port: 54500,
             is_private: true,
+            allows_player_scripts: false,
             game: Some(r"D:\Kart Racing Pro".into()),
         };
         let words = [
             "--private",
             "--port",
             "54500",
+            "--no-player-scripts",
             r"C:\my servers\league",
             "--game",
             r"D:\Kart Racing Pro",

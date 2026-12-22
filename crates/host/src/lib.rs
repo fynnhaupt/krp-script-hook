@@ -3,6 +3,7 @@
 
 pub mod ansi;
 pub mod bytes;
+pub mod channel;
 pub mod game;
 pub mod guard;
 pub mod log;

@@ -37,6 +37,17 @@
 //!
 //! Scripts for a dedicated server are a kind of their own, see [`server`].
 //!
+//! # On a server
+//!
+//! The server decides whether scripts of players run. They stop when the player joins one, and start
+//! anew once it has allowed them, usually before the player has loaded. Only a server that was
+//! started with `krp-server.exe` can allow them, and it can forbid them too. On all others they stay
+//! off, also in a session that a player hosts for others. After the player has left they start anew.
+//! Alone, as in a test session, and in the menus they always run.
+//!
+//! So a script can be loaded and unloaded several times while the game runs. What has to last goes
+//! into a file in [`Context::folder`]: the DLL stays in memory, so a `static` keeps its value too.
+//!
 //! # Threads
 //!
 //! The hook calls a script on the game's main thread, and only there can the game be called. That
@@ -93,7 +104,8 @@ pub use world::*;
 ///
 /// All functions run on the game's main thread; see [Threads](crate#threads).
 pub trait Script: Sized + 'static {
-    /// Starts the script. With an error it isn't started, and the error is logged.
+    /// Starts the script: with the game, and anew each time after it was stopped for
+    /// [a server](crate#on-a-server). With an error it isn't started, and the error is logged.
     fn load(context: &mut Context) -> Result<Self>;
 
     /// Runs once per frame, on every screen of the game, also while it is paused or loading.
@@ -117,8 +129,9 @@ pub trait Script: Sized + 'static {
         let _ = (context, telemetry);
     }
 
-    /// The script ends, as the game closes. Isn't called after a crash. The hook removes
-    /// what the script registered by itself.
+    /// The script ends, as the game closes or the player joins [a server](crate#on-a-server). Isn't
+    /// called after a crash, and a crashed script isn't started again. The hook removes what the
+    /// script registered by itself, and what it held goes back.
     fn unload(&mut self, context: &mut Context) {
         let _ = context;
     }

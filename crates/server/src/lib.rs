@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
+use krp_script_hook_host::channel::{self, Permission};
 use krp_script_hook_host::game::{self, EngineCall, Replaced};
 use krp_script_hook_host::{log, protect};
 use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
@@ -46,6 +47,9 @@ const GAME_EVENT_START: [u8; 17] = [
 const SERVER_START: c_int = 45;
 const SERVER_FRAME: c_int = 46;
 const SERVER_END: c_int = 48;
+/// A player starts to load, for the first time or as the event has started again. From then on the
+/// server's messages reach him. The first argument is the client.
+const PLAYER_LOADS: c_int = 11;
 
 /// The engine call that makes the server announce itself to the master server from then on
 const ANNOUNCE: u32 = 811;
@@ -54,6 +58,7 @@ const IS_ANNOUNCED: usize = 0x9A14D0;
 /// The engine call that sends a session message to all clients. Another one sends it to a single
 /// client, which only repeats what was before.
 const MESSAGE: u32 = 790;
+const MESSAGE_TO_ONE: c_int = 791;
 
 type TimeGetTime = unsafe extern "system" fn() -> u32;
 type GameEvent = unsafe extern "C" fn(c_int, c_int, c_int) -> c_int;
@@ -61,6 +66,7 @@ type GameEvent = unsafe extern "C" fn(c_int, c_int, c_int) -> c_int;
 struct Settings {
     folder: PathBuf,
     is_private: bool,
+    player_scripts: Permission,
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
@@ -164,7 +170,17 @@ fn open_log() -> Result<(), String> {
     })?;
     log::info(format!("krp-server {version}"));
     let is_private = std::env::var_os(start::PRIVATE).is_some();
-    let _ = SETTINGS.set(Settings { folder, is_private });
+    let player_scripts = if std::env::var_os(start::NO_PLAYER_SCRIPTS).is_some() {
+        log::info("players can't run scripts on this server");
+        Permission::Forbidden
+    } else {
+        Permission::Allowed
+    };
+    let _ = SETTINGS.set(Settings {
+        folder,
+        is_private,
+        player_scripts,
+    });
     Ok(())
 }
 
@@ -239,7 +255,12 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
         SERVER_START => check_private(),
         SERVER_FRAME => protect("the frame", frame),
         SERVER_END => log::info("closed"),
-        _ => protect("an event", || events::after(id, a, result)),
+        _ => {
+            if id == PLAYER_LOADS {
+                protect("the permission", || tell_permission(a));
+            }
+            protect("an event", || events::after(id, a, result));
+        }
     }
     result
 }
@@ -263,6 +284,31 @@ fn message(call: &EngineCall) {
         // SAFETY: the game sends this many bytes from here.
         let data = unsafe { std::slice::from_raw_parts(data as *const u8, size) };
         events::message(sub as i32, data);
+    }
+}
+
+/// Tells a player's hook whether it may run scripts. A game without the hook ignores it.
+fn tell_permission(client: c_int) {
+    let Some(settings) = SETTINGS.get() else {
+        return;
+    };
+    let data = settings.player_scripts.encode();
+    // SAFETY: the server handles an event on its main thread, so it is hooked, and it copies this
+    // many bytes from the data.
+    let result = unsafe {
+        game::engine()(
+            MESSAGE_TO_ONE,
+            client,
+            channel::KIND,
+            Permission::SUB,
+            data.as_ptr(),
+            data.len() as c_int,
+        )
+    };
+    if result != 0 {
+        log::error(format!(
+            "the player with the number {client} can't be told whether scripts are allowed"
+        ));
     }
 }
 

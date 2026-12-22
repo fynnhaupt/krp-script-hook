@@ -179,6 +179,25 @@ fn an_unknown_version_does_not_run_as_a_private_server() {
 }
 
 #[test]
+fn the_server_hears_whether_players_may_run_scripts() {
+    for (test, options, is_forbidden) in [
+        ("allows", &[][..], false),
+        ("forbids", &["--no-player-scripts"][..], true),
+    ] {
+        let setup = Setup::new(test);
+        fs::write(setup.root.join("game/crash.txt"), "").unwrap();
+        setup.run(options);
+        let log = setup.log();
+        assert!(log.contains("krp-server"), "{log}");
+        assert_eq!(
+            log.contains("players can't run scripts"),
+            is_forbidden,
+            "{log}"
+        );
+    }
+}
+
+#[test]
 fn a_folder_has_one_server_at_a_time() {
     let mut setup = Setup::new("twice");
     let first = setup.start();

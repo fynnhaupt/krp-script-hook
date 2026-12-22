@@ -91,6 +91,35 @@ fn a_script_gets_frames_until_the_game_closes() {
 }
 
 #[test]
+fn stopped_scripts_start_anew_but_not_after_a_crash() {
+    let game = Game::new("again");
+    game.install("returns", &built("test_script"));
+    game.install("stays-off", &built("test_script"));
+    host::start_all();
+    game.command("stays-off", "panic");
+    game.command("returns", "frames\nhotkey F7");
+    host::stop_all();
+    assert!(host::running().is_empty());
+    host::frame(0.01);
+    host::start_all();
+    assert_eq!(host::running(), ["returns"]);
+    game.command("returns", "frames\nhotkey F7");
+    host::stop_all();
+    // Nothing is left of the first run, neither its state nor its hotkey
+    assert_eq!(
+        logged("returns"),
+        [
+            "1 frames",
+            "F7: Ok(())",
+            "goodbye",
+            "0 frames",
+            "F7: Ok(())",
+            "goodbye"
+        ]
+    );
+}
+
+#[test]
 fn events_and_telemetry_reach_every_script() {
     let game = Game::new("events");
     game.install("listener", &built("test_script"));

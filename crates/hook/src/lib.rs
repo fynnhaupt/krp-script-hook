@@ -11,6 +11,7 @@ mod looks;
 mod objects;
 mod overlay;
 mod paint;
+mod permission;
 mod race;
 mod replay;
 mod scene;
@@ -45,6 +46,8 @@ pub use krp_script_hook_host::log;
 const FRAME: u32 = 868;
 /// Draws the world.
 const WORLD: u32 = 66;
+/// Reads a session message, once for each that comes.
+const READ_MESSAGE: u32 = 853;
 const NOTICE_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -53,9 +56,8 @@ struct Hook {
     last_frame: Option<Instant>,
 }
 
-/// A message for the first seconds, when the hook can't do its work.
+/// A message to the player that shows for a while.
 struct Notice {
-    painter: Painter,
     text: String,
     until: Option<Instant>,
 }
@@ -73,6 +75,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     match call.id() {
         FRAME => protect("the frame", frame),
+        READ_MESSAGE => protect("a session message", permission::receive),
         WORLD => {
             protect("the karts", karts::pose);
             IS_WORLD_DRAWN.set(true);
@@ -112,6 +115,7 @@ fn frame() {
     // Nothing was shown since the last frame if the window is minimized
     screen::clear();
     scene::clear();
+    decide_about_scripts();
     for (script, hotkey) in input::frame() {
         host::hotkey(script, hotkey);
     }
@@ -128,6 +132,34 @@ fn frame() {
     replay::frame();
 }
 
+/// Before anything else of a frame, so that scripts are gone before the game has a kart for the
+/// player.
+fn decide_about_scripts() {
+    let (are_running, reason) = permission::frame();
+    if let Some(reason) = reason {
+        notify(reason.to_owned());
+    } else if are_running {
+        NOTICE.set(None);
+    }
+}
+
+fn notify(text: String) {
+    NOTICE.set(Some(Notice { text, until: None }));
+}
+
+/// The text of the notice, if it still shows. The time counts from the first picture.
+fn notice() -> Option<String> {
+    NOTICE.with_borrow_mut(|place| {
+        let notice = place.as_mut()?;
+        let now = Instant::now();
+        if now < *notice.until.get_or_insert(now + NOTICE_TIME) {
+            return Some(notice.text.clone());
+        }
+        *place = None;
+        None
+    })
+}
+
 fn on_swap(dc: HDC) {
     protect("drawing over the picture", || {
         // SAFETY: the game is about to swap the buffers of its window, on its main thread.
@@ -138,10 +170,14 @@ fn on_swap(dc: HDC) {
             GetClientRect(window, &mut area);
             screen::set_size(area.right as f32, area.bottom as f32);
             let pointer = input::pointer();
-            if screen::has_items() || pointer.is_some() {
+            let notice = notice();
+            if screen::has_items() || pointer.is_some() || notice.is_some() {
                 HOOK.with_borrow_mut(|hook| {
                     hook.painter.paint(dc, |canvas| {
                         screen::paint(canvas);
+                        if let Some(text) = &notice {
+                            overlay::notice(canvas, text);
+                        }
                         if let Some(place) = pointer {
                             overlay::pointer(canvas, place);
                         }
@@ -155,19 +191,15 @@ fn on_swap(dc: HDC) {
 
 fn on_swap_with_notice(dc: HDC) {
     protect("the notice", || {
-        NOTICE.with_borrow_mut(|notice| {
-            let Some(notice) = notice else { return };
-            let now = Instant::now();
-            if now < *notice.until.get_or_insert(now + NOTICE_TIME) {
-                let text = &notice.text;
+        if let Some(text) = notice() {
+            HOOK.with_borrow_mut(|hook| {
                 // SAFETY: the game is about to swap the buffers of its window.
                 unsafe {
-                    notice
-                        .painter
-                        .paint(dc, |canvas| overlay::notice(canvas, text));
+                    hook.painter
+                        .paint(dc, |canvas| overlay::notice(canvas, &text));
                 }
-            }
-        });
+            });
+        }
     });
 }
 
@@ -186,11 +218,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
             game::VERSION
         );
         log::error(&text);
-        NOTICE.set(Some(Notice {
-            painter: Painter::default(),
-            text,
-            until: None,
-        }));
+        notify(text);
         // SAFETY: the game calls `Startup` on its main thread.
         unsafe { swap::hook(on_swap_with_notice) };
         return Ok(());
@@ -210,7 +238,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
             );
         }
     }
-    host::start_all();
+    permission::start();
     Ok(())
 }
 

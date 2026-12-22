@@ -42,6 +42,7 @@ With a start mode other than `0`, the shutdown (`0x11f300`) does not write `last
 Read from the code unless marked "observed". `-directconnect` was used to join a second game on the same PC; of `-connect` only the URL parser was tried.
 
 - **`-directconnect`** takes `a.b.c.d:port` or `[IPv6]:port`; without a port it is 54410. Host names do not work (`0x2e72f0`). There is no way to give a password. With an invalid address the game closes at once. The kart is the profile's `[info] kartid` (observed), because the parameter file is read in start mode `1` only.
+- **From the main menu** a probe can join too: write the address to `0x66C1E0` (a byte `0`, the 4 bytes of the IPv4 address, the port with the high byte first, the rest `0`) and call `0x11ad70("race", "connection", 0)` (observed). Leaving a session fills the address with `0xFF`, so write it anew each time (observed).
 - **`-connect`** takes a URL, parsed by `0x11cfd0`:
 
   ```text

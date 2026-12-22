@@ -5,7 +5,7 @@
 //! back into it, and a crash inside would leave it borrowed for good.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, c_char, c_void};
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
@@ -52,6 +52,8 @@ pub struct Host {
     kind: Option<&'static Kind>,
     scripts_folder: PathBuf,
     scripts: BTreeMap<ScriptId, Script>,
+    /// The names of those that crashed, which stay off until the game or the server ends
+    crashed: BTreeSet<String>,
     /// How many calls into scripts are on the stack
     calls: u32,
     /// Tell all scripts what happened while one was called
@@ -111,8 +113,16 @@ pub fn running() -> Vec<String> {
     })
 }
 
+/// The names of the scripts that [`start_all`] would start.
+pub fn startable() -> Vec<String> {
+    let mut names = installed();
+    with(|host| names.retain(|name| !host.crashed.contains(name)));
+    names
+}
+
+/// Starts all scripts but those that have crashed, also again after [`stop_all`].
 pub fn start_all() {
-    for name in installed() {
+    for name in startable() {
         if let Err(error) = start(&name) {
             log::error(error);
         }
@@ -150,6 +160,9 @@ fn start(name: &str) -> Result<(), String> {
         return Ok(());
     }
     remove(id);
+    if result != Ok(abi::FAILED) {
+        note_crash(name);
+    }
     // The script has logged the reason, unless it is a fault
     let reason = match result {
         Err(fault) => format!(": {fault}"),
@@ -231,6 +244,11 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
+fn note_crash(name: &str) {
+    with(|host| host.crashed.insert(name.to_owned()));
+}
+
+/// Stops all scripts. Must not run while a script is called.
 pub fn stop_all() {
     let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
     for id in ids {
@@ -239,6 +257,8 @@ pub fn stop_all() {
             log::info(format!("stopped {name}"));
         }
     }
+    // Not for those that start later
+    with(|host| host.events.clear());
 }
 
 /// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
@@ -279,6 +299,7 @@ fn call_with(id: ScriptId, kind: Call, data: *const c_void) -> bool {
         Ok(_) => return true,
     };
     let name = remove(id);
+    note_crash(&name);
     log::error(format!("{name} is switched off after {reason}"));
     false
 }

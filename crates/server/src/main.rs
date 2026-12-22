@@ -187,12 +187,16 @@ fn start(plan: &Plan, arguments: &Arguments) -> Result<Child, String> {
         .env(start::FOLDER, &plan.folder)
         .env(start::VERSION, env!("CARGO_PKG_VERSION"))
         .env_remove(start::PRIVATE)
+        .env_remove(start::NO_PLAYER_SCRIPTS)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(CREATE_SUSPENDED);
     if arguments.is_private {
         command.env(start::PRIVATE, OsString::from("1"));
+    }
+    if !arguments.allows_player_scripts {
+        command.env(start::NO_PLAYER_SCRIPTS, OsString::from("1"));
     }
     // Until the server runs or is gone
     let _tied = job::Tied::new();
