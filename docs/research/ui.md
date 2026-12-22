@@ -94,9 +94,20 @@ A script can call `0x268a80` directly with its own function of this form, which 
 
 For 9 to 20 the last argument is the widget's name as in the `.mnu` file. Compare without case, as the game does. An own callback got 1 to 5, 9 to 15 and 17 to 19 as in the table (observed; for 17 only `1` and `3`). A panel queues at most five events per frame and drops the rest.
 
-While an edit box has the focus, it takes the typed characters, 6 to 8 do not come for its keys, and the game stops reading the keyboard state (`0x2f9650`), so keys do not steer the kart either (read). The keys for 6 to 8 are the actions `SYST_ESCAPE`, `SYST_ENTER` and `SYST_SPACE`; see [Keys](#keys).
+While an edit box has the focus, it takes the typed characters, 6 to 8 do not come for its keys, and the game stops reading the keyboard state (`0x2f9650`), so keys do not steer the kart either (read). For the keys behind 6 to 8 see [Keys](#keys).
 
-**Order in a frame:** input, network, world 3, UI update `0x262100` (events 6–18 and 20), game event 1, sound, 3D scene, UI drawing `0x2624b0` (events 5 and 19), screenshot, buffer swap. The update goes through the panels from top to bottom, and in a panel from the last widget to the first, so the later widget in the file gets the mouse. Drawing has three passes from bottom to top: event 5 to **all** panels, sorting of the lists, then the widgets of all panels (each followed by its event 19). Then come the open pull-down list, guide, tooltip (after 1 s of hovering, or right click) and pointer.
+**Order in a frame** (`0x1aac80`):
+
+1. Input, network, physics world 3.
+2. UI update `0x262100` (events 6–18 and 20), then `0x26ba60`, which moves animated [pictures](#pictures) on.
+3. Game event 1: the frame function of the screen, such as `0x123cd0` for `mtrack` and `0x12c060` for `mtrackm`. If the event returns non-zero, the rest is skipped.
+4. Sound and video decoding.
+5. UI drawing `0x2624b0` (events 5 and 19).
+6. Statistics, screenshot, buffer swap.
+
+On track and in the pit, the 3D scene is drawn in step 5 and not in step 3: the callbacks of the panels `testing_hud` (`0x121100`), `idd_multi_hud` (`0x125380`) and `idd_home` (`0xb8840`) send engine call 66 in event 5. On track the HUD and the plugins' `Draw` follow in the same callback. The replay is different: its frame function `0xf7390` draws the scene and calls `Draw` in step 3. For what call 66 draws see [rendering.md](rendering.md#the-world-pass-call-66).
+
+The update goes through the panels from top to bottom, and in a panel from the last widget to the first, so the later widget in the file gets the mouse. Drawing has three passes from bottom to top: event 5 to **all** panels, sorting of the lists, then the widgets of all panels (each followed by its event 19). Then come the open pull-down list, guide, tooltip (after 1 s of hovering, or right click) and pointer.
 
 So what is drawn in event 5 lies beneath the widgets of **every** open panel, even for the topmost one (observed). That includes the HUD and a plugin's `Draw`. To draw on top, open a panel, ask for event 19 with 264, and draw there (observed).
 
@@ -202,11 +213,12 @@ The calls draw at once, so they only make sense while the UI is drawn: in event 
 | 234 | `(out sprite, file, paint)` | Same, with a `.pnt` file whose pictures replace those of the same name; `0` for none |
 | 235 | `(sprite, x0, y0, x1, y1)` | Draws it |
 | 236 | `(sprite, cell, x0, y0, x1, y1)` | Draws one cell of an `.arr` picture, counted from `0`, row by row |
-| 237 | `(sprite, position)` | Picks the frame of a `.frm` picture for the next drawing, `0` to `1` |
+| 237 | `(sprite, position)` | Picks the frame of an animated `.frm` picture, `0` to `1` (limited to that); it stays until changed. Not the opacity. See [Pictures](#pictures) |
 | 238 | `(sprite)` | Frees it (read) |
 | 239 | `(float[12], colour)` | Filled shape from four points of x, y and an unused z |
 | 240 | `(sprite, float[12], colour)` | Picture on four points, tinted: top left, bottom left, bottom right, top right |
-| 241, 242 | `(x0, y0, x1, y1, colour)` | Filled rectangle, outline |
+| 241 | `(x0, y0, x1, y1, colour)` | Filled rectangle |
+| 242 | same | Outline of a rectangle, not a line |
 | 243 | same | Filled rectangle, whole window |
 | 244, 245 | same | Line between two points; 245 whole window |
 
@@ -217,6 +229,8 @@ Only 240 can tint a picture.
 ## Files
 
 All in `ui.pkz` (any zip file will do), but the engine looks for a **loose file first**: opening a file (`0x1bc200`) tries the memory cache, then the plain path from the game folder, then the `.pkz` next to it. So a file `ui\english.str` in the game folder would win over the packed one, and a new `ui\german.str` would add a language, because the folder listing (`0x1bd4c0`) merges both. Observed with a folder and a `.pkz` outside the game folder: the loose file won, a packed one was still found, and the listing held each name once. Not tried in the game folder.
+
+The data check of multiplayer does not cover `ui\`: its checksums are made only from files of the track, kart and bodywork (read), see [content-files.md](content-files.md#matching-between-players).
 
 The game loads `ui\ui.ui` in game event 0, with the language from `global.ini` (`[ui]`, `language`). Plugins are loaded earlier in the same event, so a hook on call 248 made in `Startup` could pass another file.
 
@@ -271,7 +285,7 @@ Inside `list`: `rect`, `spacing` (row height), `numcolumns` (up to 20), `columns
 Text files with `key = value` lines, next to the `.tga` files they name (both observed with own files):
 
 - `.arr`, a grid of cells in one picture: `sprite`, `num_x_slots`, `num_y_slots`.
-- `.frm`, an animation: `num_frames`, `frame0` and on, `animate`, `anim_length`, `anim_loop`. With `animate = 1` and no length, 237 picks the frame, as the dash does for the revs. With a length the picture plays by itself; 237 then sets the time (read). Without `animate` 237 has no effect (read).
+- `.frm`, an animation: `num_frames`, `frame0` and on, `animate`, `anim_length`, `anim_loop`. With `animate = 1` and no length, 237 picks the frame, as the dash does for the revs; with `anim_loop` set, `1` gives the first frame again and not the last (read). With a length above `0.1` s the picture plays by itself, once or in a loop, and 237 sets the time in seconds, at most `1` (read). Without `animate` 237 has no effect (read).
 
 A `.pnt` file is the paint of a kart: the game passes `karts\<kart>\paints\<paint>.pnt` to 270 and 234 (`0xbaf10`, `0xbe960`, `0xcf6b0`; read).
 
@@ -523,7 +537,7 @@ Notes:
 
 The HUD is a panel with few widgets; most of it is drawn by its callback in event 5. `testing_hud` (`0x121100`) belongs to a test session, `idd_multi_hud` (`0x125380`) to multiplayer.
 
-In event 5 the callbacks set the camera and karts for the scene, draw the driving helpers and the dash (`0x24940`), then short-lived percentages, each shown for 3 s (`0x25cd0`), and then send the plugins `RaceTrackPosition`, `RaceVehicleData` and `Draw` (`0x164dc0`).
+In event 5 the callbacks set the camera and karts, draw the 3D scene (engine call 66), then the driving helpers and the dash (`0x24940`) and short-lived percentages, each shown for 3 s (`0x25cd0`), and then send the plugins `RaceTrackPosition`, `RaceVehicleData` and `Draw` (`0x164dc0`).
 
 | Panel | Widgets |
 | ----- | ------- |
@@ -538,46 +552,15 @@ In event 5 the callbacks set the camera and karts for the scene, draw the drivin
 
 ### Dash
 
-The dash is drawn in two ways: on the steering wheel in 3D (`gfx_c.cfg`, `gfx_s.cfg`), and as a HUD in 2D (`dashes\<dash>\hud\hud_c.cfg`, or `hud_s.cfg` if `type` in the kart's `hud.cfg` is `shifter`). The 2D one is drawn when `0x66E080` is set, the option "Show HUD" (`show_HUD` under `[view]` in `profile.ini`, default `0`), or when the view is not the one from inside the kart (inferred). In the cockpit view with the default options it was not there (observed). It is read when the track screen opens (`0x224a0`).
+The dash is drawn in two ways: on the steering wheel in 3D (`gfx_c.cfg`, `gfx_s.cfg`), and as a HUD in 2D (`dashes\<dash>\hud\hud_c.cfg`, or `hud_s.cfg` if `type` in the kart's `hud.cfg` is `shifter`). It is read when the track screen opens (`0x224a0`).
 
-| Key | Meaning |
-| --- | ------- |
-| `num_screens` | Screens the player can step through; up to 5 in all |
-| `newlap_screen`, `newsplit_screen` | `n`: after a lap or split, show screen `num_screens + n - 1`; `0`: stay |
-| `offset/x`, `offset/y` | Position of the whole dash |
-| `rpm_lights/…` | `num`, `sprite` (files `name01.tga`, …), `min` (below `0`: counted back from `rpm/max` in the kart's `hud.cfg`, for `shifter` from `gear/switch`), `step`, `pos`, `spacing`, `size` |
-| `gear/switch/…` | Shift light above the revs in `gear/switch` of the kart's `hud.cfg`: `enable` (`1` own sprite, `2` blinks the lights), `sprite`, `pos`, `size`, `frequency` |
-| `screenN/enable` | |
-| `screenN/container/…` | Background: `sprite`, `pos`, `size` |
-| `screenN/rpm_graph/…` | `sprite` (`.frm`), `min`, `max`, `split`, `splitpos`, `labelN/posx`, `labelN/posy`, `label_split`, `labels` |
-| `screenN/<value>/…` | `enable`, `pos/x`, `pos/y`, `align`, `font`, `fontSize`, `fontColor/alpha`, `red`, `green`, `blue` |
+The game has two views, cockpit and chase (see [camera.md](camera.md#view-choice)). In the chase view the 2D dash is always drawn. In the cockpit view it is drawn only when `0x66E080` is set, the option "Show HUD" (`show_HUD` under `[view]` in `profile.ini`, default `0`). Read in `0x121100` and `0x125380`; with the default options it was not there in the cockpit view (observed).
 
-`enable` of a value also picks its form (`0x22ea0`):
-
-| Value | Forms |
-| ----- | ----- |
-| `rpm`, `minrpm`, `maxrpm` | `1` whole number (`rpm` rounded down to `rpm/resolution`), `2` thousands with one digit, `3` with two |
-| `gear` | Any: number, or a letter for neutral |
-| `speed` | `1` whole, `2` one digit below 100. km/h or mph by the unit setting `0x66DE64` |
-| `lap` | `1` number, `2` `L` and number, `3` number but nothing for `0`, `4` as `3`, but "best" after a best lap |
-| `lastlap` | `1` lap time, `2` split time while a split is shown, `3` also shown before the first lap in one case (not traced) |
-| `bestlap` | `2` gap to the best lap, or "best"; `3` only "best" |
-| `lapdiff` | `1` gap of the lap or split |
-| `lappos` | `1` place of the lap or split |
-| `temp`, `mintemp`, `maxtemp` | `1` whole, `2` one digit below 100. °C, or °F for unit setting `1` |
-| `speed/label`, `temp/label`, … | `1`, `2`: two spellings of the unit |
-
-`dashes\<dash>\display.cfg` has the timing: `num_screens`, `newlap_screen`, `newlap_screentimer`, `newsplit_screen`, `newsplit_screentimer`, `refresh` (ms). The chosen screen is kept per kart in `profiles\<name>\cockpit\<kart>.ini`, key `screen`.
+The keys of these files, the values a dash can show and the timing in `display.cfg` are in [content-files.md](content-files.md#dash).
 
 ## Keys
 
-`0x36c80` registers the bindable actions from three tables of 32 bytes per entry; the numbers are the default DirectInput key codes.
-
-| Table | Actions |
-| ----- | ------- |
-| `0x3CADB0` (32, `CTRL_…`) | `STEER`, `THROTTLE`, `BRAKE`, `FRONTBRAKES`, `SHIFTUP`, `SHIFTDOWN`, `SHIFTUPPL`, `SHIFTDOWNPL`, `CLUTCH`, `BRAKEBIAS`, `BRAKEBIASDIRECT`, `RADIATORCOVER`, `RADIATORCOVERDIRECT`, `RADIATORARMCOVER`, `CHANGEVIEW`, `LOOKBACK`, `LOOKLEFT`, `LOOKRIGHT`, `VISORWIPE`, `RAISEARM`, `COMPLAIN`, `WINGESTURE`, `ANGRYGESTURE`, `THUMBSUP`, `CHAT`, `CHANGEDASH`, `LOWSPEED`, `PUSH`, `STARTER`, `TUCK`, `AIRCHOKE`, `WINGSLIDER` |
-| `0x3CB2A0` (15, `RPLY_…`) | Replay camera: `LEFT` `30`, `RIGHT` `32`, `FORWARD` `17`, `BACKWARD` `31`, `UP` `16`, `DOWN` `44`, `ROTATELEFT` `203`, `ROTATERIGHT` `205`, `ROTATEUP` `200`, `ROTATEDOWN` `208`, `ROLL` `42`, `SPEEDUP` `201`, `SPEEDDOWN` `209`, `FOVOPEN` `211`, `FOVCLOSE` `210` |
-| `0x3CB4E0` (5, `SYST_…`) | `ESCAPE` (no key: Esc is asked for by itself), `ENTER` `28`, `SPACE` `57`, `INSTANTREPLAY` `23`, `VRRESET` `66` |
+The bindable actions, with their default keys and the addresses of their values, are in [input.md](input.md#the-games-controls). The UI uses three of them: `SYST_ESCAPE` (no key: Esc is asked for by itself), `SYST_ENTER` (Enter) and `SYST_SPACE` (space).
 
 The values of the five `SYST_…` actions are at `0x6F7B60` on, as `float`: `ESCAPE`, `ENTER`, `SPACE`, `INSTANTREPLAY`, `VRRESET`. They are read again each time the UI asks for keys, so writing there has no lasting effect (inferred).
 
@@ -672,7 +655,5 @@ Not covered: a real mouse and keyboard, events 6 to 8, 16 and 20, guides and too
 
 ## Unknowns
 
-- Whether an own panel takes the mouse while driving without disturbing the controls. Needs someone at the mouse.
-- Whether the multiplayer data check minds loose files in `ui\`.
-- Which views count as "inside the kart" for the 2D dash.
+- How an own panel feels with a real mouse while driving. The mouse cannot steer, but it can turn the view (see [input.md](input.md#mouse)). Needs someone at the mouse.
 - What happens when a callback changes the screen and unloads its own panel, with events still in the queue.
