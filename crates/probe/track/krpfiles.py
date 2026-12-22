@@ -2,7 +2,7 @@
 import hashlib, math, struct, zlib
 
 SURFACES = ["ASPH", "BASPH", "CASPH", "CONC", "GRAS", "SAND", "KERB", "SOIL", "LINE", "TURF"]
-WALLS = ["CONC", "WIRE", "TYRE", "ARMC", "HAYB", "PLAS"]
+WALLS = ["CONC", "ARMC", "TYRE", "WIRE", "HAYB", "PLAS"]
 GRIP = {"asphalt": (0, 1), "grass": (.02, 3), "sand": (.04, 6), "kerb": (0, 1), "soil": (.02, 3), "concrete": (0, 1)}
 
 
