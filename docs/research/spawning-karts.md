@@ -92,9 +92,9 @@ Measured on the test track with `c_kf1` karts 13.5 m apart and no models. The ga
 | 30 | 60 ms | 60 ms | 59 ms | 97 % | 1,089 ms |
 | 40 | 95 ms | 95 ms | 93 ms | 99 % | 1,664 ms |
 
-- Other games ran on the same machine, so the values from 15 karts up vary a lot from run to run.
+- Other games ran on the same machine, so the values from 15 karts up vary a lot from run to run. In a second check, 15 standing karts cost nothing and 20 took 6.25 ms instead of 6.0 ms (observed), so 10 is the careful number.
 - **A load above 1,000 ms hangs the game.** Each long frame then has more game time to catch up than the one before. With 39 karts a frame lasted 5 s and kept growing, until the game had to be ended (observed). For 30 and 40 the check limited the time passed to the client's tick to 50 ms per frame: the game then ran in slow motion, at 0.81 and 0.53 of real time, and recovered when the karts were removed.
-- Karts that push into each other cost more: 19 of them took 11.0 ms per frame instead of 7.3 ms (observed).
+- Driving karts cost more than standing ones: 20 rolling freely took 15.1 ms per frame instead of 10.8 ms. 19 at full throttle, only 2 to 3 m apart, took 11.0 ms instead of 7.3 ms (observed). How much of that is contact between them was not measured.
 - Models come on top: 20 karts with 20 models took 9.6 to 14.4 ms per frame, of which posing them was 0.36 ms (observed).
 
 ### Collisions

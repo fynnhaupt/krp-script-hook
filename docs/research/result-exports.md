@@ -218,7 +218,7 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | ------- | ------ | -------- |
 | `EVENT` | `TESTINGDAY`, `RACE` or `CHALLENGE`; name; track; track length (m); categories and karts, or `OPEN`. A challenge adds its kind, length and tries | test session |
 | `ENTRY` | race number, driver, kart, kart's short name, categories, GUID, extra | yes |
-| `ENTRYREMOVE` | race number; when a driver leaves (`0x131090`) who has no lap in any session. One with a lap stays in the lists and is only marked as gone, without a message | yes |
+| `ENTRYREMOVE` | race number; when a driver leaves (`0x131090`) who has no lap in any session. One with a lap stays in the lists, only marked as gone, and no message comes then. It comes later if the driver's laps are cleared: each start of a session removes such drivers (`0x130fb0`; called directly, observed; at a session's start, read). In a race event it stays away as long as the race number is in the list at `0x5724C4` (read) | yes |
 | `SESSION` | session; state, `--` in a test session and in `WAITING`; minutes or laps | yes |
 | `SESSIONSTATUS` | session; state, **empty** for the two grid editing states | yes |
 | `SESSIONENTRY` | race number | yes |
@@ -385,7 +385,7 @@ A second, independent check followed this file step by step in two more runs. Wh
 
 - **Third run.** In the test session: a feed reader written from the message table, reconnecting, stopping and restarting the feed, a wall hit, own HTML and XML files, seven writers, the remote admin. The first lap had `59577`, `43297`, `13863`, `24923`, `14.0` in the feed's `LAP`, and `RunLap` gave 43,297. Then a race with weather and grid editing on, up to the driver's disqualification through `0x131790` and the end of the server.
 - **Fourth run.** Own messages of 1,300 and 1,450 bytes. The second size blocked the feed with 815 and hung the game with 816.
-- **Fifth run (`essay`).** 35 made-up drivers were added to the server's own list with `0x1309a0`, after raising the number of pit stalls at `0x572888`: without a free stall it returns `3`. Then `CLASSIFICATION` was read without and with a lap for each, and `0x131090` called for one of each kind. In two earlier runs two such calls in a row for drivers without a lap crashed the game shortly after; the cause is not known, and may be that the drivers were made up.
+- **Fifth run (`essay`).** 35 made-up drivers were added to the server's own list with `0x1309a0`, after raising the number of pit stalls at `0x572888`: without a free stall it returns `3`. Then `CLASSIFICATION` was read without and with a lap for each, and `0x131090` called for one of each kind. Two such removals in a row crashed the game in `MSVCR90` when the drivers were made up only on the server: the client removes them too (`0x14d280`) and doesn't check that it knows them (read). With each driver also added to the client, by `0x1412e0` and `0x1487d0(session, group, race number)`, three removals ran without a crash, and plugins got `RaceRemoveEntry` for each (observed).
 
 Not covered: a second real kart, a dedicated or remote server, practice, qualify and warmup, challenges, groups, contacts between karts, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
 

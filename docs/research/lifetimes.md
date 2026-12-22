@@ -34,7 +34,7 @@ What happens to the models, pictures, sounds, panels, boxes and karts a script m
 
 ### Clean-up checklist
 
-One of each thing was made on the track and removed in this order, in one call, twice: in the pit, and in the main menu after the session's end. Both times nothing of it was left, and the next event had the same counts as in a game without a script (observed). What a script doesn't have, it skips.
+One of each thing was made on the track and removed in this order, in one call, twice: in the pit, and in the main menu after the session's end. Both times nothing of it was left, and the next event had the same counts as in a game without a script (observed). A second, independent check ran the list right before `0x11aa10` left the session, with a model attached to the kart's `CHASSIS` as well, with the same result (observed). What a script doesn't have, it skips.
 
 1. Stop everything that runs per frame with the kart: controls, 512, the pose, particles.
 2. Kart slot filled by hand: write `0` to `0x0000`.
@@ -49,7 +49,7 @@ Boxes of group A can't be removed; they go with the track.
 
 A script without a clean-up left its kart, line, strip set, label set and preloaded model in the menu and in the next event (observed).
 
-**A new session within the same event needs no clean-up.** When a test session became a race, and when the race started again, there was no `EventDeinit`, no `RaceDeinit` and no 311, only `RaceSession` (with `RaceSessionState` before it on the restart). The spawned kart, its slot and its model were unchanged (observed).
+**A new session within the same event needs no clean-up.** When a test session became a race, and when the race started again, there was no `EventDeinit`, no `RaceDeinit` and no 311, only `RaceSession` and `RaceCommunication` (with `RaceSessionState` before them on the restart). The spawned kart, its slot and its model were unchanged (observed).
 
 ## All resources
 
@@ -84,7 +84,7 @@ A script without a clean-up left its kart, line, strip set, label set and preloa
 | Timing object | 888 / 889 | **10**; the game uses 2, 3 with a ghost, and one more for each loaded trainer (read) | stays | stays | Free with 889 |
 | Panel | 260 or `0x268a80` / 261 | 20 open at once (read) | stays open | **stays open over the menu** | Close with 263 or free with 261. 260 returns `1` if the panel is already loaded |
 | Menu definitions from an own file | `0x265ad0` / none | 50 menus, of which the game has 15. **Not checked:** the 51st writes outside the array (read) | stay | stay | Load each file only once: only the game's shutdown (249) frees them |
-| Simulated kart | 479 / 480 | table; about 10 before the [frame rate drops](spawning-karts.md#how-many) | stays and is simulated once placed | **stays, stands still until the next event** | Free with 480 at `RaceDeinit` |
+| Simulated kart | 479 / 480 | table; 10 to 20 before the [frame rate drops](spawning-karts.md#how-many) | stays and is simulated once placed | **stays, stands still until the next event** | Free with 480 at `RaceDeinit` |
 | Kart for looks | 524 / 528 | table | stays | stays | Free with 528 |
 | Box group A | 371 / none | 50 boxes, **not checked:** more overwrite the pointer to their space (read); one group per world | stays | **gone, with a stale pointer left** | Call 371 and 372 again after each load, never 372 alone |
 
@@ -228,7 +228,9 @@ Method: several games on the test track, its variant with pads and `essay`, driv
 | Clean-up list in the pit; in the menu | Karts, models, lines, strip sets, label sets and preloaded models back at the count of a game without a script (menu: 25 models, no karts, no lines, 1 strip set) |
 | The same without the list | In the menu one more kart, model preload, line, strip set and label set; all still there in the next event |
 
-Not covered: the list run from inside the `EventDeinit` callback, and a model attached to the kart as part of the list.
+A second check, with its own commands and no library, repeated the leftover kart in the menu, in a replay file and in the next event, the new sessions within an event, and the list right before the session's end. Three crashes were made without a guard, and Windows' event log gave the same addresses: 361 with a freed line at `0x24e5ff`, 366 with no track at `0x25542a`, and `0x72de0` after `0x6c170` alone in `MSVCR90`. 366 with handle `0` returned `1`.
+
+Not covered: the list run from inside the `EventDeinit` callback itself.
 
 ## Unknowns
 
