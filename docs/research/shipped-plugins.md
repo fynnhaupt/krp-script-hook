@@ -214,10 +214,9 @@ Each row was "inferred" or "not known" from the code alone. The meaning is PiBoS
 | | `0x78` | steering angle in degrees, negative to the left | CSV unit; observed |
 | | `0x7C`–`0x88` | throttle, brake, front brake, clutch, `0` to `1`; clutch `0` is engaged | CSV factor 100; observed: a KZ1's clutch goes from `1` at idle to `0` on the throttle |
 | | `0x8C` | wheel speeds in m/s: front left, front right, rear left, rear right | observed |
-| | `0xAC` | steering torque in Nm | |
+| | `0xAC` | steering torque in Nm, the mean since the last `RunTelemetry` ([how it is made](input.md#force-feedback)) | the name: the game's debug text "Steer Torque" (`0x121100`). The unit is PiBoSo's word alone |
 | `RunSplit` | `0x08` | difference to the best lap, ms | observed |
 | `TrackCenterline` | segment `0x08` | radius, negative for a left turn | [observed](plugin-data.md#trackcenterline) |
-| | segment `0x18` | height at the start, in metres | |
 | | race data | positions along the centre line of the start/finish line, split 1, split 2 and the speed trap, in metres. **All `0` after joining an event** | [observed](#the-lines-and-pos) |
 | `RaceEvent` | `0x00` | `-1` for a replay | `0xef5a0` sends `-1` |
 | `RaceAddEntry` | `0x194` | `1`: the driver has left the event, and the fields after it are not set. Do not rely on it: on joining, the player's own entry comes with `0` and right after with `1` ([observed](plugin-data.md#raceaddentry-416-bytes-and-raceremoveentry-4-bytes)) | `0x87260` sends `1` with the fields after it `0` |
@@ -243,6 +242,7 @@ The world's axes: x right, y up, z forward (north), as in [track-files.md](track
 | What | Example | `release14` |
 | ---- | ------- | ----------- |
 | Session in a testing event | always `0` | `1`, in `RunInit`, `RaceLap`, `RaceSplit` and `RaceSpeed` (observed) |
+| `TrackCenterline`, segment `0x18` | height at the segment's start | height at its **end**, in metres. `0x2521b0` copies it from the track file, where it matches the ground at the end of all 468 stock segments, but is up to 4 m off at the start (see [track-files.md](track-files.md#trp)) |
 | `RaceLap` `0x24` | `1` personal best, `2` overall best | **Wrong lap.** The code (`0x85db0`) sets it when exactly one earlier lap was faster, so on the driver's second-best lap, and never on a best one. `RunLap` `0x0C` adds 1 to the same count and is right. Observed: laps of 46.3 s and 52.7 s gave `0` and `2` here, `1` and `2` in `RunLap`; the laps in [plugin-data.md](plugin-data.md#runlap-16-bytes-and-racelap-40-bytes) fit too |
 | `RaceCommunication` `0x14`, reason of a disqualification | `0` jump start, `1` too many offences, then `3`–`6` rolling start, `7` race director | without a gap: `0`, `1`, `2` speeding, `3` too slow, `4` left the corridor, `5` overtaking, `6` race director (`0x86580`; `6` observed) |
 | `RaceCommunication` `0x18`, offence | `1` jump start, `3` cutting, `4`–`7` rolling start | without a gap: `1`, `2` cutting, `3` speeding, `4` too slow, `5` left the corridor, `6` overtaking (`0x86580`; the results export `0x47610` reads them the same way) |
