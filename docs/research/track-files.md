@@ -420,7 +420,7 @@ For rubber, marbles and wetness call the function `0x1e54f0(world pointer, x, z,
 | 358 | `(world, out, out, out)` | Sums over the track's data (inferred: to compare tracks online) |
 | 359 | `(world, out bytes, out size)` | Content of the `.key` |
 | 373, 374 | `(world, count, 28 bytes each)`; `(world, one int per box)` | Boxes, 1.5 × 1.6 × 2.4 m, one at every pit stall (`0x87260`, from the list at `0x5BC618`), and which of them are solid. The game makes one solid while a kart is parked there (inferred) |
-| 371, 372 | `(world, count, 28 bytes each)`; `(world, int)` | A second set of boxes, made solid all at once. No caller |
+| 371, 372 | `(world, count, 28 bytes each)`; `(world, int)` | A second set of boxes, made solid all at once. No caller. A script can use them (observed), but they go with the track; see [lifetimes.md](lifetimes.md#what-goes-stale) |
 | 375 | `(world, out)` | Hash of the world's state (inferred). No caller |
 
 317–323, 326–333, 336–343, 345, 349–354 and 357 change and copy the dynamic surface; see [physics.md](physics.md#track-state) and [effects-and-weather.md](effects-and-weather.md).
@@ -431,7 +431,7 @@ The engine holds up to 100 lines. The game keeps two: the handle at `0x8F1690` i
 
 | Id | Arguments | Result |
 | -- | --------- | ------ |
-| 360 | `(world, out handle, .tl file, make if missing, int)` | Makes a line. If the file is missing and the fourth argument is `1`, it follows the centre line. The last argument must be `0`, or 363 and 364 have no pieces |
+| 360 | `(world, out handle, .tl file, make if missing, int)` | Makes a line. If the file is missing and the fourth argument is `1`, it follows the centre line. The last argument must be `0`, or 363 and 364 have no pieces. With `0` as fourth argument and a missing file it returns `1` and handle `0`, but keeps one of the 100 places, which then points to freed memory (observed, `0x24fff0`). So pass `1`, or check the file first; see [lifetimes.md](lifetimes.md#how-handles-work) |
 | 361 | `(handle, long, out)` | `lat` of the line there |
 | 362 | `(handle)` | Frees it |
 | 363 | `(handle, x, z, out index, out 20 bytes)` | Nearest piece of the line: type (`1` curve), length, radius (negative to the left), `0`, distance within it |
