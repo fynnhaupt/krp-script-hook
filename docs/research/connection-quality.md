@@ -12,19 +12,23 @@ Karts driving up to 12.5 m/s, weaving on one straight, braking to 6 m/s four tim
 
 | Connection | Median | 95 % | Largest |
 | ---------- | ------ | ---- | ------- |
-| No delay | 2 cm | 6 cm | 15 cm |
-| Round trip 150 to 200 ms | 2 cm | 7 cm | 25 cm |
-| Round trip 180 to 220 ms, 5 % lost | 2 cm | 7 cm | 26 cm |
-| Any of these while the [clocks are one tick apart](#the-clock-matters-more-than-the-delay) | 33 cm | 40 cm | 62 cm |
-| 150 ms more delay in one direction than in the other | 0.7 to 1.0 m | 0.8 to 1.5 m | 1.6 m |
+| No delay, clocks in step | 2 cm | 6 cm | 15 cm |
+| Round trip 150 to 200 ms, clocks in step | 2 cm | 7 cm | 25 cm |
+| Round trip 180 to 220 ms, 5 % lost, clocks in step | 2 cm | 7 cm | 26 cm |
+| Any of these, [clocks 17 ms apart](#the-clock-matters-more-than-the-delay) | 15 to 21 cm | 22 to 30 cm | 43 cm |
+| Any of these, clocks 29 ms apart | 33 cm | 40 cm | 62 cm |
+| 150 ms more delay in one direction than in the other | 0.5 to 1.3 m | 0.6 to 1.5 m | 2.1 m |
 | Just after a [contact](#contacts), no delay | | | 0.6 m |
 | Just after a contact, round trip 200 ms | | | 1.9 m |
 | Silence of up to about 0.75 s | | | 2.0 m, then the kart vanishes |
+
+Being in step is luck, also without any delay: each session gets its own offset of up to a tick.
 
 So:
 
 - **Treat another kart's place as right to about half a metre**, and to about 2 m for the first second after a contact. Errors from the clock grow with speed: 30 ms are 0.36 m at 12.5 m/s, 0.9 m at 30 m/s.
 - **Don't derive times from another kart's pose.** Use the official [splits and laps](#laps-and-splits).
+- **A lap time of `0` or a penalty for cutting can come from the connection**, not from the driver: [gaps at a line](#laps-and-splits).
 - **Test `0x85B8` of the [kart slot](network.md#karts-of-other-players) in every frame.** A kart without data is gone after about 0.8 s and comes back by itself. That is no sign that the driver left.
 - **Leave room when judging contacts or overtaking.** Two karts can touch in one game and not in the other when they are closer than the error.
 - **Chat arrives, but maybe seconds late.** Don't send anything by chat that has to act at once.
@@ -34,9 +38,11 @@ So:
 
 The receiver shows a kart where it should be at the present **network time**. With a delay it extrapolates further, which costs little as long as the kart drives smoothly. But both games must agree on the network time, and they do so only roughly:
 
-- The client asks for the server's clock every 2 s (packets `0x23`, `0x24`) and adds half of the round trip. It averages the lowest 80 % of the last 10 answers and then moves its clock by whole ticks of 30 ms (`0x300db0`, `0x302450`; read).
-- **An error of less than a tick is not corrected** (derived). The clocks agreed to 1 or 2 ms in some runs, and in others the guest was 29 ms behind, for minutes and at the same setting. The step from one to the other came at a change of the delay, or by itself with jitter and loss.
-- **Half of the round trip is a guess.** With 150 ms in one direction only, the clocks were 60 ms apart in one case and about 90 to 115 ms in the other. The expected value is 75 ms, rounded to ticks. With 150 ms of jitter the clock wandered by up to 48 ms, and the shown pose was up to 0.8 m off.
+- The client asks for the server's clock every 2 s (packets `0x23`, `0x24`) and adds half of the round trip, cut down to whole ticks. It averages the lowest 80 % of the last 10 answers and then moves its clock by whole ticks of 30 ms (`0x300db0`, `0x302450`; read).
+- **An error of less than a tick is not corrected** (derived). In one session the clocks agreed to 1 or 2 ms in some runs, and in others the guest was 29 ms behind, for minutes and at the same setting. The step from one to the other came at a change of the delay, or by itself with jitter and loss. In a second session the guest was 15 to 18 ms behind from the start, with no delay, with 150 and 200 ms and with loss; one-sided delay moved him by whole ticks from there.
+- **Half of the round trip is a guess.** With 150 ms in one direction only, the clocks were 60 ms apart in one case and about 90 to 115 ms in the other; in the second session 44 and 107 ms, which is 60 and 90 ms from its usual 17 ms. The expected value is 75 ms, in whole ticks. With 150 ms of jitter the clock wandered by up to 48 ms, and the shown pose was up to 0.8 m off.
+
+- **A PC that can't keep up can move the clock.** In a run in which both games fell to about 90 frames per second, with many frames of 60 to 800 ms, the clocks were up to 166 ms apart for some seconds, and the shown pose up to 2.3 m off. The cause wasn't isolated: single stalls made on purpose (0.8 s in either game, 0.15 s in the guest) moved nothing.
 
 At the same network time instead of the same moment, the errors were back at a median of 2 to 3 cm in all runs with a steady clock. So nearly all of the larger error is the clock. A script can't measure this offset from inside one game.
 
@@ -49,7 +55,7 @@ At the same network time instead of the same moment, the errors were back at a m
 
 ## Short outages
 
-All packets in both directions were dropped, 12 times for 1 s and 8 times for 3 s, with a round trip of 40 ms.
+All packets in both directions were dropped, 12 times for 1 s and 8 times for 3 s, with a round trip of 40 ms. A repetition with 6 and 3 more gave the same.
 
 | Moment | What the other game shows |
 | ------ | ------------------------- |
@@ -76,33 +82,43 @@ The server times every kart, from the pose that belongs to its own network time.
 - **Delay does not change a lap time.** The differences are as large for the host's own kart (−7 to +6 ms), so they are the check's own error.
 - **A step of the clock does.** Both odd laps are those in which the guest's clock moved by one tick. All other laps, before and after, were right.
 - **The message comes later.** With a round trip of 200 ms the guest got a split or lap about 0.1 s after the line. With 10 % loss, single ones came 0.5 to 1.7 s after it, because the message had to be sent again.
-- **An outage at the line loses the lap.** The guest's connection was cut five times just before his kart crossed a line, four times for 3 s and once for 1.5 s. Each time the server, which had no pose for the kart at that moment, missed the crossing. Two missed splits just didn't come. After a missed finish line the old lap went on: two in a row made the next official lap 234.5 s long, four real laps. The laps after that were right again. This was a test session; whether a race then marks the lap as invalid was not tried.
+- **A gap at a line costs the driver.** The server judges a kart by the pose it has. While it has none, the kart crosses nothing. The guest's connection was cut for 1.5 to 3 s before such lines:
+
+| Missed in the gap | Test session | Race |
+| ----------------- | ------------ | ---- |
+| Checkpoint | the lap comes with time `0`, not marked invalid | lap time kept, `invalid` is `1`, and `RaceCommunication` with offence `2` (cutting) and 5 s penalty, the checkpoint's value |
+| Split | no split, and the lap comes with time `0` | no split, and the lap is not counted: the old lap goes on, 97.3 s for two real laps |
+| Finish line | the old lap goes on: 75.0 s in a clean case; two in a row and a missed split made it 234.5 s, four real laps | not tried |
+
+These are the usual [rules for laps](sessions.md#laps); the server doesn't know that the driver was on the track. The next full lap was right again. Each case of the race and the checkpoint was seen once.
+
+- **The first 0.75 s of a gap are safe.** The server extrapolates the kart, and a line that it crosses in that time counts: twice in the race, at a checkpoint and at a split 5 to 10 m ahead.
 
 ## Contacts
 
-A kart at 8 m/s into the back of a standing one, both ways, and two karts head-on at 8 m/s each. Three times each per setting.
+A kart at 8 m/s into the back of a standing one, both ways, and two karts head-on at 8 m/s each. Three times each per setting, and two more at 0 and 200 ms in a second session.
 
 | Round trip | Struck kart gets | Error just after the contact | Under 0.3 m again after |
 | ---------- | ---------------- | ---------------------------- | ----------------------- |
-| 0 | 5.9 to 7.2 m/s | 0.3 to 0.4 m, head-on up to 0.6 m | 0.1 to 0.4 s |
+| 0 | 5.6 to 7.2 m/s | 0.1 to 0.4 m, head-on up to 0.6 m | 0 to 0.4 s |
 | 100 ms | 6.7 to 8.5 m/s | 0.3 to 0.7 m, head-on up to 1.1 m | 0.2 to 0.6 s |
-| 200 ms | 8.8 to 9.6 m/s | 0.9 to 1.2 m, head-on up to 1.9 m | 0.5 to 1.8 s |
+| 200 ms | 8.5 to 9.6 m/s | 0.8 to 1.2 m, head-on up to 1.9 m | 0.5 to 1.8 s |
 
-- **Both games saw every contact**, about 30 ms apart. The clocks were a tick apart in nearly all of these runs, and that explains it: in the two runs with equal clocks it was 2 and 5 ms.
+- **Both games saw every contact**, about 30 ms apart. The clocks were a tick apart in nearly all of these runs, and that explains it: in the two runs with equal clocks it was 2 and 5 ms, and in the second session with 17 ms between the clocks 12 to 22 ms.
 - **A longer way makes the hit harder.** The other game doesn't know yet that the kart was stopped by the contact, extrapolates it onward, and pushes the struck kart for longer. At 200 ms the struck kart got more speed than the other one had. The one that hit fell to almost 0.
 - **Head-on the karts sink into each other**: the closest distance of their centres fell from about 2.0 m to between 1.5 and 1.7 m.
 - With jitter of 20 ms and 5 % loss on top the results were much the same (struck kart up to 10.2 m/s).
 
 ## Chat and other reliable messages
 
-40 public messages per run, one every 150 ms, in both directions; with 30 % loss five runs in all.
+40 public messages per run, one every 150 ms, in both directions.
 
 | Connection | Arrived | Order | Twice | Delay: median, 95 %, largest |
 | ---------- | ------- | ----- | ----- | ---------------------------- |
 | Round trip 40 ms | all | right | none | 0.12 s, 0.15 s, 0.15 s |
-| 40 ms, 10 % lost | all | right | none | 0.14 to 0.19 s, 0.96 s, 0.97 s |
-| 200 ms, 5 % lost | all | right | none | 0.23 to 0.42 s, 1.0 to 1.7 s, 1.8 s |
-| 40 ms, 30 % lost | all | right | none | 0.9 to 1.2 s, 1.7 to 3.2 s, 3.4 s |
+| 40 ms, 10 % lost | all | right | none | 0.11 to 0.19 s, 0.96 s, 0.98 s |
+| 200 ms, 5 % lost | all | right | none | 0.19 to 0.42 s, 0.8 to 1.7 s, 1.8 s |
+| 40 ms, 30 % lost | all | right | none | 0.8 to 1.6 s, 1.7 to 3.2 s, 3.4 s |
 | 40 to 340 ms, order mixed up | all | right | none | 0.23 s, 0.39 s, 0.40 s |
 
 The delay includes about 0.1 s of the test's own way into and out of the game.
@@ -138,11 +154,11 @@ With a round trip of 80 ms, the time from the `connection` screen to the pit:
 | 10 %, twice | 3.8 s and 5.8 s |
 | 30 %, twice | 5.9 s; the other time still loading (state `6`) after 60 s, and then ended by the test. No reason was given |
 
-**When the guest's address changes** in mid-session, as a router can do it, the session is lost and nobody tells the guest. The relay was given another port towards the host. From then on the host sent nothing at all to the new address. Both kept each other's entry; the host's kart vanished for the guest after about 1 s. After 100.3 s the host dropped him, with `RaceRemoveEntry`. The guest's state stayed `7`, without a reason or a callback, and his ping kept its last value. A script can notice this only by the missing data, for example when all remote karts lose their pose at once.
+**When the guest's address changes** in mid-session, as a router can do it, the session is lost and nobody tells the guest. The relay was given another port towards the host. From then on the host sent nothing at all to the new address. Both kept each other's entry; the host's kart vanished for the guest after about 1 s. After about 100 s (100.1 and 100.3 s) the host dropped him, with `RaceRemoveEntry`. The guest's state stayed `7`, without a reason or a callback, and his ping kept its last value. A script can notice this only by the missing data, for example when all remote karts lose their pose at once.
 
 ## Does the server check a changed kart?
 
-**No check was found, and nothing happened on trying.** In the code, the server's copy of a guest's setup (entry `+0x1864`) goes only into working out his kart's parts (`0x27910`), the replay (`0x1555f0`) and the call that fetches it (`0xb2950`). The server's tick (`0xac7e0`, `0xad9b0`) compares neither setup, engine, damage nor movement with a rule (read).
+**No check was found, and nothing happened on trying.** In the code, the server's copy of a guest's setup (entry `+0x1864`) goes only into working out his kart's parts (`0x27910`), the replay (`0x1555f0`) and the call that fetches it (`0xb2950`). No place was found in the server's tick (`0xac7e0`, `0xad9b0`) that compares setup, engine or damage with a rule (read). Movement is judged only by the rules of the session: lines, jump start and speed limits, see [sessions.md](sessions.md).
 
 Tried by the guest on the own host, without delay:
 
@@ -161,6 +177,8 @@ Method: two games from the probe on one PC and the test track, set up as in [two
 - **Poses.** Both games logged both karts in every frame, about 165 per second, with the system clock. The own pose was interpolated to the moment of the other game's frame. Ten settings ran for 60 s each, four for 175 s, five for 45 s.
 - **Order matters.** The clock offset stays from one setting to the next. So the table at the top is split by the offset, not only by the setting. The rows in step are from the runs of 45 and 175 s.
 - **Traffic.** 33 packets per second in each direction, about 4.0 kB/s from the guest and 3.4 kB/s to him, with one other kart in the session.
+
+A second, separate check in a session of its own, with another relay and other evaluation scripts, repeated the poses (eight settings of 30 s), the clock, 9 outages, 12 contacts, chat, ping, the tyre pressures and the changed address, and added the gaps at checkpoints and splits, two short races and the stalls. It did not repeat joining with loss, the grip and the motor damage.
 
 Not covered: a real connection, with its own patterns of delay and loss; more than two karts, where the bandwidth can leave some out; speeds above 13 m/s; slides, spins and crashes into walls seen from outside; IPv6; how it looks and feels to a player.
 
