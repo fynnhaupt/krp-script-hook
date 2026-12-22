@@ -259,14 +259,14 @@ A 12 × 12 table at `0x6B092C` turns the two materials into a set, `-1` for none
 | 1 | Asphalt, concrete, kerb, paint; walls of type 0; concrete objects | concrete |
 | 2, 3 | Grass and turf; soil | grass |
 | 4 | Sand | sand |
-| 5 | Walls of type 1 (inferred: wire) | armco |
-| 6 | Walls of type 2 (inferred: tyres); tyre objects; a kart's wheels | tyreswall |
-| 7 | Walls of type 3 (inferred: armco) | wirefence |
-| 8, 9 | Hay bales; plastic objects | armco |
+| 5 | Walls of type 1, armco (inferred) | armco |
+| 6 | Walls of type 2, tyres; tyre objects; a kart's wheels | tyreswall |
+| 7 | Walls of type 3, wire fences | wirefence |
+| 8, 9 | Hay bales; plastic (walls of types 4 and 5, objects) | armco |
 | 10 | A kart's body | vehicle |
-| 11 | A collision class that was not traced | none |
+| 11 | Another vehicle type, created by engine call 557 (`0x1efbb0`). The game module never calls it | none |
 
-If the names of the wall types are right, wire and armco walls have each other's sounds.
+So in the stock table armco and wire fences have the sounds made for them; hay bales and plastic have no set of their own and sound like armco. How the walls were named is in [track-files.md](track-files.md#wall-types), the friction and bounce of the materials in [physics-worlds.md](physics-worlds.md#materials).
 
 - **Hit:** `f` = speed / 25 m/s, at most 1. Of `n` samples it plays number int(`f` × `n`), at most the last, at gain `impact_volumemax` × `f` ^ `impact_volumefactor`.
 - **Scrape:** loops at gain atan(speed × `volumefactor`) / (π/2) and pitch 2 ^ (`pitchfactor` × (speed − `pitchrefspeed`) / `pitchrefspeed`).
@@ -490,6 +490,5 @@ Not covered: anything audible (nobody listened), multiplayer and replays, a real
 ## Unknowns
 
 - How replaced or muted sounds, reverb and flag bit 1 sound to a player.
-- What collision material 11 is, and whether wire and armco walls really have each other's sounds: only the names of the wall types are missing.
 - What the game uses the Theora part of 681 for.
 - Whether servers accept loose sound files in the game folder.
