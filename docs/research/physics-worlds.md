@@ -360,10 +360,10 @@ Two things touch when the category bits of one meet the collide bits of the othe
 
 - **Through walls and objects:** set the collide bits of the local kart's space to `0xF00` (`0x30f6a0`, or the `int` at `[vehicle + 0x24B38] + 0x7C`). The kart drove through a wall and stayed on the ground, because the wheels use the ground probe (observed). Clearing only `0x2` changed nothing (observed): ground and walls share the outer space.
 - **Through the track's walls only:** switch their space off with `0x30f6c0([world + 0x3348])` (observed).
-- **Through other karts (observed with [two drivers](two-drivers.md#switching-collisions-off)):** take `0xC00` from the local kart's space and `0x300` from the other karts'. Both are outermost spaces, so the bits there are enough; only one of the two changes nothing. The other player is still hit, unless his game does the same. Do it again for every kart that joins.
+- **Through other karts** (also with [two drivers](two-drivers.md#switching-collisions-off)): take `0xC00` from the collide bits of the local kart's space (`0xF03` becomes `0x303`) **and** `0x300` from the other karts' (`0xF02` becomes `0xC02`). With both, a simulated remote kart drove through the own one without a contact or a hit record; with only one of the two changed, whichever it was, they still collided; with the old values they collided again (observed). The other kart's vehicle is `0x1e91d0(handle)`, with the handle from its slot's `0x8598`. Do it again for every kart that joins, also for one that comes back: it gets a new body. The other player is still hit, unless his game does the same (observed with two drivers).
 - Engine call 418 `0x1e6e90` `(world, int off)` is meant for switching collisions between vehicles off. But it only reaches the vehicle pools at world `+0x28` and `+0x30`, not the karts' pools at `+0x18` and `+0x20`, and the game doesn't use it.
 
-While the [hit record](#hit-records) mode isn't `0`, contacts between two other players' karts have no effect (derived), but are still recorded (observed on the server); with a mode above `1` also those between such a kart and a wall. In world 1 the mode is `1`, so the other karts do hit walls there (derived).
+While the [hit record](#hit-records) mode isn't `0`, contacts between two other players' karts are dropped; the hit record is written all the same (both observed with simulated drivers). With a mode above `1` also those between such a kart and a wall are dropped. In world 1 the mode is `1`, so the other karts do hit walls there (derived).
 
 ### Materials
 
@@ -506,7 +506,7 @@ Alone in a test session, on the test track (`krptest`) and on `hoddesdon`, with 
 
 Scaled time, boxes across events and collisions with a spawned kart were checked in [live-conditions.md](live-conditions.md#time), [lifetimes.md](lifetimes.md#runtime-check-2026-12-22-release14) and [spawning-karts.md](spawning-karts.md#collisions).
 
-Not covered: sessions with more than one player, height field tracks, other vehicle types, and whether a moved model looks right.
+Not covered: sessions with more than one player ([simulated](two-clients.md#contacts) later), height field tracks, other vehicle types, and whether a moved model looks right.
 
 ## Unknowns
 

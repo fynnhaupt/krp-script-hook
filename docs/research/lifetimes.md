@@ -21,9 +21,9 @@ What happens to the models, pictures, sounds, panels, boxes and karts a script m
 | ------ | -------------------- | ---------- |
 | The hook starts | – | Load what lasts as long as the game: pictures, fonts, sound buffers, preloaded models, panels. Once is enough |
 | The track of an event or replay file is in the physics | `RaceEvent`, for both. Without callbacks: the static space of world 1, `0x95D380`, is no longer `0` | Make boxes (371, 372) and racing lines (360). Observed: made right after `RaceEvent`, both worked |
-| The models are there | `RaceAddEntry`, once or twice for the player's kart. **At `EventInit` (test session) and `RaceEvent` neither the track's model `0x8F15A4` nor the kart's models exist yet** (observed) | Attach models (83), make own karts (479, 482). First check that the model handle in the [kart slot](game-state.md), `+0x0198`, isn't `0`: on a server the callback also comes for karts without models (field `0x194` is `1`), and another driver's models are built later while the player is on track (read) |
+| The models are there | `RaceAddEntry`, once or twice for the player's kart. **At `EventInit` (test session) and `RaceEvent` neither the track's model `0x8F15A4` nor the kart's models exist yet** (observed) | Attach models (83), make own karts (479, 482). First check that the model handle in the [kart slot](game-state.md), `+0x0198`, isn't `0`: on a server the callback also comes for karts without models (field `0x194` is `1`), and another driver's models are built later while the player is on track (observed with a [simulated driver](two-clients.md#joining-and-leaving)) |
 | Kart leaves the pit, or goes back | `RunInit`, `RunDeinit` | Nothing |
-| Another driver leaves | Slot `+0x8590` becomes `0`; `RaceRemoveEntry` comes at once only for a driver without a lap, else [at a session start or not at all](two-drivers.md#when-the-other-driver-leaves). The game frees that kart's sounds and models some time later (`0x93290`, read) | Forget its handles; free or re-attach what was attached to it |
+| Another driver leaves | Slot `+0x8590` becomes `0`; `RaceRemoveEntry` comes at once only for a driver without a lap, else [at a session start or not at all](two-drivers.md#when-the-other-driver-leaves). The game frees that kart's sounds and models some time later (`0x93290`; observed after 72 s and after 262 s with [simulated drivers](two-clients.md#joining-and-leaving)) | Forget its handles; free or re-attach what was attached to it |
 | Session ends | `EventDeinit`, then `RaceDeinit` | Free own karts (480, 528), racing lines (362) and models attached to a kart or the track (92). Forget every handle and pointer of the game |
 | Replay file closes | `RaceDeinit` only (observed; there is no `EventInit` or `EventDeinit` for a replay) | The same |
 | Instant replay opens or closes | No callback came (observed); the screen changes, see [ui.md](ui.md) | Nothing |
@@ -167,7 +167,7 @@ All of it goes through handles the game module keeps, so nothing of a script is 
 | -------- | ---- | ------------- |
 | `0x962f0` | The session ends for the client: game event 44, also called by event 39 (`0x84230`), see [game-events.md](game-events.md) | Sends 926 and 935 (`EventDeinit`, `RaceDeinit`) first. Then for each kart slot its sounds, vehicle (480, 532), camera set, label, second vehicle (528) and models (`0x737f0`); the preview kart, the label set (209), the track cameras (399), the particle simulations (`0x746c0`), the track (`0x19700`), and 311 for worlds 3 and 1. Clears all 50 slots. The trainers and the ghost with their timing objects go in `0x36b60` |
 | `0xb1b90` | The event ends on the server (event 14) | Karts of its entries (532, 528), the kart files it loaded, the particle simulations if the flags `0x6F7468` and `0x6B0FF4` are set, and 311 for its world, 2 |
-| `0x93290` | Each frame of the client (event 25), for a driver who has left | Once the instant replay no longer needs that kart: its camera set and label, then its second vehicle (528), models and sounds |
+| `0x93290` | Each frame of the client (event 25), for a driver who has left | Once the instant replay no longer needs that kart: its camera set and label, then its second vehicle (528), models and sounds. A script notices the moment by engine call 528 (observed); its handle is the slot's `0x9EBC` (observed). No plugin callback comes (observed) |
 | `0xf0dd0` | A replay file closes or can't be used (from `0xfe110`, `0xef5a0`) | 935, then the same kinds of things as the session's end, and 311 for world 1 |
 | `0x19700` | From both ends | Marshals and the track's model, its two racing lines (362), light, glows, sky, `.env` file |
 | `0x1249e0` | Kart leaves the track screen | The view, viewport, pictures and panels that `0x1243d0` made for it |
@@ -235,5 +235,4 @@ Not covered: the list run from inside the `EventDeinit` callback itself.
 ## Unknowns
 
 - Only a person can check: whether a loop sounds the same after a mode change.
-- How long a kart's models stay after its driver left, and whether anything tells a script the moment they go.
 - How many sources OpenAL plays at once on a given sound card.
