@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::panic::{self, AssertUnwindSafe};
 
 use crate::abi::{self, Api, Call, Descriptor, ScriptId, Status};
-use crate::{Context, Event, Log, Script, Telemetry};
+use crate::{Context, Event, Hotkey, Log, Script, Telemetry};
 
 struct State<S> {
     script: S,
@@ -110,6 +110,9 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
             if let Some(event) = event {
                 script.event(&mut context, event);
             }
+        } else if kind == Call::Hotkey as u32 {
+            // SAFETY: this kind comes with a hotkey.
+            script.hotkey(&mut context, unsafe { *data.cast::<Hotkey>() });
         } else if kind == Call::Telemetry as u32 {
             // SAFETY: this kind comes with telemetry.
             script.telemetry(&mut context, unsafe { &*data.cast::<Telemetry>() });

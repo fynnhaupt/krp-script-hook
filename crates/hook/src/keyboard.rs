@@ -43,6 +43,15 @@ pub unsafe fn block(on: bool) {
     }
 }
 
+/// Whether a text field of the game has the focus.
+///
+/// # Safety
+/// As for [`block`].
+pub unsafe fn is_text_focused() -> bool {
+    // SAFETY: guaranteed by the caller.
+    !matches!(unsafe { game::read(TEXT_FOCUS) }, 0 | OWN_FOCUS)
+}
+
 /// Lets go of all keys and takes the switch.
 ///
 /// # Safety

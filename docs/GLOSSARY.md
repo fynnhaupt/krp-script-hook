@@ -33,6 +33,18 @@ _Avoid_: mod loader, framework
 A DLL written against the SDK that the hook loads from its own folder in the game's `scripts` folder. The folder's name is the script's name.
 _Avoid_: mod, plugin (that is what the game loads itself), resource
 
+**Overlay**:
+What scripts draw over the finished picture, in units of which the screen is 1080 high. Shows only on the monitor, not in a headset.
+_Avoid_: HUD (that is the game's own)
+
+**Hotkey**:
+A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered it. Not a control, which the player binds in the game.
+_Avoid_: shortcut, key binding
+
+**Panel**:
+A window with buttons and other widgets that the SDK draws for a script. Not a window of the game's own interface.
+_Avoid_: menu, dialog
+
 **Console**:
 The hook's window over the picture with the log and an input line for commands. Not the text window of a dedicated server.
 _Avoid_: terminal, chat

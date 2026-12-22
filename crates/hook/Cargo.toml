@@ -20,6 +20,7 @@ name = "old_script"
 crate-type = ["cdylib"]
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 krp-script-hook-sdk = { path = "../sdk" }
 serde = { version = "1", features = ["derive"] }
 toml = "1"

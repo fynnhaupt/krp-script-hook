@@ -261,6 +261,14 @@ impl EngineCall {
     pub fn id(&self) -> u32 {
         self.id as u32
     }
+
+    /// An argument after the id, counted from 0, as the bits that the register or the stack has.
+    pub fn argument(&self, index: usize) -> u64 {
+        match index {
+            0..3 => self.registers[index],
+            _ => self.stack[index - 3],
+        }
+    }
 }
 
 unsafe extern "C" {

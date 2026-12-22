@@ -52,15 +52,21 @@
 pub mod abi;
 mod context;
 mod data;
+mod draw;
 mod error;
+mod input;
 mod log;
+mod panel;
 #[doc(hidden)]
 pub mod runtime;
 
 pub use context::Context;
 pub use data::*;
+pub use draw::*;
 pub use error::{Error, Result};
+pub use input::*;
 pub use log::Log;
+pub use panel::{Panel, Ui};
 
 /// A script. Register it with [`script!`].
 ///
@@ -77,6 +83,11 @@ pub trait Script: Sized + 'static {
     /// A command from [`Context::register_command`] was entered in the console.
     fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
         let _ = (context, name, arguments);
+    }
+
+    /// A hotkey from [`Context::register_hotkey`] was pressed.
+    fn hotkey(&mut self, context: &mut Context, hotkey: Hotkey) {
+        let _ = (context, hotkey);
     }
 
     /// Something happened in the game. Runs before the [`frame`](Self::frame) that shows it.
