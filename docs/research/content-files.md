@@ -59,6 +59,8 @@ Every reader goes through `0x1bc200`:
 
 So a loose file beats an archive, and the archive nearest to the file beats one further up. A file that is missing from the loose folder is still taken from the archive beside it: folder and archive are merged file by file (observed). The whole file is loaded into memory.
 
+Engine call 762 can lock folders to their archive: after the file cache, `0x1bc200` checks a list of folders at `0x622990` (filled by `0x1bdc20`), and for a path in one of them it skips the loose file. The game never makes that call: nothing calls its wrapper `0x161f70`, and the list was empty (count `0x622984`, observed `0`). So a loose file always counts.
+
 There is no priority between mods and stock at this level: the game asks for a path in one or the other. Which one wins is decided by the [lists](#content-lists).
 
 ### `.pkz` archives
@@ -96,7 +98,7 @@ All of these return `0` on success and `1` on failure, unless noted. Call them t
 | 763 | `0x1bd4c0` | `(out int handle, folder, ext, out entry)` | First entry. `ext` without a dot (`cfg`), or `/` for folders. `1` if there is none (observed) |
 | 764 | `0x1bdb30` | `(handle, out entry)` | Next entry, `1` at the end (observed) |
 | 765 | `0x1bdba0` | `(handle)` | Closes the listing. Needed after every successful 763 |
-| 762 | `0x1bdc20` | `(names, int checksums[])` | Limits which archives may be used to a list with checksums. The game module never calls it, so the option `-restrictlog <file>`, which names a file for the call to write that list to, has no effect; see [launch.md](launch.md#command-line) |
+| 762 | `0x1bdc20` | `(names, int checksums[])` | Locks folders to their archives: a path in `<name>/` is then only read from `<name>.pkz`, and not at all if the archive's checksum differs from the given one. `names` are texts one after the other, with an empty one at the end; null clears the list. The game module never calls it, so the option `-restrictlog <file>`, which names a file for the call to write that list to, has no effect; see [launch.md](launch.md#command-line) |
 | 766 | `0x1bdef0` | `(16-byte user id, int)` | Sets the user id for protected files |
 
 A listing entry is 264 bytes: the name (`char[260]`), then an `int` time at `0x104`. Bytes after the name's end are leftovers, not zeros (observed).
@@ -132,20 +134,20 @@ The engine also reads comma lists of `int` (`0x1bb9c0`) and `float` (`0x1bbc10`)
 
 | Id | Engine function | Arguments | Does |
 | -- | --------------- | --------- | ---- |
-| 49 | `0x16d2b0` | `(out int report, file, title)` | Starts an HTML page; up to 10 at once |
+| 49 | `0x16d2b0` | `(out int report, file, title)` | Starts an HTML page; up to 10 at once. `1` if the file can't be opened (observed with a missing folder) |
 | 50 | `0x16ca60` | `(report, int font size %, int flags, text)` | Paragraph; flag bit 0 is bold. No formatting, as with the keys above |
 | 51 | `0x16cb10` | `(report)` | Line break |
-| 52 | `0x16cb70` | `(out int table, report, int columns, int widths[], int aligns[], int head size %, int body size %, int border)` | Table. Align `0` left, `1` center, `2` right. Border `0` none, `1` top and bottom, `2` top, `3` bottom, `4` all around |
+| 52 | `0x16cb70` | `(out int table, report, int columns, int widths[], int aligns[], int head size %, int body size %, int border)` | Table. Widths are in pixels (observed). Align `0` left, `1` center, `2` right. Border `0` none, `1` top and bottom, `2` top, `3` bottom, `4` all around |
 | 53 | `0x16ce30` | `(report, table, int row, int column, int bold, text)` | Sets a cell; row `-1` is the heading |
 | 54 | `0x16cd80` | `(report, table, text, int size %, int align)` | Caption |
 | 55 | `0x16d410` | `(report)` | Writes the page and closes it |
-| 56 | `0x1aba60` | `(file)` | Starts an XML file (`<PiBoSoXML version="1.0">`, ISO-8859-1); one at a time |
-| 57 | `0x1abce0` | `(tag, attribute)` | Opens a tag. `attribute` is `name,value`, or empty |
+| 56 | `0x1aba60` | `(file)` | Starts an XML file (`<PiBoSoXML version="1.0">`, ISO-8859-1); one at a time. `1` if the file can't be opened (observed with a missing folder) |
+| 57 | `0x1abce0` | `(tag, attribute)` | Opens a tag. `attribute` is one pair `name,value`, or empty. Any further pair is ignored (observed) |
 | 58 | `0x1abde0` | `(tag)` | Closes a tag |
-| 59 | `0x1abe40` | `(tag, attribute, pairs)` | Writes a tag with one child per pair in `name,value,name,value`. An empty `tag` writes only the children |
+| 59 | `0x1abe40` | `(tag, attribute, pairs)` | Writes a tag, with `attribute` as in 57, and one child per pair in `name,value,name,value`. An empty `tag` writes only the children |
 | 60 | `0x1abf70` | `()` | Ends the file |
 
-49–60 were called and wrote the pages described (observed). A name or value with a comma in it goes in double quotes (`0x1abb20`). Keep paragraphs, titles and captions under 100 characters and tables to 20 columns; the engine does not check.
+49–60 were called and wrote the pages described (observed). How to put a report together: [result-exports.md](result-exports.md#own-reports-through-the-engine). A name or value with a comma in it goes in double quotes (`0x1abb20`). Keep paragraphs, titles and captions under 100 characters and tables to 20 columns; the engine does not check.
 
 ### Other calls from 0 to 61
 
@@ -307,6 +309,8 @@ Each list is an array of fixed-size entries starting with the id. The pointer mo
 
 The lookups take `(out index, id)` and return `0` when found. A paint entry holds the index of its owner (`int`, `0x0`; not set for suits), the id (`0x4`), the name (`0x24`) and the base folder (`0x88`).
 
+The entries of karts, bodyworks and parts also hold the models and `gfx.cfg` values that the game has preloaded. Their offsets are in [kart-models.md](kart-models.md#preloaded-definitions), and how many of each kind can be preloaded in [Building from preloaded models](kart-models.md#building-from-preloaded-models).
+
 Kart entry. The fields were observed with the expected values, except those marked "read":
 
 | Offset | Type | Field |
@@ -397,6 +401,8 @@ The kit's own `id` is not compared (observed), nor the ids of bumpers and sidepo
 | `plate/color/` `red`, `green`, `blue` | Number plate |
 | `drivetype` | `0`, `1`: direct or clutch, the dash uses `gfx_c.cfg`; `2`: gearbox, `gfx_s.cfg` |
 | `rpmmax`, `rpmshift`, `templow`, `temphigh` | Reference values for the [dash](#dash) |
+
+Where a preloaded kart keeps the values of this file and of the parts' `gfx.cfg` files: [kart-models.md](kart-models.md#preloaded-definitions).
 
 `hud.cfg`: `type` (`shifter` picks the dash's `hud_s.cfg`, anything else `hud_c.cfg`), `rpm/max`, `gear/switch` (rpm).
 
@@ -633,11 +639,20 @@ What must be equal between a client and a server is a checksum per part, compute
 | Driver | `driver\<class>.cfg` |
 | Bodywork | Kit `.cfg` and `registration.bin`; front bumper, sidepods and rear bumper `.cfg` and `.geom` |
 
+The files are read through the normal [file opener](#how-a-path-is-opened) (`0x1bdf50`), so where a loose copy lies beside an archive, the loose copy is what counts.
+
 The total of a kart is the sum of its parts (observed). **Not covered: `.ini`, `gfx.cfg`, `sfx.cfg`, `hud.cfg`, models, paints, sounds, dashes, intakes, helmets, seats and fuel tanks.** These can differ between players.
+
+The track is compared by three numbers from engine call 358 (`0x1e57d0`). They are sums over the data as loaded, not over the files:
+
+| Number | Covers |
+| ------ | ------ |
+| 1, 2 | The loaded terrain (`0x258d40`) |
+| 3 | More of the terrain, plus the layout's objects (`.lyt`, `0x1e3a60`) and the `.roc` file (`0x1e4300`) |
 
 When a client joins:
 
-1. The server sends one record per item (built by `0xa8de0`, read with calls 848 and 849): the values of the track, and the part checksums of every kart that the event allows and every bodywork that fits one of them.
+1. The server sends one record per item (built by `0xa8de0`, read with calls 848 and 849): the three numbers of the track, and the part checksums of every kart that the event allows and every bodywork that fits one of them.
 2. **The client compares first** (`0x87260`). It needs all of these items with equal checksums, not only the kart it drives. On a difference it lists what is wrong, leaves by itself (call 870), and shows the screen `data_mismatch`. Content that only the client has does not matter.
 3. If all is equal, the client sends its totals (calls 845 and 847). The server checks them again (`0xa39d0`), and refuses with codes 2–5 on a difference.
 
