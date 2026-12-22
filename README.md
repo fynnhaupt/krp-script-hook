@@ -72,7 +72,11 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
 
-A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead; the smallest one is [`server_hello`](crates/sdk/examples/server_hello.rs).
+A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves and chats, follows sessions, laps, penalties, standings and karts, and can write to players, kick or disqualify them, start a session, and restart the event on another track or in other weather. Examples:
+
+- [`server_hello`](crates/sdk/examples/server_hello.rs): the smallest one
+- [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers `/best` with their best lap
+- [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final
 
 ## Crates
 

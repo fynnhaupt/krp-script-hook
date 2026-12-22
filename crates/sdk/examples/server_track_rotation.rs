@@ -88,8 +88,12 @@ impl Script for Rotation {
                     until_reminder: 0.0,
                 });
             }
-            // Maybe somebody else has done it
-            Event::EventStarted => self.change = None,
+            // Somebody else has done it, or wants to drive the final again
+            Event::EventStarted
+            | Event::SessionStarted {
+                kind: SessionKind::FINAL,
+                ..
+            } => self.change = None,
             _ => {}
         }
     }

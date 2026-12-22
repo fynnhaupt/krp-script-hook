@@ -33,7 +33,7 @@ Everything here was done on the main thread, from the detour of the network tick
 | `+0xC` | spectator |
 | `+0x10`, `+0x50`, `+0x70` | name, kart, bodywork (the last one read) |
 | `+0x1BC` | client id, as in the events and for engine calls 802 and 808. The first client had `11` |
-| `+0x1C0` | GUID, 9 bytes. `0xe4b60(out text, GUID)` makes the text that the live feed and the log show |
+| `+0x1C0` | GUID, 9 bytes. `0xe4b60(out text, GUID)` makes the text that the live feed and the log show: the bytes in hex, from the highest one that isn't `0` down to the first (read) |
 | `+0x204` | entity id, the argument of game event 18; `0` for a spectator |
 | `+0x208` | race number; `0` for a spectator |
 | `+0x224` | the pose is valid |
@@ -89,10 +89,21 @@ Game events come through `0x3beb0`; session messages are the engine calls 790 (t
 | Lap | 790 9/1 | the getters already have this lap |
 | New session | 790 9/5: session, group, …, state | the only sign for "waiting" as well |
 | Session state | 790 9/6: session, group, state | **not for the green**, `32` to `16` in a race: compare the state yourself |
-| Disqualified, retired, DNS, penalty | 790 9/7: `1` for a state or `2` for a penalty, race number, … | the getters have it already |
+| Disqualified, retired, DNS, penalty | 790 9/7, see [below](#state-or-penalty) | the getters have it already |
 | On or off the track | none; compare `+0x3114` | |
 
 **One comparison after each event 7 (every 30 ms) saw every change** of session, state, entries, client states and "on track" in all runs. It needs no message at all, but gives no split times. The messages with laps, penalties and removals can all be sent from inside event 7, or from a function that the script called itself: queue them, and run scripts in the network tick.
+
+### State or penalty
+
+The integers of message 790 9/7 (read; numbers 1, 4, 5, 7, 8 and 10 also observed):
+
+| Index | Content |
+| ----- | ------- |
+| 0 | `1` a state, `2` a penalty |
+| 1, 2, 3 | race number, session, group |
+| 4, 5 | the state and its reason, which only a disqualification has |
+| 7, 8, 9, 10 | the penalty's offence, lap from 0, type, seconds |
 
 **Joining, step by step** (one player, race event): event 8 → in the next tick, the practice starts by itself (9/5) → event 11 about 15 to 30 ms later, client state `3` → the player loads → event 9, client state `4` → event 18.
 
@@ -124,7 +135,7 @@ Read with engine call 803 in event 16:
 | `!hello`, `!start bogus` | no: the player's game takes every `!` for itself |
 | `@#99 text` with no such driver | no |
 
-Bytes above 127 pass unchanged. In which encoding the game's own text field gives them was not checked. The server's own messages raise event 16 too, with client `-1`.
+Bytes above 127 pass unchanged. In which encoding the game's own text field gives them was not checked. With flag `1`, 803 gives what one player writes to another; it copies from `0xE066C4` without a limit (read). The server's own messages raise event 16 too, with client `-1`.
 
 ## Disqualifying
 
@@ -161,17 +172,19 @@ A penalty with `0x12fb40` was also refused with `1` on a testing day; it works o
 
 `0x139000(session, 0, [0x562F80])`, with the numbers `1` practice, `2` qualify, `3` warmup, `6` prefinal, `7` final. `!start <name>` does the same.
 
-- `0`: accepted. The running session ends in the same call (state `32`, or `1024` in a race; the latter read), the new one starts 5 s later. From session `0` it starts at once (read).
+- `0`: accepted. The running session ends in the same call (state `32`, or `1024` in a race; the latter read), the new one starts 5 s later. From session `0` it starts at once (read). There the return value is `0` even when the start was refused (read).
 - `1`: refused. On a testing day always (tried), and for a session whose length is `0` (read). The numbers `4` and `5` also need enough drivers (read).
 - It worked from practice to qualify, practice to final and qualify to final.
-- **Karts stay on the track.** For a race that is a trap: a kart that is not in its grid stall [is disqualified after 5 s](sessions.md#race-step-by-step), and so was a guest whose kart crept 15 cm out of its stall with the brake off.
+- **Drivers on the track are back in the pit at once.** Their game goes to the pit screen as soon as the session is over; six times out of six, driving and standing, from practice to qualify and final, and from qualify to practice. An earlier version of this page said that karts stay on the track, which these runs did not show.
+- In a race a kart that is not in its grid stall [is disqualified after 5 s](sessions.md#race-step-by-step), and so was a guest whose kart crept 15 cm out of its stall with the brake off.
+- A second start within the 5 s replaces the first: qualify and then final gave the final.
 - Without any driver, the new session ends and the server waits again, see [dedicated-server.md](dedicated-server.md#console-remote-admin-and-log).
 
 ## Starting the event again
 
 Engine call 775 reads the [settings](network.md#event-settings) (536 bytes), 772 starts again with changed ones. `!restart` is the same without a change. It takes 0.2 to 0.35 s, in which the server does nothing else.
 
-1. Event 14 (first argument `1`), then event 5, both inside the call. The feed sends `END`, then the new `SESSION`, `WEATHER` and `EVENT`.
+1. Event 14 (first argument `1`; it is `0` when the server ends), then event 5, both inside the call. The feed sends `END`, then the new `SESSION`, `WEATHER` and `EVENT`.
 2. All entries are gone, session `0`. The clients keep their connection and **their client id**, with state `2`. No event 10 comes.
 3. The players' games show the choice of the kart (client state `5`). There **each player has to press "Start"** (`ID_START`). The server can't do that for him.
 4. Then events 8, 11, 9 and 18 come as for a new player, 6 to 7 s in all, and the first session starts by itself.
@@ -184,12 +197,12 @@ Tried with the guest in the pit, one after the other in one server: rain and 12 
 **A driver who is on track loses his game.** It crashed three times out of three (`0xC0000005` at `0x2a2a2a`), on two tracks, with a change of the weather and with a change of the track. In the pit nothing happened, also for a guest who had driven before. It is a bug of the game: client event 39 (`0x84230`) first frees the session with the racing line's strip set (`0x962f0` → `0x196e0`, which keeps the old handle), then leaves the track's screen, which hides that freed set (`0x125380`, event 4 → `0x1b7c0` → engine call 202; read). `!restart` takes the same way (derived), and so does the next event after `restart_delay`. So:
 
 - Tell the drivers first, and call 772 only when no connected entry has "on track" at `1`.
-- In a race, disqualifying brings them off the track (derived from the above). In other sessions no way to send a driver to the pit was found.
+- In a race, disqualifying brings them off the track (derived from the above). In other sessions starting a session does: 772 was called 1.7 s after `0x139000` had ended the practice of a driving guest, and his game lived on.
 - Ending the server while the guest was on track did not crash him.
 
-**An unknown track crashes the server.** Event 5 looks the track up with `0x13aa0` and does not test the result, so it goes on with a random index (read). 772 with `nosuchtrack` caused an access violation, after event 14; a handler caught it, but the event was gone, and the process ended with `0xC0000005` right after. At the start of a server the same mistake [gives the first track](dedicated-server.md#what-stops-the-start-and-what-doesnt). So compare the name with the list first: count at `0x8F1554`, pointer at `0x950158`, 1,204 bytes each, `+0` id, `+816` layout, `+32` display name. A track with several layouts has one record for each.
+**An unknown track crashes the server.** Event 5 looks the track up with `0x13aa0` and does not test the result, so it goes on with a random index (read). 772 with `nosuchtrack` caused an access violation, after event 14; a handler caught it, but the event was gone, and the process ended with `0xC0000005` right after. At the start of a server the same mistake [gives the first track](dedicated-server.md#what-stops-the-start-and-what-doesnt). So compare the name with the list first, without regard to case as the game does: count at `0x8F1554`, pointer at `0x950158`, 1,204 bytes each, `+0` id, `+816` layout, `+32` display name. A track with several layouts has one record for each.
 
-A track that has a `.key` file which doesn't fit the server ends the server: event 5 returns `1`, and 772 then stops it (read).
+A track that has a `.key` file which doesn't fit the server ends the server: event 5 returns `1`, and 772 then stops it (read). The check is `0x96950`: the file is `<id>.key` in the track's folder, and an empty or missing one is fine.
 
 ## Simulated drivers
 
@@ -216,9 +229,18 @@ Without the drop, the server had sent 44 packets to the stand-in for the master 
 
 Not covered: two real players (one license allows one guest), so all statements on order and gaps rest on simulated drivers; prefinal, heats and warmup; challenge events; polls; a hook that acts inside an event handler instead of the tick.
 
+### The finished hook (2026-12-22)
+
+`krp_server_hook.dll` with test scripts and the examples, in eight more starts under the same conditions; in one of them the guest had the hook for players too.
+
+- Events and answers agreed with the live feed for name, GUID, race number, splits, laps, penalties and order. Gaps differed by 1 ms, as the feed cuts. The hook for players gave the same laps and order.
+- After the last player leaves, the server tells of session `0` in the next tick.
+- Letters like ä sent with 802 in Windows-1252 arrive as the same bytes.
+- Restarts worked from the tick and right after a chat message, on a testing day too, and always with the same client id.
+- A disqualified driver keeps his place in the order in which `0x13b500` gives it, here the first of three, two of them simulated and not started.
+
 ## Unknowns
 
-- Whether a message from the server can send a driver to the pit outside a race, which would make a restart safe.
-- The encoding of letters like ä in the chat.
+- In which encoding the game's own text field gives letters like ä.
 - What happens to several players who come back from a restart at different times. For one, the first session starts when he is there.
 - Whether the crash on a restart also hits a driver who has the pause menu open.

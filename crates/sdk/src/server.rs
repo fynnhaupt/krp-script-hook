@@ -198,7 +198,7 @@ impl Context {
     }
 
     /// The standings of the session, the leader first. Drivers who left with a lap stay in them.
-    /// Right after a disqualification they have the old order, until the server's next step.
+    /// A disqualified driver can keep the place for a while: go by [`Standing::state`].
     pub fn standings(&self) -> Vec<Standing> {
         self.list(self.api.standings)
     }
@@ -236,9 +236,9 @@ impl Context {
     /// Ends the session that runs, and starts this one 5 seconds later: practice, qualifying,
     /// warmup, prefinal or final. Its length is that of the server's settings.
     ///
-    /// Needs a race event, not a testing day, and at least one driver. Karts stay on the track. So
-    /// send the drivers to the pit before a race: whose kart isn't in its place on the grid is
-    /// disqualified after 5 seconds.
+    /// Needs a race event, not a testing day, and at least one driver. Drivers on the track are
+    /// back in the pit at once, and have to drive out again. If this is called again before the new
+    /// session has begun, the last call counts.
     pub fn start_session(&mut self, kind: SessionKind) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.start_session)(self.script, kind) })
@@ -251,7 +251,9 @@ impl Context {
     /// The game of everybody on the track would crash. So this is refused while
     /// [somebody is](Player::on_track), and the error says who. Who drives out in the very same
     /// moment isn't known to the server yet: announce the restart, and don't do it as soon as the
-    /// track is empty.
+    /// track is empty. To clear the track outside a race, call
+    /// [`start_session`](Self::start_session) and restart about 2 seconds later, before the new
+    /// session begins.
     ///
     /// The server stands still for up to 0.4 seconds.
     pub fn restart_event(&mut self, plan: &EventPlan) -> Result<()> {
