@@ -192,10 +192,10 @@ What it needs is code in the game that runs in every frame. The probe's commands
    | `0x18` | the entity, with the own slot's setup record (`+0x9BF8`, 708 bytes) |
    | `0x1B` | the client, with a copy of the own login data (`0xE07558`, 464 bytes): change name, race number, entity id and kart, and clear the license ids |
    | `0x1C` | the client has finished loading |
-   | `0x33`, `9`/`9` | the entry joins the running session. Without it, it has no place in the classification (inferred) |
+   | `0x33`, `9`/`9` | the entry joins the running session. Without it, `RaceClassification` still counts the driver, but his record has race number `0` and no values (observed) |
 
 5. Drive it. Every 30 ms send `0x29` with the kart's state. Fill a [512 struct](vehicle.md#the-512-struct) (a copy of the own kart's, with new matrix, velocity and inputs), and let the game encode it: `0x28280(bits, struct)` writes 788 bytes, then `0x1C4B00(0xE0FD54, int* size, out, bits)` packs them, to 55 bytes for a standing kart. A sample's time is a multiple of 30 ms of the network time `0xE0700C`; make it older to imitate a slow connection.
-6. Take it off the track with its entity id in the second list of `0x29`, and remove it with `0x2D`. `0x33` `9`/`8` removes its entry.
+6. Take it off the track with its entity id in the second list of `0x29`, and stop sending its state. Remove the driver with `0x2D`. `0x33` `9`/`8` removes its entry.
 7. Put the old pointer back.
 
 To see the karts, use the screen `mtrackm`: `call 0x11a5d0 s:mtrackm 1` in the pit, and `call 0x124b00 0 7 0 0` to go back. The test session's own screen `mtrack` draws only the player's kart (observed).
@@ -220,13 +220,13 @@ From the [runtime check with simulated drivers](#runtime-check-simulated-drivers
 | ------ | ------------ |
 | Driver joins, player on the track | `RaceAddEntry` once, player list entry, kart slot in use. The slot has a body (`0x8598`) and the id strings, but **no models**: all handles from `+0x198` are `0`, and `0x8290` is `2`. Until the player goes to the pit the other kart is solid but invisible |
 | Player goes to the pit | the models are there within 2 s |
-| Driver joins, player in the pit | models at once. The game stands still for 0.7 to 1 s per driver, also when the same kart is already loaded |
-| Kart data comes | `0x85A0` and `0x85B8` become `1` |
-| Kart goes off the track | gone from `RaceTrackPosition` at once |
+| Driver joins, player in the pit | models at once. The game stands still for 0.6 to 1 s per driver, also when the same kart is already loaded |
+| Kart data comes | `0x85B8` becomes `1`. `0x85A0` is `1` already, before any data |
+| Kart goes off the track | gone from `RaceTrackPosition` at once, `0x85B8` is `0`. `0x85A0` was still `1` here: every `0x29` sets it for all karts that are not in its list, and the test session's own server goes on sending `0x29` without the simulated kart. A real server would list it each time (inferred) |
 | Kart data stops | the kart drives on for 800 ms after the newest sample, then `0x85B8` and the live block are `0`. `0x85A0` stays `1`: **test `0x85B8`** before you use a pose |
 | Driver leaves (`0x2D`) | player list entry cleared; `0x8590`, `0x8594` and `0x8598` are `0`. The slot stays in use, and so do its models. **No plugin callback** |
 | Entry removed (`9`/`8`) | `RaceRemoveEntry`; slot `+0x8` becomes `1`, the slot stays |
-| Later, once the [instant replay](replays.md) no longer reaches back to the driver's last moment | models and slot are freed: engine call 395, one tick later 528 with the slot's `0x9EBC`, then the slot is `0`. It took 262 s with ten karts moving. The replay's memory is fixed in size, so fewer karts mean a longer wait (read) |
+| Later, once the [instant replay](replays.md) no longer reaches back to the driver's last moment | models and slot are freed: engine call 395, in the same frame or 30 ms later 528 with the slot's `0x9EBC`, then the slot is `0`. **No plugin callback.** With about ten karts it took 262 s in one run and 72 s in another. The replay's memory is fixed in size, and [how fast it fills](replays.md#recording) depends on the karts and their smoke. So don't rely on a time: the kart can go once his last moment lies before the start that `0x155ae0(&start, &end)` returns |
 | Same race number joins again before that | gets its old slot back, with a new body; `RaceAddEntry` again |
 
 A real server sends `9`/`8` right after a driver left only if he has no result (`0x131090`, read). So a script that waits for `RaceRemoveEntry` misses drivers who have done a lap: watch `0x8590` or the player list instead.
@@ -245,10 +245,10 @@ Drawn position minus true position, along the driving direction; a kart at 15 m/
 | 80 ms old | +0.024 m | 0.015 to 0.058 |
 | 170 ms old | +0.023 m | |
 | 60 ms delay plus 0 to 60 ms at random | +0.023 m | |
-| 60 ms delay, every third sample missing | +0.029 m | |
+| 60 ms delay, every third sample missing | +0.029 m | 0.015 to 0.157 |
 | 80 ms old, circle of 12 m radius at 8 m/s | 0.029 m apart, 0.06° turned | |
 | 60 ms delay, braking at 8 m/s² | up to about +0.10 m | |
-| 60 ms delay, stops dead from 15 m/s (impossible for a real kart) | overshoots by 1.32 m, swings back to −1.20 m, still after 0.8 s | |
+| 60 ms delay, stops dead from 15 m/s (impossible for a real kart) | overshoots by 1.32 m, swings back to −1.24 m, still after 0.8 s | |
 | 60 ms delay, `0x664244` set to `1` | −0.095 m | |
 | 150 ms delay, `0x664244` set to `1` | −0.127 m | |
 
@@ -256,7 +256,7 @@ So steady driving is shown to within a few centimetres whatever the delay, and e
 
 ### Contacts
 
-- **The own kart is pushed, the other one is not.** A remote kart that drove into the standing own kart at 4 m/s set it moving at 4.5 m/s within 0.2 s; at 15 m/s, at 17.1 m/s. The remote body slowed to 2.98 m/s, fell at most 0.09 m behind and was back on its path within about 0.5 s.
+- **The own kart is pushed, the other one is not.** A remote kart that drove into the standing own kart at 4 m/s set it moving at 4.5 m/s within 0.2 s; at 15 m/s, at 17.1 m/s. In the 4 m/s hit the remote body slowed to 2.7 m/s and fell at most 0.09 m behind; in the 15 m/s hit it slowed to 10 m/s and fell 0.34 m behind. Both times it was back on its path within about 0.5 s.
 - **Records.** The contact has kinds `0x1000` and `0x4000`. The [hit record](physics-worlds.md#hit-records) reads `6` against `7` with the closing speed (−3.998 and −14.970). The replay gets its marker with both race numbers (engine calls 913 and 914).
 - **Two remote karts drive through each other**, but a hit record of `7` against `7` is written all the same.
 - **Switching contacts off** works, but only with the bits of both karts: see [Collision bits](physics-worlds.md#collision-bits).
@@ -275,7 +275,7 @@ Frame time without a frame limit, with four games running on the PC:
 | 5 | 1.80 ms | 1.75 ms |
 | 10 | 2.84 ms | 2.76 ms |
 
-About 0.2 ms per kart. With one and with two karts nothing was measurable; whether those were in view was not checked.
+About 0.2 ms per kart, including the time the test DLL took to make up the data. With one and with two karts nothing was measurable; whether those were in view was not checked.
 
 ## Runtime check: simulated drivers (2026-12-22, `release14`)
 
@@ -291,6 +291,13 @@ Observed, besides the section above:
 - **Swapped looks:** helmet, and the whole look of another kart, see [live-swaps.md](live-swaps.md#the-whole-look-0x737f0-and-0x64380).
 
 - **A driver who left** at 445.7 s with his entry removed: `RaceRemoveEntry` at once, slot unchanged until 707.3 s, then freed within one second. The replay's start had by then moved past the time he left.
+
+A second check with a DLL written from scratch after the [packet layouts](network.md#layouts-of-some-packets) repeated the main points with other ids and speeds:
+
+- **Drawn position** at 12 m/s: +0.018 m with data 21 ms old and +0.017 m with data 141 ms old; −0.089 m with `0x664244` set to `1`. `0x85B8` went to `0` when the newest sample was 804 ms old.
+- **Contact** at 5 m/s: the own kart reached 5.7 m/s. The [collision bits](physics-worlds.md#collision-bits) were tried in all four combinations.
+- **Chat**, models after going to the pit, `RaceSplit`, `RaceLap`, `RaceRemoveEntry` and the freed slot came as described.
+- **Counter-checks:** `0x1C`, `0x1E`, `0x2D`, `0x19` and `0x29` for a client or entity that was never added changed nothing. Neither did `0x18` alone. A chat message from a driver who had left was dropped.
 
 Not covered: polls, remote karts in the rain or on another track, more than ten karts, a slot table that is full, a remote driver changing the kart, sound (nobody listened).
 

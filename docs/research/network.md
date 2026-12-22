@@ -222,7 +222,7 @@ Every kart, local or remote, has a kart slot (`0x6F8540 + i * 0x9ED8`, see [game
 | `0x8598` | `int` | handle of the body that stands for a remote kart in world 1 (engine calls 529–534, see [vehicle.md](vehicle.md#vehicle-pools)) |
 | `0x85A0` | `int` | the kart is on track (observed: `1` on track, `0` in the pit) |
 | `0x85A4` | 5,716 bytes | the kart's state in the layout of [the 512 struct](engine-calls.md#the-512-struct) |
-| `0x85B8` | `int` | the state above is valid; part of it, at `0x14`. For a remote kart it goes to `0` when no data comes, while `0x85A0` stays `1` (observed) |
+| `0x85B8` | `int` | the state above is valid; part of it, at `0x14`. For a remote kart it goes to `0` when no data comes, while `0x85A0` stays `1` (observed). Use this one to test for a pose |
 | `0x9BF8` | | the kart's static data (setup part) |
 | `0x9EBC` | `int` | handle of the vehicle description used to draw a remote or replayed kart (engine calls 524–528) |
 
@@ -472,7 +472,7 @@ What the client's handler `0x300DB0` takes for these. All values are 4-byte `int
 | `0x1B` | client id, size `464`, login data |
 | `0x1C` | client id |
 | `0x1E` | client id (`-1` for the server), private, text ending with `0` |
-| `0x29` | server tick, a byte `0`, a byte with the number of karts. Per kart: entity id, the sample's tick minus the server tick, a byte `0`, a byte with the size, the packed state. Then the entity ids of karts off the track, ended by `-1`. A tick is 30 ms of network time |
+| `0x29` | server tick, a byte `0`, a byte with the number of karts. Per kart: entity id, the sample's tick minus the server tick, a byte `0`, a byte with the size, the packed state. Then the entity ids of karts off the track, ended by `-1`. The packet marks every kart that is not in this list as on the track, also one without data. If the first byte isn't `0`, another `int` follows it (read). A tick is 30 ms of network time |
 | `0x2D` | client id, reason |
 | `0x33` | kind, sub kind, content ([Session messages](#session-messages)) |
 
