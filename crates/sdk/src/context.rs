@@ -63,7 +63,12 @@ impl Context {
     ///
     /// The first script keeps a hotkey; for the others this fails with [`Error::Taken`]. The
     /// player may have bound the same key to a control of the game, which then happens as well:
-    /// the log says so. F1 and F6 are free by default. Hotkeys rest while the player types.
+    /// the log says so. It doesn't know the keys that count only on some of the game's screens, such
+    /// as the number keys in the replay. F1 and F6 are free by default.
+    ///
+    /// Hotkeys rest while the player types into the console or a text field of the game. While the
+    /// script itself asks for [typed text](Self::typed_text), so do those that would write
+    /// something, such as K, but not F6 or Ctrl+K.
     ///
     /// If several fit, such as F6 and Ctrl+F6, only the one with the most keys counts.
     pub fn register_hotkey(&mut self, hotkey: impl Into<Hotkey>) -> Result<()> {

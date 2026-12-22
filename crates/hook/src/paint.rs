@@ -55,7 +55,7 @@ impl Extensions {
 }
 
 /// The width and height of the texture that holds the characters.
-const ATLAS: i32 = 1024;
+const ATLAS: i32 = 2048;
 
 /// Where a character is in the atlas.
 #[derive(Clone, Copy)]
@@ -280,10 +280,18 @@ impl Canvas<'_> {
 
     /// Text in the console's font.
     pub fn text(&self, x: f32, y: f32, text: &str, color: Color) {
-        self.text_in(Font::MONO, self.size, x, y, text, color);
+        self.text_in(Font::MONO, (self.size, 1.0), (x, y), text, color);
     }
 
-    pub fn text_in(&self, font: Font, size: i32, x: f32, y: f32, text: &str, color: Color) {
+    /// Text in characters of a size in pixels that are drawn larger by a factor.
+    pub fn text_in(
+        &self,
+        font: Font,
+        (size, stretch): (i32, f32),
+        (x, y): (f32, f32),
+        text: &str,
+        color: Color,
+    ) {
         let mut atlas = self.atlas.borrow_mut();
         // On whole pixels, or the characters blur
         let (mut x, y) = (x.round(), y.round());
@@ -296,8 +304,9 @@ impl Canvas<'_> {
                 let (left, top) = (part(placed.x), part(placed.y));
                 let right = part(placed.x + placed.width);
                 let bottom = part(placed.y + placed.height);
-                let start = x - placed.before as f32;
-                let (end, below) = (start + placed.width as f32, y + placed.height as f32);
+                let start = x - placed.before as f32 * stretch;
+                let end = start + placed.width as f32 * stretch;
+                let below = y + placed.height as f32 * stretch;
                 glEnable(GL_TEXTURE_2D);
                 glBindTexture(GL_TEXTURE_2D, atlas.texture);
                 set_color(color);
@@ -312,7 +321,7 @@ impl Canvas<'_> {
                     glVertex2f(x, y);
                 }
                 glEnd();
-                x += placed.advance as f32;
+                x += placed.advance as f32 * stretch;
             }
         }
     }

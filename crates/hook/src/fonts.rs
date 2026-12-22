@@ -9,8 +9,9 @@ use windows_sys::Win32::Foundation::SIZE;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::core::w;
 
-/// Sizes of the scripts' texts in pixels; a larger one would not fit into a texture.
-pub const SIZES: std::ops::RangeInclusive<i32> = 6..=300;
+/// The sizes in pixels that characters are made in. Larger ones are stretched, as they would fill
+/// the texture.
+pub const SIZES: std::ops::RangeInclusive<i32> = 6..=128;
 
 /// A character as an area of pixels that say how much of them is covered.
 pub struct Glyph {

@@ -794,11 +794,15 @@ unsafe extern "C" fn api_create_image(
     pixels: *const [u8; 4],
     out: *mut ImageInfo,
 ) -> Status {
-    // SAFETY: the script passes as many pixels as the size says, and a place for the answer.
+    // Copied before the hook's state is borrowed, which a crash here would leave borrowed
+    let copied = screen::check_size(width, height).map(|()| {
+        // SAFETY: the script passes as many pixels as the size says.
+        unsafe { std::slice::from_raw_parts(pixels, width as usize * height as usize) }.to_vec()
+    });
+    // SAFETY: the script passes a place for the answer.
     unsafe {
         give_image(id, out, |_| {
-            let pixels = std::slice::from_raw_parts(pixels, width as usize * height as usize);
-            screen::add_image(id, width, height, pixels.to_vec())
+            copied.and_then(|pixels| screen::add_image(id, width, height, pixels))
         })
     }
 }

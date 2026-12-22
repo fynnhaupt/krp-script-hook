@@ -78,14 +78,24 @@ pub fn width() -> f32 {
     width / height * SCREEN_HEIGHT
 }
 
-/// The height of a text in pixels.
-fn pixels(size: f32, scale: f32) -> i32 {
-    ((size * scale).round() as i32).clamp(*fonts::SIZES.start(), *fonts::SIZES.end())
+/// The height of a text in pixels, and how much larger to draw it.
+fn pixels(size: f32, scale: f32) -> (i32, f32) {
+    let wanted = (size * scale).round() as i32;
+    let largest = *fonts::SIZES.end();
+    if wanted > largest {
+        (largest, wanted as f32 / largest as f32)
+    } else {
+        (wanted.max(*fonts::SIZES.start()), 1.0)
+    }
+}
+
+fn line_width(font: Font, (size, stretch): (i32, f32), text: &str) -> f32 {
+    fonts::width(font, size, text) as f32 * stretch
 }
 
 pub fn text_width(font: Font, size: f32, text: &str) -> f32 {
     let scale = scale();
-    fonts::width(font, pixels(size, scale), text) as f32 / scale
+    line_width(font, pixels(size, scale), text) / scale
 }
 
 /// Adds to the picture of this frame.
@@ -186,11 +196,11 @@ pub fn paint(canvas: &Canvas) {
                         let size = pixels(*size, scale);
                         let Point { x, y } = scaled(*at);
                         let x = match *align {
-                            Align::CENTER => x - fonts::width(*font, size, text) as f32 / 2.0,
-                            Align::RIGHT => x - fonts::width(*font, size, text) as f32,
+                            Align::CENTER => x - line_width(*font, size, text) / 2.0,
+                            Align::RIGHT => x - line_width(*font, size, text),
                             _ => x,
                         };
-                        canvas.text_in(*font, size, x, y, text, *color);
+                        canvas.text_in(*font, size, (x, y), text, *color);
                     }
                 }
             }
@@ -219,18 +229,23 @@ pub fn load_image(script: ScriptId, path: &Path) -> Result<ImageInfo, String> {
     add_image(script, width, height, pixels)
 }
 
+pub fn check_size(width: u32, height: u32) -> Result<(), String> {
+    let sizes = 1..=MAXIMUM_IMAGE_SIZE;
+    if sizes.contains(&width) && sizes.contains(&height) {
+        return Ok(());
+    }
+    Err(format!(
+        "a picture of {width} x {height} can't be drawn, only up to {MAXIMUM_IMAGE_SIZE}"
+    ))
+}
+
 pub fn add_image(
     script: ScriptId,
     width: u32,
     height: u32,
     pixels: Vec<[u8; 4]>,
 ) -> Result<ImageInfo, String> {
-    let sizes = 1..=MAXIMUM_IMAGE_SIZE;
-    if !sizes.contains(&width) || !sizes.contains(&height) {
-        return Err(format!(
-            "a picture of {width} x {height} can't be drawn, only up to {MAXIMUM_IMAGE_SIZE}"
-        ));
-    }
+    check_size(width, height)?;
     Ok(with(|screen| {
         screen.last_image += 1;
         let number = screen.last_image;
@@ -288,6 +303,13 @@ mod tests {
         let (width, height, pixels) = decode(file.get_ref()).unwrap();
         assert_eq!((width, height, pixels), (1, 1, vec![[255, 0, 0, 128]]));
         assert!(decode(b"no picture").is_err());
+    }
+
+    #[test]
+    fn large_text_keeps_its_size() {
+        assert_eq!(pixels(20.0, 0.5), (10, 1.0));
+        let (size, stretch) = pixels(200.0, 2.0);
+        assert_eq!(size as f32 * stretch, 400.0);
     }
 
     #[test]

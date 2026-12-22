@@ -91,6 +91,9 @@ impl Panel {
     /// The panel takes the [mouse](Focus::MOUSE), so the player can go on driving, and everything
     /// while a text field is edited. It fails if another script has the input.
     ///
+    /// Show only one panel at a time: a script has the input once, so two would take the typed text
+    /// and the clicks from each other.
+    ///
     /// Returns `false` once the player closes the panel with the cross. If the script stops
     /// showing it by itself, it must call [`close`](Self::close).
     pub fn show(&mut self, context: &mut Context, add: impl FnOnce(&mut Ui)) -> Result<bool> {
@@ -330,12 +333,16 @@ impl Ui<'_> {
         }
         // The end of a long text stays visible
         let room = width - 2.0 * GAP - 4.0;
-        let mut shown = value.as_str();
-        while draw.text_width(TEXT, Font::NORMAL, shown) > room {
-            let mut characters = shown.chars();
-            characters.next();
-            shown = characters.as_str();
+        let mut start = value.len();
+        let mut used = 0.0;
+        for (at, c) in value.char_indices().rev() {
+            used += draw.text_width(TEXT, Font::NORMAL, c.encode_utf8(&mut [0; 4]));
+            if used > room {
+                break;
+            }
+            start = at;
         }
+        let shown = &value[start..];
         if is_edited {
             let x = at.x + GAP + draw.text_width(TEXT, Font::NORMAL, shown) + 1.0;
             draw.rectangle((x, at.y + 6.0), 2.0, ROW - 12.0, LABEL);
