@@ -198,11 +198,11 @@ Opening a replay file sends it with type `-1`; closing the file sends `RaceDeini
 | `0x068` | kart name, `char[100]`: `name` from the kart's `.ini` |
 | `0x0CC` | kart short name, `char[100]`: `short name` from the kart's `.ini` |
 | `0x130` | categories, `char[100]` |
-| `0x194` | `0`: the game has loaded this entry's kart, but not always its models: when another driver joins while the player is on track, the game builds them only once the player has left the track (`0x7fc00`, `0x93290`; read). See [lifetimes.md](lifetimes.md#when-to-do-what). `1`: it has not, and the next two fields are `0`. `1` comes for the entries in the server's messages while joining (`0x87260`), and for a kart in a replay file whose data is not fully loaded (`0xef5a0`). Observed on joining a server: the player's own entry came twice within 1 ms, first with `0`, then with `1`. The header calls it `m_iUnactive`, the driver has left the event; do not rely on that |
+| `0x194` | `0`: the game has loaded this entry's kart, but not always its models: when another driver joins while the player is on track, the game builds them only once the player has left the track (`0x7fc00`, `0x93290`; observed with a [simulated driver](two-clients.md#joining-and-leaving)). See [lifetimes.md](lifetimes.md#when-to-do-what). `1`: it has not, and the next two fields are `0`. `1` comes for the entries in the server's messages while joining (`0x87260`), and for a kart in a replay file whose data is not fully loaded (`0xef5a0`). Observed on joining a server: the player's own entry came twice within 1 ms, first with `0`, then with `1`. The header calls it `m_iUnactive`, the driver has left the event; do not rely on that |
 | `0x198` | number of gears, from the [kart description](setup.md#kart-description) (engine call 527), as `EventInit` `0x130` |
 | `0x19C` | maximum engine speed in RPM, as `EventInit` `0x134` |
 
-`RaceRemoveEntry` (`0x86c30`) carries the race number only. The game's handler for a driver who leaves (`0x846f0`) sends no `RaceAddEntry`.
+`RaceRemoveEntry` (`0x86c30`) carries the race number only. When a driver who has done a lap leaves, it does not come at once, but it can when a session starts (observed), see [two-drivers.md](two-drivers.md#when-the-other-driver-leaves). The game's handler for a driver who leaves (`0x846f0`) sends no `RaceAddEntry`.
 
 ## `RaceSession` (444 bytes)
 
@@ -356,8 +356,17 @@ A third check joined a session over the network with a second game; the method i
 - `RaceCommunication` came twice, and `RaceLap` for the best lap of the driver who had left.
 - `RaceClassification` had both entries, `RaceTrackPosition` only the kart on track.
 
-Not covered by any: two drivers connected at once, sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
+A fourth check fed the client made-up drivers; the method is in [two-clients.md](two-clients.md#simulating-other-drivers). Observed:
+
+- `RaceAddEntry` came once per driver, also when his kart had no models yet, with `0` at `0x194`.
+- `RaceTrackPosition` had one entry per kart on the track, the player's first (order of the kart slots). A kart that went off the track was missing at once.
+- `RaceVehicleData` came only for the player's own kart.
+- `RaceClassification` in a test session: best laps of 54.000 s and 55.500 s gave the gap `1500`.
+- `RaceSplit` and `RaceLap` came for the other driver too.
+- `RaceRemoveEntry` came with the race number when the server's message `9`/`8` came. A driver who only leaves raises no callback; see [when the server sends it](two-clients.md#joining-and-leaving).
+
+Two drivers at once, also in a race, were checked in [two-drivers.md](two-drivers.md#plugin-callbacks). Not covered by any: sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
 
 ## Unknowns
 
-- How the callbacks look with several drivers connected at once, in particular race gaps and `RaceRemoveEntry`.
+- The callbacks in a race with more than two drivers.

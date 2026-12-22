@@ -157,6 +157,7 @@ Lookups for the indexes: `0x2c3a0` intake, `0x2d190` helmet, `0x2ec30` dash, eac
 
 - `0x71530` returns `1` and builds nothing if the chassis, the tyres, or a bumper or sidepod is not preloaded (observed). Other missing parts are only left out.
 - `0x72de0` loads what was left out, but remembers only the driver and the helmet as loaded. **Called a second time, it loads a dash or intake that was not preloaded again**, and after freeing one model of each stayed behind on the track with no owner (observed). Seat, engine and fuel tank are read to do the same. With everything preloaded, two calls left no model behind (observed). So preload everything, and repaint at will.
+- **Never call `0x72de0` with only `0x6c170` done:** without `0x6cea0` for the bodywork it crashes the game (observed).
 - `0x72de0` also loads the sounds, even for a block built with flags `5` (observed: `0x5E20` and `0x5E30` went to `1`). They stay silent until `0x74430` turns them on.
 - The preloaders do nothing for a part that is there already. Beyond these numbers they give up: chassis 10, tyres 1, engines 5, drivers 2, seats 2, each kind of bodywork part 10, fuel tanks 5, intakes 5, helmets 5, dashes 5, both kinds together. **With one tyre type preloaded, a kart on another type cannot use this way.** The game then uses the shared models in `misc\temporary\`, if there are any.
 - The numbers are shared with the game. In an online session it preloads too, so a script takes places from it (inferred).
@@ -232,11 +233,11 @@ The driver is one model with bones. Clips from `driver.anm` and its followers ar
 | ----------------- | ---- | ------- |
 | `1`, `2` | to the shift lever, shifting up or down | observed |
 | `3` | raises an arm | observed |
-| `4` | complains | read |
+| `4` | complains: raises the right arm with an open hand, then swings it down across the body | observed |
 | `5` | cheers | observed |
-| `6` | angry | read |
+| `6` | angry: raises an arm in front of the helmet, finger or fist up, then down | observed |
 | `7` | thumbs up | observed |
-| `8` | pulls a tear-off from the visor | read |
+| `8` | pulls a tear-off from the visor: hand to the visor and back to the wheel | observed |
 | `9` | front brake lever | tried on `b_kz1`, which has none: the hand stays at the wheel |
 | `10` | covers the intake silencer | observed |
 

@@ -11,7 +11,7 @@ What a kart setup is, how to read and change it from a script, what each value m
 | Task | How |
 | ---- | --- |
 | Read the local kart's setup | Engine call 489 with the vehicle handle (`0x66D148`) and a 204-byte buffer (observed). Or read it from the kart slot at `+0x9BF8`, which needs no call (observed) |
-| Read another player's setup | Kart slot `+0x9BF8`, filled from the network (read only, not checked) |
+| Read another player's setup | Kart slot `+0x9BF8`, filled from the network once the other game has sent it with 860 ([observed](two-drivers.md#what-the-other-player-sees)) |
 | Learn what a kart offers: names, limits, steps | Engine call 490, 7,520 bytes: the [kart description](#kart-description) |
 | The same for a kart nobody drives | Create it from its files with engine call 524, read it with 527, destroy it with 528 (observed) |
 | Change the setup | Read it (489), change indexes, write it with engine call 487 (observed). Some values act at once, others when the kart is next placed: [When a value takes effect](#when-a-value-takes-effect) |
@@ -115,7 +115,8 @@ Vehicle offsets are from the engine's vehicle object. Ballast isn't in the setup
 | `5804`, `5808` | gear ratios: count, up to 100 pairs of `int` tooth counts |
 | `6608`, `6612` | front sprockets: count, up to 100 `int` tooth counts |
 | `7012`, `7016` | rear sprockets, the same |
-| `7416`–`7435` | never written: they keep what the buffer held (observed) |
+| `7416` (`0x1CF8`) | `int`: if not `0` (and the kart is not electric), the garage shows its general page with the row "Rear" under "Wings" (`0xda5b0`). Never written by 490: it keeps what the buffer held (observed), which is `0` in the garage's copy. With `1` poked into that copy at `0x5678F8` before the garage opens, the row appears (observed) |
+| `7420` (`0x1CFC`) | range: rear wing (inferred: the page compares the setting with its highest index at `7428`, `0xd4ce0`). Never written by 490 either |
 | `7436` (`0x1D0C`) | `int`: `1` with a movable wing |
 | `7440` (`0x1D10`) | `int`: number of gears, `0` without a gearbox |
 | `7444` (`0x1D14`) | `int`: `2` with a gearbox, else `1` with a clutch, else `0` (all three observed) |
@@ -131,7 +132,7 @@ Vehicle offsets are from the engine's vehicle object. Ballast isn't in the setup
 | `7500`, `7504` | `float`: front, rear track width without spacers |
 | `7508` (`0x1D54`) | `float`: the seat's reference distance to the frame |
 | `7512` (`0x1D58`) | `float`: spindle length |
-| `7516` | not seen written; `0` in every dump |
+| `7516` | no code found writes or reads it; `0` in every dump. In the garage's copy other data starts here, so it is probably only padding (inferred) |
 
 This settles the fields behind `EventInit` (see [plugin-data.md](plugin-data.md)):
 
@@ -408,12 +409,13 @@ Runtime check (2026-12-22, `release14`), offline testing on the test track, with
 | 514, 524, 525, 527, 528 for `c_mini60` while driving `b_kz1` | the part ids, defaults and description from its files; after 528 the handle is refused |
 | 526 on that kart, twice | the matrix and steer passed in appear in the 512 struct; another tyre set changes the tyre type there, another steer ratio and camber the front wheels' matrix |
 | `\shipv`, from the test track's folder for `b_kz1` | loads through `0x84c20`, and the garage shows it. A name that isn't there gives the defaults and an empty name |
+| `0x5678F8` set to `1`, then the garage opened with the KF1 | The general page has a section "Wings" with "Rear: 0". The fuel row reads "9 L" |
 | Garage | opens; a poked fuel index reaches the preview vehicle and not the driven one; "Done" calls 487, writes `made.stt` and `testing=*made`; `RunInit` then carries `*made`, and the kart leaves with the new fuel |
 
-Not covered: online play (remote setups, sharing, server rules), 515, saving through the garage's buttons, tracks with layouts, writing the working values other than `0x24690`, and how any of it looks on the screen.
+Not covered: online play (sharing, server rules), 515, saving through the garage's buttons, tracks with layouts, writing the working values other than `0x24690`, and how any of it looks on the screen.
 
 ## Unknowns
 
-- Whether a server checks setups, or what it does with a kart whose setup a script changed without call 860. No check was seen, but the server's code wasn't searched in full.
-- Description bytes `7416`–`7435` and `7516`: nothing in the stock karts uses them.
+- Whether the wing setting does anything on a kart whose files have a movable wing: no stock kart has one, and the garage row was only seen, not used.
+- Whether a server checks setups, or what it does with a kart whose setup a script changed without call 860. The code that receives a setup (client message 26, `0x30a200`, then `0xb2950` in the game) stores it and passes it on without comparing it with any rule; the rest of the server was not searched, and nothing was tried.
 - How each value changes the handling. This file covers what is stored and when it acts, not what it does to the lap time.

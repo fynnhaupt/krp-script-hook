@@ -121,7 +121,7 @@ The four kinds of channel:
 | ---- | ------- | ---- | ---- |
 | `1` session (`0x1591b0`) | session starts | – | session, group, two heat values |
 | `2` lap (`0x159310`, `0x159360`) | at the start of the lap, finished at its end | session, group, entry index | lap number, lap time in ms |
-| `3` contact (`0x1594a0`) | a kart touches another kart (or a loose object, inferred) | session, group | lead-in in ms: the jump goes this far before the contact (`0x159570`); race number; the other one's race number. `-1` for one that is not a kart |
+| `3` contact (`0x1594a0`) | a kart touches another kart (observed with [two drivers](two-drivers.md#contact-between-two-karts); or a loose object, inferred) | session, group | lead-in in ms: the jump goes this far before the contact (`0x159570`); race number; the other one's race number. `-1` for one that is not a kart |
 
 Only finished markers inside the saved range are saved, so the lap in progress is missing.
 
@@ -286,8 +286,8 @@ The `replay` screen: enter `0xf6d40`, frame `0xf7390`, leave `0xfe110`. The argu
 | `5` | instant replay, from the control `SYST_INSTANTREPLAY` on the track screen of a test session (`mtrack`, `0x123cd0`) | 10 s before the end, playing. When it reaches the end, back to the track |
 
 - During `0` and `5` the end of the recording moves on as long as the session does. Whether it does depends on the [pause](game-state.md#pause), which the screen itself doesn't change:
-  - **Opened by the game on track,** with the control or from the pause panel, the session is paused first (engine call 834, `0x1630a0(1)`; it works only when the player is alone). Then nothing is recorded, the end stands still, and an instant replay closes itself after its 10 s at normal speed (read). Number pad 1 (to the end) closes it at once, and Escape at any time (observed). The pause stays on, so the track screen comes back with its pause panel (observed after Escape).
-  - **Opened by a script with `0x11a5d0` alone,** the session goes on. At normal speed the instant replay stays about 10 s behind and never ends by itself; at eight times the speed it caught up and closed (observed). To get what the control does, pause first (not tried).
+  - **Opened by the game on track,** with the control or from the pause panel, the session is paused first (engine call 834, `0x1630a0(1)`; it works only when the player is alone). Then nothing is recorded, the end stands still, and an instant replay closes itself after its 10 s at normal speed (observed with 834 and `0x11a5d0` called by the probe: 10.2 s, in two checks). Number pad 1 (to the end) closes it at once, and Escape at any time (observed). The pause stays on, so the track screen comes back with its pause panel (observed after Escape).
+  - **Opened by a script with `0x11a5d0` alone,** the session goes on. At normal speed the instant replay stays about 10 s behind and never ends by itself; at eight times the speed it caught up and closed (observed). To get what the control does, pause first with 834 `(1)` (observed); the pause stays on afterwards.
 - Leaving with `0x11aa10()` goes back to the screen before. From the track screen the same call goes on to the pit without the usual clean-up (observed: the kart stayed on track, and `RunDeinit` did not come), so check the current screen first.
 
 ### Opening a file
@@ -535,7 +535,7 @@ Runtime check (2026-12-22, `release14`; Steam's `kart.exe`), with the probe on t
 - Position, pause, speeds `4`, `-2`, `16` and a quarter worked by writing the values; the measured speeds were right within a few percent. With marks at 20,010 and 25,020 ms, playback at `-1` stopped at the first and at `1` at the second, both with speed `0`.
 - Speed `0` together with slow motion ended the game at once.
 - A seek 120 s back took less than 0.2 s.
-- One call of `0x11aa10()` that closed argument `0` took 24 s, a later one 0.1 s. The cause is not known; other games ran at the same time.
+- One call of `0x11aa10()` that closed argument `0` took 24 s, a later one 0.1 s. The cause is not known; other games ran at the same time. Eight later closes took 0.1 to 0.2 s, and one of a file 0.6 s (observed).
 
 **Keys and the way back to the track** were checked in the runs of [script-camera-and-panels.md](script-camera-and-panels.md#runtime-check): the control for the instant replay, number pad 1, Escape, Space, and which keys the replay asks for with and without a free camera.
 
@@ -543,10 +543,9 @@ Runtime check (2026-12-22, `release14`; Steam's `kart.exe`), with the probe on t
 
 ## Unknowns
 
-- What leaves a contact marker besides a kart touching a kart. Only the code was read; it needs two karts.
+- What leaves a contact marker besides a kart touching a kart.
 - Whether the server really chooses the karts it sends by the spectator's camera.
-- To which side a positive offset in a `.tl` file points.
 - The parts of the 4,148-byte record marked as not traced or inferred.
 - Kart state fields 93–104 one by one.
-- Why closing a replay once took 24 s.
+- Why closing a replay once took 24 s. It did not happen again in nine more closes, and the code that runs then only reads the track's light and sky again.
 - Only a person can check: how trainers look while driving, and how smooth a scripted camera is.

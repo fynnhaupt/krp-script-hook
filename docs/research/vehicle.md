@@ -413,7 +413,7 @@ The game sends these from `0x91b20`, most of them every frame, so a script that 
 | 516 | `0x1de260` | `autoshift` | `0x37B2C` | `0x66DE80` |
 | 517 | `0x1de290` | `brakehelp` | `0x37B30`; releases a locking wheel above 8 m/s | `0x66DE84` |
 | 518 | `0x1de2c0` | `tractionhelp` | `0x37B44`; above 8 m/s | `0x66DE88` |
-| 519 | `0x1de2f0` | – | `0x37B48`; no caller, and no reader found | – |
+| 519 | `0x1de2f0` | – | `0x37B48`; no caller. The field is only set at the start and by this call, and never read: no use for a script | – |
 | 520 | `0x1de320` | `autoclutch` | `0x37AFC` | `0x66DE94` |
 | 521 | `0x1de350` | `shifthelp`, or always 1 with `autoshift` | `0x37B08` | `0x66DE90` |
 | 522 | `0x1de380` | `autoidle` | `0x37AEC` | `0x66DE98` |
@@ -455,7 +455,7 @@ Fields of the kart slot that tell them apart:
 | `0x8598` | int | pool 3 handle, for engine calls 529–534 |
 | `0x9EBC` | int | pool 2 handle, for engine calls 524–528 |
 
-For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, damage and wear stay 0**, because the game does not send them. All of this is read, not observed.
+For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, engine damage and wear stay 0**, because the game does not send them. Damaged and lost parts are sent. What was observed: [two-drivers.md](two-drivers.md#fields-of-a-remote-kart).
 
 ## Runtime check (2026-12-22, `release14`)
 
@@ -473,9 +473,8 @@ Observed, besides what the tables mark:
 - On `b_kz1`, one engine call 499 in neutral led through the phases to gear 2 within 0.2 s; automatic shifting then went back to neutral.
 - Fuel choice 2 applied with 488 set the tank from 5.0 to 3.0 litres, pressure choice 0 the tyres from 60 to 40 kPa.
 
-Not covered: remote karts, replays, karts on a server, an electric kart, a kart with a wing or a front brake lever; lost parts; rain and other surfaces; holding 505–507, 510 and 511 for longer than a frame.
+Not covered: remote karts (see [two-drivers.md](two-drivers.md)), replays, karts on a server, an electric kart, a kart with a wing or a front brake lever; lost parts; rain and other surfaces; holding 505–507, 510 and 511 for longer than a frame.
 
 ## Unknowns
 
-- What engine call 519 is for.
-- How the hand actions 4, 6 and 8 and the clutch hand look on the driver: their names come from the controls that start them. The others were seen or tried, see [kart-models.md](kart-models.md#driver).
+- How the clutch hand looks on the driver: no kart with a hand clutch was tried. The other actions are in [kart-models.md](kart-models.md#driver).

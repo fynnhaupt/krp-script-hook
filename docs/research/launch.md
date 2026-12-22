@@ -16,7 +16,7 @@ How to start the game, get on track, and close it again without a player. Terms 
 | `-directconnect <address>` | Start mode `2`: join the server at this address, without the master server. See [Joining a server](#joining-a-server) |
 | `-connect <url>` | Start mode `3`: join through a `krp://` URL |
 | `-connect2 <url>` | Start mode `4`: the same for a challenge server |
-| `-dedicated <port>` | [Dedicated server](network.md#dedicated-server) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811) |
+| `-dedicated <port>` | [Dedicated server](dedicated-server.md) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811) |
 | `-clientport <port>` | The client's own UDP port (`0x66B9FC`, used by engine call 823; observed with `-directconnect`); `0` means 54410. Take one below 49152, see [two-clients.md](two-clients.md#repeating-the-setup) |
 | `-set <name> <value>` | Sets a named value, up to five; read with engine call 3 |
 | `-vr` | Looks for an Oculus headset (`Oculus.dll`, `0x2bca90`), then for one through SteamVR (`OpenVR.dll`, `0x2bc4d0`) |
@@ -224,7 +224,7 @@ Runtime check (2026-12-22, `release14`): two games ran at once in test sessions.
 ## Screenshots
 
 - F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1aac80`, `0x1a7610`), as `screenNNN.jpg` in the window's size. Any folder works. If the window was shown at the start and minimized later, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
-- **Don't send engine call 29 in a game that was started minimized**: it ends the game at once, without `Shutdown` for the plugins (observed). The picture size at `0x66B9C8` is `0` then and stays so after the window is restored (observed), so check it first. See [frame-order.md](frame-order.md#minimised-and-in-the-background).
+- **Don't send engine call 29 in a game that was started minimized**: it ends the game at once, without `Shutdown` for the plugins (observed). The picture size at `0x66B9C8` is `0` then and stays so after the window is restored (observed), so check it first. The picture stays black then too; how to repair both: [frame-order.md](frame-order.md#minimised-and-in-the-background).
 - F10 (`0x44`) sends engine call 30 (`0x1a7860`) with `hrsshots`: a TGA in the size from `[hrs]` in `core.ini`, rendered at once.
 
 ## Runtime check
@@ -250,9 +250,8 @@ The plugin is now [`crates/probe`](../../crates/probe/src/lib.rs). That version,
 
 A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens. The later checks marked "observed" above, on the weather keys, the ways out of the track and the pit, trainers, mods, joining with `-directconnect` and screenshots of a minimized game, come from the research on the topics linked there.
 
-Not covered: sessions with several drivers at once, a normal start, and starting with `-connect`, `-connect2`, `-dedicated` or the VR options.
+Not covered: sessions with several drivers at once, a normal start, and starting with `-connect`, `-connect2` or the VR options. `-dedicated` was tried in [dedicated-server.md](dedicated-server.md).
 
 ## Unknowns
 
-- Whether a dedicated server can run next to the game. `-dedicated <port>` gives it a port of its own, but it is always announced to the master server, so it was not tried.
 - What the password in the menu's dialog does with `-connect2`: the code that starts the challenge passes on the URL's password part instead (derived).

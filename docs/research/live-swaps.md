@@ -19,7 +19,7 @@ All of this worked while the kart stood on the track (observed):
 | Other bodywork, number plate, intake or dash | [`0x65E60`](#one-part-0x65e60) | 0.1–0.3 s |
 | Other helmet, or the look of another kart | [`0x737F0`, then `0x64380`](#the-whole-look-0x737f0-and-0x64380) | 0.8–1.9 s, the game stands still |
 
-- **Only the look changes.** The physics vehicle, and with it power, weight and gears, stays the one that was loaded. So do the slot's id strings, and what other players see (inferred: nothing in these functions sends anything).
+- **Only the look changes.** The physics vehicle, and with it power, weight and gears, stays the one that was loaded. So do the slot's id strings, and what other players see (observed for a [repainted kart](two-drivers.md#what-the-other-player-sees)).
 - The swapped look survives a drive, the trip to the pit and going out again (observed). The pit shows it too, on the stand.
 - Nothing restores the look by itself. Call the same function with the values from the slot.
 - The local kart has **two sets of models**, one for the outside and one for the cockpit view. Repaint both.
@@ -253,7 +253,7 @@ A script that changes the ids in the slot as well will find its look again whene
 
 ## What not to use
 
-- **`0x72DE0`**, the repaint of other karts, takes the arguments of `0x64380` without the flags. It is made for karts built from [preloaded parts](kart-models.md#building-from-preloaded-models). On the local kart in a test session it returned 0 and changed nothing (observed): it looks up the chassis in the kart's list entry, which is empty until `0x6C170` has preloaded the kart. After that preload, and after filling in the names by hand, it crashed the game (observed). The flags at `0x858`–`0x868` are `0` on the local kart, so it would also load tank, seat, engine, intake and dash a second time (read).
+- **`0x72DE0`**, the repaint of other karts, takes the arguments of `0x64380` without the flags. It is made for karts built from [preloaded parts](kart-models.md#building-from-preloaded-models). On the local kart in a test session it returned 0 and changed nothing (observed): it looks up the chassis in the kart's list entry, which is empty until `0x6C170` has preloaded the kart. After that preload alone it crashed the game (observed), because the bodywork's bumper and sidepod ids are still empty and it builds a path from the failed lookup (read). With `0x6CEA0(bodywork index, 0)` called as well it returned 0 twice, but each call left 5 models on the track that nobody owns (observed). The flags at `0x858`–`0x868` are `0` on the local kart, so it would also load tank, seat, engine, intake and dash a second time (read).
 - **`int` at slot offset `0x8290`**, the waiting reload: with `2`, the game runs `0x64380` with flag 4 from the strings in the slot, the next time the local kart is off the track. It did so in the pit of a test session within 3 seconds and set the field to `0` (observed). But the old models are not freed: the count went from 71 to 94, by the 23 outside models, which stay on the track at their last place, and the cockpit is no longer loaded. Not for the local kart. `1` runs `0x72DE0` and changed nothing (observed). `0x9ECC` is the same for the stand: `2` loads it (`0x64A50`), `1` repaints it (`0x731F0`) (read).
 - **`0x7FC00`, `0x820D0`** (a new or changed entry from the network) and **`0x87260`** (the steps of a connection) read their input from network data. The first two reuse a slot that already has the race number, so they don't change its look.
 
@@ -306,13 +306,14 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, `c_kf
 | `0x8290` = 1, then 2, in the pit | Back to 0 both times; 71 models after 1, 94 after 2, with a new outside set and no cockpit. The old kart, without driver, stayed in the air above the start for the rest of the run |
 | `0x72DE0` | Returned 0, nothing changed; two crashes after a preload (first run only), see above |
 
-Not covered: remote karts and karts of a replay, multiplayer, sounds after a swap (nobody listened), a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
+**On a remote kart** ([simulated](two-clients.md#simulating-other-drivers), later check): `0x737F0`, then `0x64380` with flag `4` gave it another helmet, and in a second try the whole look of `t_kz1`. Screenshots showed both. The slot's id strings stayed. The game stood still for about 1 s, and the kart was gone from the picture until new data came. Another suit paint made no visible difference.
+
+Not covered: karts of a replay, multiplayer, sounds after a swap (nobody listened), a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
 
 ## Unknowns
 
 - Whether engine, tyres and brakes sound right after a swap to another kart. Only a person can hear it.
 - What the shadow looks like once the groups are full. The pictures showed no difference.
-- Whether the same swaps work on a remote kart, and what the network does to them. The functions take any graphics object; use flag 4 there (inferred).
+- Whether a swapped look on a remote kart lasts when that driver changes something or joins again.
 - Whether the cockpit camera and the wheels sit right on a kart whose size differs much from the loaded one: they come from the physics vehicle, not from the look. `t_kz1` on `c_kf1` looked right.
-- Why `0x72DE0` crashed after the preload.
 - A loose file in the game folder overriding a packed one, and a server accepting it, at runtime.

@@ -49,6 +49,7 @@ Details that matter:
 
 - **Step 1:** the server sends its records to a joining client as server message 8. The client only stores them (`0x91430`), so sending that message again does not switch anything by itself.
 - **Step 3:** `0x1482f0` reads the client's session record back. It feeds the visor's drops (`0x1e8c0`), the rain frame of the helmet's visor and suit layer (`0x77340`, engine calls 112 and 115), the replay's weather channel (`0x155090`, on every tick) and the scene on return from a replay (`0xfe110`).
+- **Replays show the switch.** A replay recorded across clear, rain and clear again showed each with its sky, light and wet track, also when seeking back. Own light set with 71 is not recorded: there the replay showed the normal light (observed on `essay`).
 - **Step 4:** `0x1a1b0` does nothing if `0x8F15B4` already holds the conditions. Write `-1` there first to make it read the `.amb` again, for example to undo changes of the light (observed).
 - **Step 4** does not put the sun back: a direction set with engine call 180 stays (observed). `0x8F15B0` (`float`, 0–1) picks among `sky`, `sky2` and `sky3`.
 - **Step 6:** the client follows within about 2 s. For rain that sets in slowly, send rising values; each one sets the whole track to one value, so it wipes out a dry line. Or leave it to the game: world 2 adds 1/108 every 10 s while its conditions are rainy.
@@ -80,7 +81,7 @@ Nothing changes the tyres on a switch. To fit another type while driving (observ
 
 `vehicle` is the `int` at `0x6F8544 + 0x9ED8 × (slot − 1)`; the own slot is at `0x67AD10`. On the stock KF1 the types are `0` soft, `1` medium, `2` wet, and set `8` is the first wet one. A server can limit tyres (`0x67BA3C`, `0x67BA40`, `0x67BA44`); engine call 488 was only tried without limits. More on the record in [setup.md](setup.md).
 
-In the pit, writing `1` to `0x66D150` makes the game load the default setup again, the wet one if the client's record says rain. Tried once without a default setup file: nothing changed, so its effect is not proven.
+In the pit, writing `1` to `0x66D150` makes the game load the default setup again, the wet one if the client's record says rain. With `leftwet` as the default for `wet_testing` (`0x66CF54`), the kart got its wet tyres (type 2, set 8) after a switch to rain, and the dry ones again after the switch back; the flag went back to `0` each time (observed). Without a default setup file nothing changes (observed).
 
 ### Plugins
 
@@ -151,7 +152,7 @@ The sky does not react to light, fog, its material colours or engine call 96, an
 
 The tint is multiplied by the ambient light on each colour channel. Correct for it on every change of the ambient light: a fixed orange tint of 3, 1.8, 1.2 looked purple at an ambient light of 0.23, 0.20, 0.23.
 
-For lamps at night, engine calls 184 and 185 ([lights](effects-and-weather.md#lights-180185)) are the candidates (not tried).
+For lamps at night, load an own `.lgh` with engine call 184 and call 73. They light karts, walls and boards, but **not the road and grass of stock tracks** (observed on four), so keep enough ambient light to drive by. See [Lamps at night](effects-and-weather.md#lamps-at-night).
 
 ## Slow motion and pause
 
@@ -268,13 +269,10 @@ On the test track, with a small driver program on laps of 590 m:
 - Scale 0 for 20 s: nothing moved, and the session went on afterwards.
 - Size of an exhaust particle: +0.00323 per 60 ms normally and with the callback × 0.25; +0.0016 per 120 ms with the whole tick × 0.25.
 
-Not covered: race events, sessions with others, replays of a session with a switch or slow motion, the helmet's rain frames (only read), HDR, mirrors and VR with the sky in the background pass.
+Not covered: race events, sessions with others, replays of a session with slow motion, the helmet's rain frames (only read), HDR, mirrors and VR with the sky in the background pass.
 
 ## Unknowns
 
 - How slow motion with and without lower pitch sounds, and how smooth it looks: needs a person.
-- Whether a replay recorded across a switch shows it. The recorder reads the conditions on every tick, but custom light is not part of them (inferred).
-- Whether lamps (184, 185) light the track well enough for driving at night.
-- Whether `0x66D150` loads the wet default setup when there is one.
-- How ghosts and trainers behave with scaled time. They should follow the session clock (inferred).
+- How a ghost or trainer looks with scaled time. The time a trainer is posed at follows the session clock: over steps of 5 to 6 s it moved on by 0.35, 3.25 and 5.1 s at scale 0, 0.5 and 1 (observed); the picture was not compared.
 - How the crossfade looks while driving, and with skies of different heights.

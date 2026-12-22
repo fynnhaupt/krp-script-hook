@@ -302,7 +302,7 @@ Damage grows in every step, by engine speed only:
 
 A closed throttle has a mixture of almost `0`, so **high revs without throttle wear the motor most**. KF1 at 16,000 RPM: 0.02 % per second at full throttle, 0.13 % per second with the throttle closed. That includes the steps the limiter cuts. Where `x` reaches its cap, damage grows by 500 % per second, so the motor breaks in 0.2 s: at full throttle from `BreakingRPM` on, **with the throttle closed already from 83 % of it**, 16,600 RPM on the KF1 (observed with the throttle closed, see [Damage by speed](#damage-by-speed)).
 
-**Gears** have a damage value too, and break at `1.0`. No code found raises it: it stayed `0` through at least five failed shifts (observed). A script can write `0x241B8`.
+**Gears** have a damage value too, and break at `1.0`. No code of the kart raises it, it is only reset and compared (`0x1cf1b0`, `0x1db110`, `0x1de480`): it stayed `0` through at least five failed shifts (observed). A script can write `0x241B8`.
 
 ## Gearbox
 
@@ -465,7 +465,5 @@ The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood s
 
 ## Unknowns
 
-- The unit of fuel (inferred: litres; the KF1's tank goes from 1 to 9 in steps of 1).
-- Whether anything raises gear damage. No writer was found besides the reset.
-- Whether damage, temperatures or a changed parameter reach other players online, or are checked there.
+- Whether a server checks damage, temperatures or a changed parameter. Engine damage does not [reach other players](two-drivers.md#what-the-other-player-sees) (observed).
 - How a changed limiter, curve or temperature sounds: only a person can hear it.

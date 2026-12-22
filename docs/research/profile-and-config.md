@@ -340,9 +340,17 @@ Both are in the game folder and belong to the installation, so a script should l
 | `[framerate] cap` | `200` | frames per second, 10–1000; any other number means no cap |
 | `[screenshot] format` | `jpeg` | `jpeg`, `jpg`, `tga`, `targa`; global `0x621F84`: `0` TGA, `1` JPEG |
 | `[hrs] width`, `height`, `multisample` | `0` | the size of F10 screenshots; shipped as `3840`, `2160`, `4`. Globals `0x621D0C`, `0x622094`, `0x621A40` |
-| `[display] monitor`, `setup` | `0`, empty | passed to the window's creation |
+| `[display] monitor`, `setup` | `0`, empty | number of the display; path of a file for several monitors, see below |
 | `[input] ffupdateperiod`, `ledsupdateperiod`, `ffspring` | `10`, `30`, `0` | force feedback and LEDs |
 | `[hacks] colormipmaps`, `nopbuffer`, `norendertotexture`, `nopbo`, `nofbo`, `novbo`, `force32ib`, `interleavedvb`, `interleavedvbpadding`, `mapvb` | `0` | workarounds for graphics drivers |
+
+**Several monitors.** The file that `setup` names is read by `0x272b30` (read, not tried):
+
+| Block | Keys |
+| ----- | ---- |
+| `primary` | `screen_distance`, `screen_width`, `screen_height`, `width`, `height` |
+| `global` | `angle_x`, `angle_y` |
+| `monitorN`, from 0, up to 10; the first one without `display` ends the list | `display`, `res_x`, `res_y`, `bpp`, `refresh`, `multisample`, `width`, `height` (default: `screen_width` and `screen_height` of `primary`), `pos_x`, `pos_y`, `shift_x`, `shift_y`, `shift_z`, `angle_x`, `angle_y` |
 
 **Frame cap.** The game stores the cap as whole milliseconds per frame (`1000 / cap`) at `0x622488`, with an on/off flag at `0x621A38`; `WinMain` (`0x1ab6e0`) reads both every frame. Real caps are therefore steps: `200` is 5 ms, and everything above 500 is 1 ms. Without a cap, a frame still takes at least 1 ms.
 
@@ -415,4 +423,4 @@ Not covered: how changed volumes sound (nobody listened), how the aids and input
 ## Unknowns
 
 - What each volume and aid does while driving; a person has to hear or feel it.
-- What `[display] setup` in `core.ini` accepts.
+- How a `[display] setup` file looks in use: it needs several monitors.

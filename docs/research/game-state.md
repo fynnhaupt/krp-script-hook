@@ -89,7 +89,7 @@ A slot index is not a race number, a position or a network id, and it can go to 
 | `0x8594` | `int` | entity id: what the network layer calls the kart, the key for engine calls 857, 858 and 860 (observed: `1` in a test session). Not a vehicle handle, and not the client id of the [player list](#names) |
 | `0x8598` | `int` | handle of the body that stands for a remote kart in physics world 1 (engine calls 529–534, see [vehicle.md](vehicle.md#vehicle-pools)); `0` for the local one |
 | `0x859C` | `int` | name tag (engine calls 205, 207) |
-| `0x85A0` | `int` | on the track, as last reported: for a remote kart by the network (857), for the local kart from `0x85B8` (observed: `1` on the track, `0` in the pit). While a kart in the session is off the track, the client tick has a [box](track-files.md#other-calls) for it (engine call 374) |
+| `0x85A0` | `int` | on the track, as last reported: for a remote kart by the network (857), where it can be `1` without any pose ([observed](two-clients.md#joining-and-leaving)), so test `0x85B8`; for the local kart from `0x85B8` (observed: `1` on the track, `0` in the pit). While a kart in the session is off the track, the client tick has a [box](track-files.md#other-calls) for it (engine call 374) |
 | `0x85A4` | 5,716 bytes | the [live block](#live-block): a copy of the 512 struct |
 | `0x9BF8` | 708 bytes | the [setup record](setup.md#setup-record) in use. For the local kart the first 204 bytes, 51 `int`, are read from the vehicle (489) at each refresh; a remote kart's comes from the network (858). In the pit it was equal to the local setup at `0x66C8A0` (observed) |
 | `0x9EBC` | `int` | handle of the kart in the second vehicle pool, which holds parts and geometry but no physics (engine calls 524–528). Every kart has one, see [vehicle.md](vehicle.md#vehicle-pools) |
@@ -158,7 +158,7 @@ So at engine call 868, where a script switches screens, a slot is usually behind
 | Acceleration at `0x8624` | no | no; of the averages, only the sideways part at `0x9958` in both |
 | Fuel, temperatures, steering torque, wheel loads in newtons, `0x99C8`–`0x9A38` | no | no (observed: fuel, temperatures, torque and the load at `0x86A4` were `0`) |
 
-The remote column was only read in the code. What is packed, and how exactly: [network.md](network.md#what-is-sent-about-a-kart) and [replays.md](replays.md#kart-state).
+The remote column was read in the code, and most of it observed in [two-drivers.md](two-drivers.md#fields-of-a-remote-kart). When no data comes for 800 ms, the whole block is `0` (observed with [simulated drivers](two-clients.md#simulating-other-drivers)). What is packed, and how exactly: [network.md](network.md#what-is-sent-about-a-kart) and [replays.md](replays.md#kart-state).
 
 ### Reading the vehicle directly
 
@@ -262,7 +262,7 @@ The profile (`profile.ini`) is loaded into globals by `0x11b3c0`. The useful one
 | `0x66C82C`, `0x66C830` | `int` | time in the session: in steps of 30 ms, and the same interpolated for the frame. Stand still while paused (observed) |
 | `0x66C8A0` | 708 bytes | the player's [setup record](setup.md#setup-record); its file name at `0x66CB64` |
 
-Rules of the server, copied when joining (all settings: [network.md](network.md#event-settings)): `0x67BA28` damage off, `0x67BA30` realistic weather, `0x67BA34` cockpit view only, `0x67BA38` aids off, `0x67BA3C` limited tyre sets, `0x67BA40` setup restricted (with `0x67BA44` `0` it is fixed, otherwise that holds bits for what may be changed), `0x67BA48` tucking off (`0x91b20` then sends `0` to engine call 508). `0x67BA2C` turns the changing track surface off (inferred: it goes into the same argument of engine call 309 as the server's `[dynamicsurface] disable`). In the test session all were `0` but realistic weather (observed).
+Rules of the server, copied when joining (all settings: [network.md](network.md#event-settings)): `0x67BA28` damage off, `0x67BA2C` changing track surface off (observed on a [dedicated server](dedicated-server.md#runtime-check-2026-12-22-release14)), `0x67BA30` realistic weather, `0x67BA34` cockpit view only, `0x67BA38` aids off, `0x67BA3C` limited tyre sets, `0x67BA40` setup restricted (with `0x67BA44` `0` it is fixed, otherwise that holds bits for what may be changed), `0x67BA48` tucking off (`0x91b20` then sends `0` to engine call 508). In the test session all were `0` but realistic weather (observed).
 
 `0x67BA4C` is the session mode, not a rule: `0` test session, `1` and `2` race event, `3` testing day, `4` challenge. The `connection` screen (`0xc5700`) picks the pit screen by it, see [network.md](network.md#alone-or-online).
 
@@ -307,7 +307,7 @@ The `replay` screen (`0xf6d40`, `0xf7390`) serves saved replays, the instant rep
 
 **When the instant replay ends.** It closes when its position reaches the end of the recording (`0xf7390`). Whether it gets there at normal speed depends on the [pause](#pause):
 
-- The player's key (`SYST_INSTANTREPLAY`, `0x123cd0`) pauses the game first. The recording then stands still, and the replay closes after its 10 s (inferred from the code).
+- The player's key (`SYST_INSTANTREPLAY`, `0x123cd0`) pauses the game first. The recording then stands still, and the replay closes after its 10 s (observed with the same two calls, 834 and `0x11a5d0("replay", 5)`, made by the probe; not with the key itself).
 - Opened by a script without a pause, the recording grows as fast as the replay runs. It stays 10 s behind and never closes by itself; at eight times the speed it caught up and closed (observed, see [replays.md](replays.md#playback)).
 
 In our own check it ran at real time and closed itself at the end (observed; whether the game was paused was not noted). The replay with argument `0` stays open at the end, with speed `0`. Opening it from the track and going back places the kart at its start again, with `RunInit` and `RunStart`, because `mtrack` is entered anew.
@@ -370,11 +370,9 @@ Observed, besides what is marked above:
 - With `b_kz1`, gear, clutch and engine speed followed the driving; `RaceVehicleData` showed gear `2`, then `3`.
 - The nine aids at `0x66DE80` were `1` at the start, their default.
 
-Not covered: remote karts, spectating, a server, saved replays, drivers who leave, challenges, real input devices, and the debug overlay's labels against its picture.
+Not covered: remote karts (see [two-drivers.md](two-drivers.md)), spectating, a server, saved replays, drivers who leave, challenges, real input devices, and the debug overlay's labels against its picture.
 
 ## Unknowns
 
-- Which fields a remote kart fills in practice; the table above comes from the decoder.
-- What a server with the changing track surface turned off looks like at `0x67BA2C` (not run).
 - Whether each control in `0x6F7AA0` reaches its value range with a real wheel and pedals (needs a person).
-- Whether the instant replay opened with the player's key closes after 10 s, as the code says.
+- Whether the instant replay opened with the player's key closes after 10 s; the two calls behind the key do that.

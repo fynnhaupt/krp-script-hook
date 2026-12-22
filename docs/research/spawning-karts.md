@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of decompiled code and disassembly, the game's `.cfg` files, and the [runtime check](#runtime-check-2026-12-22-release14) below. Statements are read from the code unless marked "observed" or "inferred".
+- Source: static analysis of decompiled code and disassembly, the game's `.cfg` files, and the runtime checks [of one kart](#runtime-check-2026-12-22-release14) and [of many karts and slots](#runtime-check-of-many-karts-and-slots-2026-12-22-release14) below. Statements are read from the code unless marked "observed" or "inferred".
 
 A script can put more simulated karts on the track next to the player's: create, place, drive and remove them. The vehicle object, its fields and most engine calls are in [vehicle.md](vehicle.md), worlds and contacts in [physics-worlds.md](physics-worlds.md), the kart slots in [game-state.md](game-state.md). Addresses are RVAs.
 
@@ -75,7 +75,27 @@ With the `c_kf1` files above, all of them except 550, which was not called, retu
 
 - **Pit.** World 1 goes on while the player is in the pit, and so does the kart: with the throttle open it drove on there. It was still on the track, and moving, after the player came back (observed). 484 takes it out of the simulation, 481 brings it back.
 - **The player's own kart** is not affected by creating, driving or removing others (observed).
-- **Several karts.** Eight more at once ran in real time, and the frame rate stayed at 163 per second (observed; it was probably limited by the display).
+- **Several karts.** Up to 10 cost no frame rate, see [How many](#how-many).
+
+### How many
+
+Measured on the test track with `c_kf1` karts 13.5 m apart and no models. The game itself holds the frame at about 6.2 ms (162 per second); "work" is the part of it that isn't waiting. "Load" is the time the physics needs for one second of game time (observed).
+
+| Spawned karts | Frame | Work | Physics per frame | Physics share of the frame | Load |
+| ------------- | ----- | ---- | ----------------- | -------------------------- | ---- |
+| 0 | 6.18 ms | 1.41 ms | 0.21 ms | 3 % | 33 ms |
+| 1 | 6.17 ms | 1.56 ms | 0.36 ms | 6 % | 55 ms |
+| 5 | 6.12 ms | 1.96 ms | 0.85 ms | 14 % | 134 ms |
+| 10 | 6.17 ms | 2.23 ms | 1.33 ms | 22 % | 207 ms |
+| 15 | 11.5 ms | 10.3 ms | 7.85 ms | 68 % | 663 ms |
+| 20 | 6.4–15.1 ms | up to 14.8 ms | up to 12.2 ms | up to 81 % | 435–748 ms |
+| 30 | 60 ms | 60 ms | 59 ms | 97 % | 1,089 ms |
+| 40 | 95 ms | 95 ms | 93 ms | 99 % | 1,664 ms |
+
+- Other games ran on the same machine, so the values from 15 karts up vary a lot from run to run. In a second check, 15 standing karts cost nothing and 20 took 6.25 ms instead of 6.0 ms (observed), so 10 is the careful number.
+- **A load above 1,000 ms hangs the game.** Each long frame then has more game time to catch up than the one before. With 39 karts a frame lasted 5 s and kept growing, until the game had to be ended (observed). For 30 and 40 the check limited the time passed to the client's tick to 50 ms per frame: the game then ran in slow motion, at 0.81 and 0.53 of real time, and recovered when the karts were removed.
+- Driving karts cost more than standing ones: 20 rolling freely took 15.1 ms per frame instead of 10.8 ms. 19 at full throttle, only 2 to 3 m apart, took 11.0 ms instead of 7.3 ms (observed). How much of that is contact between them was not measured.
+- Models come on top: 20 karts with 20 models took 9.6 to 14.4 ms per frame, of which posing them was 0.36 ms (observed).
 
 ### Collisions
 
@@ -114,14 +134,17 @@ A kart slot (`0x6F8540`, 50 × `0x9ED8`) is not needed. A free one can be filled
 | `0x000C` | race number |
 | `0x8590` | `1` |
 | `0x9ED0` | a free index in the recorder's table; `0` belonged to the player |
+| `0x9EBC` | optional: handle of a kart for looks from 524 `(out handle, the nine files)`. Without it the kart is in a replay, but at the middle of the world |
 | `0x0000` | `1`, written last |
 
 The game then refreshed the live block at `0x85A4` from the vehicle by itself, and `RaceTrackPosition` listed the kart with race number, position and place on the lap. It survived a visit to the pit. For names and the other fields see [game-state.md](game-state.md#layout).
 
 Limits:
 
-- The `mtrack` screen of a test session draws only the player's slot. The `mtrackm` screen of a race session (`0x125380`) poses the model at slot offset `0x0198` for every slot in use with a connected, simulated kart, and turns its sounds on. What it does with a slot that has no model there is not tried.
-- Slots also feed the recorder and the timing. Lap times, the replay and online sessions with such a slot are not tried, so in an online session leave the slots alone.
+- The `mtrack` screen of a test session draws only the player's slot. The `mtrackm` screen of a race session (`0x125380`) poses the model at slot offset `0x0198` for every slot in use with a connected, simulated kart, and turns its sounds on. Observed: with a model loaded there the game drew and posed it by itself; a slot without a model did no harm and its kart was invisible.
+- **Recorder: accepts it.** `0x154DD0(out index, name, kart, bodywork, paint, int, intake, its paint, helmet, its paint, suit paint, suit font, race number, string, dash, dash paint)` adds a driver to the recording; write the index to `0x9ED0`, and a kart for looks to `0x9EBC`. The replay of the session and a saved file then showed both karts, the script's under its own name and number and at its recorded places (observed).
+- **Timing: ignores it.** The kart crossed the line several times and got no lap, no `RunLap` and no `RaceLap` (observed). Laps come from the server's entries (read); how to give one is in [result-exports.md](result-exports.md).
+- Online sessions with such a slot are not tried, so leave the slots alone there.
 - At the end of the session the game goes through the slots, see [Cleaning up](#cleaning-up). To take the kart out earlier, clear `0x0000` before 480.
 
 ## Model
@@ -163,7 +186,8 @@ In this order, all observed on the track: stop the per-frame calls, `0x744b0(mod
 
 **The game does not remove a spawned kart at the end of a session.** Game event 44 (`0x962f0`) works in this order, partly seen in a trace: `EventDeinit` (926), `RaceDeinit` (935), then for each slot vehicle, particles, camera set, name tag and model, the vehicle in world 3, sounds and cameras, then the tracks of worlds 3 and 1 (311). 311 does not free vehicles. So:
 
-- Remove everything in `EventDeinit` at the latest. World, vehicles and sounds still exist then.
+- Remove everything in `EventDeinit` at the latest. World, vehicles and sounds still exist then. The whole order, for all that a script may have made, is in the [clean-up checklist](lifetimes.md#clean-up-checklist).
+- A new session within the same event, such as from test to race, keeps the kart and needs no clean-up (observed).
 - A kart left behind is simulated again in the next session, at its old coordinates, even if the new track has no ground there ([lifetimes.md](lifetimes.md#what-goes-stale)).
 - A kart in a [slot](#kart-slot) is a special case. With slot offset `0x0194` at `0` the game leaves the vehicle alone. With `1` it calls 480 for it (observed in the trace), so then leave that to the game. In both cases it also frees the slot's model, camera set and name tag. With these empty, leaving a test session did not crash (observed).
 
@@ -183,11 +207,24 @@ Several test sessions on the test track, alone, with the player in a `c_kf1`, ru
 | Screenshots | kart and driver visible, turning with the simulation; gone after `0x73570`, back after `0x735e0` |
 | Leaving with the kart in a slot, `0x0194` = `0`, then `1` | no crash with either; with `1` the trace showed 480 for the kart, after `EventDeinit` |
 
-Not covered: race sessions, playing online, replays, laps of a spawned kart, damage to it, and other tracks.
+Other players [neither see nor touch](two-drivers.md#what-the-other-player-sees) a spawned kart (observed).
+
+Not covered: damage to a spawned kart.
+
+## Runtime check of many karts and slots (2026-12-22, `release14`)
+
+Method: the same setup, with a library of the check's own that placed the karts and timed the frame, the client's tick and engine call 417 over 3 s for each count. `wglSwapIntervalEXT(0)` did not change the frame time, so the limit is not the display.
+
+| Check | Result |
+| ----- | ------ |
+| 0 to 40 karts | The table in [How many](#how-many). All frees with 480 returned `0`; with 40 removed the frame was back at 6.7 ms |
+| 20 models | The first took 1.84 s to load, the 20th 0.68 s; 23 engine models each; all gone after `0x737f0` |
+| Kart in a slot, driven over the line in a test session and a race | `0x146810` gave 0 laps, no lap callback |
+| The same kart added to the recorder | `SpectateVehicles` had 2 karts; at (0, 0, 0) without `0x9EBC`, with it at the recorded place |
+| `mtrackm` opened from the pit of a test session, slots with and without a model | Both karts drove on, the model was drawn, no crash |
+
+Not covered: karts of a class other than `c_kf1`, and a computer with nothing else running.
 
 ## Unknowns
 
-- Whether the timing, the recorder and the `mtrackm` screen accept a slot filled by hand.
-- What happens online: other players do not get the kart, since only the player's own is sent (inferred).
-- How many karts can run before the game slows down.
 - Only a person can check: how the spawned kart sounds, and how its slipstream feels.

@@ -206,7 +206,7 @@ Plain text without encryption; the password too. Every line ends with `\n`.
 - What `START` asked for stays on for later programs until the feed ends (read).
 - Contacts `1` means between karts, `3` also with walls. `2` gives none: it sets only the flag for walls (814 gave flags `5`; the rest read).
 - A program that sends nothing for 60 s loses its place. Another one got in after about 65 s of asking every 5 s (observed).
-- A packet has at most 1,400 bytes. Each message is built in 1,000 bytes and what doesn't fit is left out, so `CLASSIFICATION` may be cut short with many karts (inferred).
+- A packet has at most 1,400 bytes. Each message is built in 1,000 bytes and what doesn't fit is left out, so `CLASSIFICATION` is cut short with many karts: with 36 that all had a lap it ended in the middle of the 35th, at 1,000 bytes. 36 without a lap needed 399 bytes (observed).
 
 ### Messages
 
@@ -218,7 +218,7 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | ------- | ------ | -------- |
 | `EVENT` | `TESTINGDAY`, `RACE` or `CHALLENGE`; name; track; track length (m); categories and karts, or `OPEN`. A challenge adds its kind, length and tries | test session |
 | `ENTRY` | race number, driver, kart, kart's short name, categories, GUID, extra | yes |
-| `ENTRYREMOVE` | race number | no |
+| `ENTRYREMOVE` | race number; when a driver leaves (`0x131090`) who has no lap in any session. One with a lap stays in the lists, only marked as gone, and no message comes then. It comes later if the driver's laps are cleared: each start of a session removes such drivers (`0x130fb0`; called directly, observed; at a session's start, read). In a race event it stays away as long as the race number is in the list at `0x5724C4` (read) | yes, also on a [dedicated server](dedicated-server.md#live-feed) |
 | `SESSION` | session; state, `--` in a test session and in `WAITING`; minutes or laps | yes |
 | `SESSIONSTATUS` | session; state, **empty** for the two grid editing states | yes |
 | `SESSIONENTRY` | race number | yes |
@@ -231,9 +231,9 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | `LAP` | race number, invalid `0`/`1`, session time at its end, lap time, split 1, split 2, speed | yes |
 | `PENALTY` | race number, index, `TIME` or `POS`, value (s), offence such as `CUTTING` or `JUMPSTART` | `TIME` |
 | `DRIVERSTATUS` | race number; `DNS`, `RET` or `DSQ`. After `DSQ` one more field, the reason, such as `JUMPSTART` or `DIRECTOR` | `DSQ` |
-| `CONTACT` | time, race number 1, race number 2 (`-1`: not a kart), relative speed. Needs contacts on, see below | no |
+| `CONTACT` | time, race number 1, race number 2 (`-1`: not a kart), relative speed. Needs contacts on, see below | yes |
 | `CHALLENGEDATA` | name, kart, short name, GUID, extra, tries and result of a driver | no |
-| `END` | none; the server stops | yes |
+| `END` | none; the server stops, or [the event changes or restarts](dedicated-server.md#live-feed) | yes |
 | `CLASSIFICATION` | session, state, session time, minutes, laps of the leader, laps of the race, then the karts in order; every 2 s as `DATA`, not in `WAITING` | yes |
 | `TRACKPOSITION` | race number, x, y, z (m) for **every** kart on the track, one after the other in one message; none if nobody is on it. Every second as `DATA`. Only with positions on | one kart |
 
@@ -248,7 +248,7 @@ Seen: `2`, `0`, `--` before the first lap; `2`, `52280`, `1`, `--`, `5` for a la
 
 Names of sessions: `WAITING`, `TESTINGDAY`, `PRACTICE n`, `QUALIFY n`, `WARMUP n`, `QUALIFYHEAT a-b`, `SECONDCHANCEHEAT`, `PREFINAL`, `FINAL`. States seen in a race: `GRIDEDITING`, `GRIDEDITINGCOMPLETE`, `PRESTART`, `STARTSEQUENCE`, `INPROGRESS`, `RACEOVER`; `WARMUPLAP`, `ROLLINGSTART` and `COMPLETE` are read. Their numbers are in [sessions.md](sessions.md#session-states).
 
-**Contacts** also need the server's [hit records](physics-worlds.md#hit-records). The game switches them on only at the start of an event, for a feed that has asked for contacts by then (or for the export settings). Later a script must do it: engine call 419 `(2, level)`, which works only while the level is still `0`, and the level into the `int` at `0x41040C`. Without the second step the records are never marked as read, and each is sent again every tick (read). A contact comes about 1 s after the last touch. No `CONTACT` was ever seen: a kart driven into a wall in a test session with level `3` left no hit record (observed), and two karts were not tried.
+**Contacts** also need the server's [hit records](physics-worlds.md#hit-records). The game switches them on only at the start of an event, for a feed that has asked for contacts by then (or for the export settings). Later a script must do it: engine call 419 `(2, level)`, which works only while the level is still `0`, and the level into the `int` at `0x41040C`. Without the second step the records are never marked as read, and each is sent again every tick (read). A contact comes about 1 s after the last touch. Two karts gave a `CONTACT` only when the records were switched on before the second driver joined, see [two-drivers.md](two-drivers.md#contacts-on-the-server) (observed). A kart driven into a wall in a test session with level `3` left no hit record (observed).
 
 `SESSIONSTATUS`, `PENALTY` and `DRIVERSTATUS` come in race events only. If a script turned a test session into a race as in [sessions.md](sessions.md#trying-a-race-alone), the feed gets no new `EVENT`, and its `WEATHER` had zeros, as had the XML file (observed): both use the [server's weather](effects-and-weather.md#where-it-is-kept). For races it is at `0x562FD8`, laid out like the client's at `0x410168`. Filled before the session starts, `WEATHER` was right (observed: `CLEAR`, `20.0`, `33.1`).
 
@@ -385,13 +385,13 @@ A second, independent check followed this file step by step in two more runs. Wh
 
 - **Third run.** In the test session: a feed reader written from the message table, reconnecting, stopping and restarting the feed, a wall hit, own HTML and XML files, seven writers, the remote admin. The first lap had `59577`, `43297`, `13863`, `24923`, `14.0` in the feed's `LAP`, and `RunLap` gave 43,297. Then a race with weather and grid editing on, up to the driver's disqualification through `0x131790` and the end of the server.
 - **Fourth run.** Own messages of 1,300 and 1,450 bytes. The second size blocked the feed with 815 and hung the game with 816.
+- **Fifth run (`essay`).** 35 made-up drivers were added to the server's own list with `0x1309a0`, after raising the number of pit stalls at `0x572888`: without a free stall it returns `3`. Then `CLASSIFICATION` was read without and with a lap for each, and `0x131090` called for one of each kind. Two such removals in a row crashed the game in `MSVCR90` when the drivers were made up only on the server: the client removes them too (`0x14d280`) and doesn't check that it knows them (read). With each driver also added to the client, by `0x1412e0` and `0x1487d0(session, group, race number)`, three removals ran without a crash, and plugins got `RaceRemoveEntry` for each (observed).
 
-Not covered: a second real kart, a dedicated or remote server, practice, qualify and warmup, challenges, groups, contacts between karts, `ENTRYREMOVE`, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
+Not covered: a second real kart, a remote server, warmup, challenges, groups, contacts between karts, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
 
 ## Unknowns
 
 - Everything listed as not covered; it is read from the code only.
-- Whether `CLASSIFICATION` is really cut short with a full grid.
 - Whether contacts between karts reach the feed, and why the wall hit left no hit record in world 2.
-- When `ENTRYREMOVE` is sent offline: the client's own disconnect (`0x2fe460`) didn't cause it within a second (observed).
+- Which action offline leads to `0x131090`, and so to `ENTRYREMOVE`: the client's own disconnect (`0x2fe460`) didn't cause it within a second (observed).
 - How the ghost driver looks in the game's own screens; only its data and the files were checked.
