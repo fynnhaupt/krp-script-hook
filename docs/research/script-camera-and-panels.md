@@ -90,7 +90,7 @@ It doesn't follow a camera replaced in 177: it stayed at the game's own camera (
 | 673 | forward vector, then up vector, 6 `double`s | `0x625850` |
 | 674 | velocity, 3 `double`s. Give your camera's own, or zero for one that stands still: the engine uses it for the Doppler effect | `0x625844` |
 
-With all three replaced, the engine held the new values; without, the game's own came back in the next frame (observed). How it sounds was not checked.
+With all three replaced, the engine held the new values; without, the game's own came back in the next frame (observed). In the [recorded mix](game-sound.md#record-the-mix), with a spawned kart idling and the listener put 3 m beside it, the sound moved between left and right as the listener turned, and its level followed the distance (observed).
 
 ## An own panel on the track
 
@@ -303,7 +303,7 @@ Not covered: with others on track; VR; other karts, tracks and resolutions; a re
 ## Unknowns
 
 - How a panel with the mouse feels while someone drives. A person has to try it.
-- How the picture and the sound fit together with a moved listener. A person has to listen. The volume and reverb were not measured.
+- How natural a moved listener seems together with the picture. Only level and side were measured.
 - What other players' karts look like through an own camera in the cockpit view, and whether the server's order of karts (see [camera.md](camera.md#the-driving-camera)) leaves distant ones too old for a camera far from the own kart. The server does [follow a point](two-drivers.md#what-the-server-knows-about-the-watched-point) that a script sets (observed).
 - The keys in `mtrackm` were read in the code, not tried.
 - VR: whether the headset's picture follows a replaced 177.
