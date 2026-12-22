@@ -13,9 +13,9 @@ All offsets are into the vehicle object of the local kart, which `0x1e90b0(handl
 | Goal | How | Seen at runtime |
 | ---- | --- | --------------- |
 | Read engine speed, gear, temperatures, fuel, damage | Read the [state fields](#state-fields), or engine call 512 with reader `3` (see [Telemetry struct](#telemetry-struct-512)) | yes |
-| Rev limiter, pit limiter, launch control | Write `0x23C20` (`float`, **revolutions per second**), with `0x23C1C` at least `1` | yes: `100` held the motor at 100 rps |
+| Rev limiter, pit limiter, launch control | Write `0x23C20` (`float`, **revolutions per second**), with `0x23C1C` (`int`) at least `1` | yes: `100` held the KF1 at 100 rps. Adding a limiter to a motor without one was not tried |
 | Kill the motor and keep it off | Write `-1` to `0x23DE0`; write `0` there to release it | yes |
-| Start or restart the motor | Write an engine speed above the stall speed to `0x23BE0`, e.g. `60` | yes, also after the fuel ran out or with no starter |
+| Start or restart the motor | Write an engine speed above the stall speed to `0x23BE0`, e.g. `60` | yes, on the KF1, without using its starter; also after a refuel |
 | Change power | Write points of the torque curve through the pointer at `0x23C48`, or the carburettor value `0x23CD0` | yes |
 | Refuel, empty the tank | Write `0x23958` (`double`) | yes |
 | Repair or break the motor | Write `0x23DC8` (`double`, percent) and `0x23DD0` (`int`); both `0` repairs it | breaking yes; repair by hand not tried |
