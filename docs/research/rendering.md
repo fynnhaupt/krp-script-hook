@@ -14,7 +14,7 @@ How the game draws a frame, and where a script can draw into it. Terms and call 
 | Draw 2D under the game's HUD | The same place | 2D after 66 observed |
 | Draw 2D over what the HUD draws, under the widgets of all panels | The plugin callback `Draw` | Read |
 | Draw 2D over a panel's widgets | Event 19 of an own panel, see [ui.md](ui.md#events) | Observed |
-| Draw 2D over everything | Before `SwapBuffers` (`0x1ab100`) | Read |
+| Draw 2D over everything | Before `SwapBuffers`, see [hook-points.md](hook-points.md#overlay-before-the-swap) | Observed |
 | Put a box or ball in the world | Calls 89 and 86, then 91 or 90 to place it, 92 to remove it | Observed |
 | Put text in the world | Calls 204, 205, 206 | Observed |
 | Draw lines, pictures and textured triangles in the world, hidden where they should be | Strip sets, calls 198–203, see [world-drawing.md](world-drawing.md#strips-198203) | Observed |

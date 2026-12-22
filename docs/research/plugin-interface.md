@@ -41,6 +41,10 @@ Then, still in `Plugins_LoadPlugin`:
 
 Plugins are called in load order.
 
+### Loading a plugin later
+
+`Plugins_LoadPlugin` can be called at any time on the main thread, and with a file outside the game's folder: `(path, "plugins", "krp", 6, address of 0x66D200)`. It returned `0`, `g_pluginCount` went up by one, and the plugin got its callbacks from then on, in the pit and in a replay (observed, 5 times). It is told nothing about what came before: no `EventInit`, `RunInit` or `RaceAddEntry` of the running session. The DLL's `Shutdown` came when the game closed.
+
 ## Plugin record (280 bytes)
 
 | Offset | Content |
@@ -144,7 +148,7 @@ The line's position is the `float` at `0x5BC534`, in metres; for a replay from a
 
 ### `SpectateVehicles` and `SpectateCameras`
 
-A plugin that returns `1` after writing an index to `*select` switches the kart or the camera that the replay screen shows (read, the effect was not tried). With any other result the game ignores `*select`.
+A plugin that returns `1` after writing an index to `*select` switches the kart or the camera that the replay screen shows (observed). With any other result the game ignores `*select`.
 
 | Argument | `SpectateVehicles` | `SpectateCameras` |
 | -------- | ------------------ | ----------------- |
@@ -153,7 +157,13 @@ A plugin that returns `1` after writing an index to `*select` switches the kart 
 | `current` | index of the watched kart, `-1` for none | index of the camera |
 | `select` | index to switch to, from `0` | index to switch to, from `0` |
 
-Observed: engine calls 950 and 951 came in a replay with 1 kart and 13 camera names, the first `Auto`. Details: [replays.md](replays.md#spectate-callbacks), and what each camera index means: [camera.md](camera.md#spectatecameras).
+Observed: engine calls 950 and 951 came in a replay with 1 kart and 13 camera names, the first `Auto`. A test plugin then answered once each:
+
+- **Cameras:** answers `1`, `8` and `10` were the camera from then on (`0x56939C`); `99` became `12`, the last one.
+- **Karts:** with a second kart in the list, the answer `1` switched to it and `0` back (`0x5693A4`). `5`, beyond the list, changed nothing. The second kart was a copy of the first kart's slot in memory, so a replay with real opponents was not covered.
+- While no kart was watched (`0x5693A4` set to `-1` by the probe), `SpectateCameras` got only 2 names, `Auto` and `Free-Roam`, and the current camera `1` now meant the second. So look at `count` in every call. The game had set `0x5693A4` back to `0` within 0.3 s.
+
+Answer once and return `0` otherwise, or the player can no longer choose. Details: [replays.md](replays.md#spectate-callbacks), and what each camera index means: [camera.md](camera.md#spectatecameras).
 
 ### `DrawInit`
 
@@ -305,4 +315,4 @@ Runtime check (2026-12-22, `release14`). A test `.dli` with one virtual controll
 ## Unknowns
 
 - Some fields of the callback structs: see the unknowns in [plugin-data.md](plugin-data.md).
-- Whether the replay screen follows a plugin's answer to `SpectateVehicles` and `SpectateCameras`: only read in the code.
+- `SpectateVehicles` in a replay with several real karts: only a copied slot was tried.

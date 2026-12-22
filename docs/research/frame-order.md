@@ -23,7 +23,7 @@ Where in a frame a script should run and draw, and what it sees there. Terms as 
 | Draw in 2D under the HUD | After 66 | Observed on track and in the replay |
 | Draw in 2D over the HUD, on track and in the replay | The plugin callback `Draw`, or 948 | The game's widgets still lie over it |
 | Draw in 2D in the pit and the garage | After 66; the game's panels lie over it (observed). Over them: event 19 of an own panel, see [ui.md](ui.md#events) | `Draw` does not come there |
-| Draw over everything, on every screen | Before `SwapBuffers`: detour `0x1ab100`, or replace its import at `0x383070` | No engine call comes between the widgets and the swap. Not tried |
+| Draw over everything, on every screen | Before `SwapBuffers`: replace its import at `0x383070`, or detour `0x2bc3a0` | No engine call comes between the widgets and the swap. Observed in the menu, pit, track, pause and replay; how to: [hook-points.md](hook-points.md#overlay-before-the-swap) |
 | Play or change a sound | 868 | The sound update follows in the same frame. The game's own kart sounds are set later, while drawing, so they reach that update one frame later (read) |
 | Load textures or make OpenGL objects | Any of these points | The OpenGL context is current at all of them (observed) |
 | Slow work, files, network | A thread of its own that never calls the game | A blocked frame is made up for in one go, see [Long frames](#long-frames) |
@@ -113,7 +113,7 @@ One frame on track at about 6 m/s, forward coordinate in metres. All values come
 
 So a script that blocks for a second makes the kart drive on for a second with the controls it had, and the telemetry arrives in one burst. This was seen in a test session; what a server does to a client that was silent that long was not tried.
 
-Moving or resizing the window by its title bar blocks the main loop in the same way, because Windows runs a loop of its own inside `DispatchMessageA` (inferred: the window procedure `0x1a6d10` does nothing against it).
+Moving the window blocks the main loop in the same way, because Windows runs a loop of its own inside `DispatchMessageA`. Observed in the pit with a move started by a window message (`WM_SYSCOMMAND`, `0xF010`) and ended after 2 s with Enter: no frame for 2,006 ms, and the next one had a frame time of 2,004 ms. The command for resizing (`0xF000`) blocked for 2,006 ms too. The window has a title bar but no border to resize it with (style `0x14C00000`), so a player can only move it. Hooks in the frame, the swap included, get no call in that time; a thread of its own runs on.
 
 ### Loading
 
@@ -146,7 +146,7 @@ After a load the session time jumps by the time it took, by the rule above. A sc
 - **The frame rate stays**: 164 per second in a window shown from the start, 162–163 minimised, 162 restored but not in front (observed, frame cap 200, which a wait in whole ms turns into about 165). In other runs with several games it fell to 62, see [rendering.md](rendering.md#frame-timing).
 - **Keyboard and controllers don't arrive** in the background, see [input.md](input.md).
 - **Fullscreen** (`fullscreen` 1) minimises itself when it loses the focus (`WM_ACTIVATEAPP` in `0x1a6d10`).
-- **The size of the picture is read once**, when the window is made (`0x1a6f70`, into `0x66B9C8` and `0x66BE70`). No later change of the window updates it.
+- **The size of the picture is read once**, when the window is made (`0x1a6f70`, into `0x66B9C8` and `0x66BE70`). No later change of the window updates it: after `SetWindowPos` the picture stays 1280 × 720 and sits at the bottom left; a smaller window cuts it off at the top and right, a larger one is black there (observed). Only a rebuild of the window does, see below.
 
 | Window | Size at `0x66B9C8` | Screenshot (29) |
 | ------ | ------------------ | --------------- |
@@ -155,6 +155,10 @@ After a load the session time jumps by the time it took, by the rule above. A sc
 | **Started minimised** | **0 × 0**, also after it is restored | **The game ends at once**, without `Shutdown` for the plugins; a file of 0 bytes stays behind |
 
 The last row happened four times in four tries. The JPEG library stops at a picture without width or height (`0x2e1710`), and its error function `0x2ce840` calls `exit(1)`, so the normal shutdown never runs (read). A script should check `0x66B9C8` before it sends 29.
+
+**A window that was started minimised stays black after it is restored** (observed in three starts): its client area is 1280 × 720 again, but the viewport stays 0 × 0. An overlay before the swap that sets its own viewport shows, on black. Writing the size into `0x66B9C8` and `0x66BE70` does not help.
+
+To repair it, write `4` into the `int` at `0x66BE58` (how to show the window, `7` after such a start) and `1` into `0x3EF4C4`. At the end of the frame the game makes window, OpenGL context and sound device anew (`0x1aaf60`). Then the picture was complete, with the right viewport and `1280` and `720` at the two addresses (observed twice, in the pit). The window handle at `0x66BE60` changes; what else a rebuild means: [lifetimes.md](lifetimes.md).
 
 ## Runtime check
 
@@ -202,8 +206,6 @@ Not covered:
 
 ## Unknowns
 
-- Whether a hook on `0x1ab100` or on the import of `SwapBuffers` works. It needs a plugin with code of its own: draw a rectangle there and look at it in the menu, on the screen itself, since the screenshot is taken before the swap.
 - What a server and the other players see when a client blocks for seconds, and when the client is dropped.
-- Whether dragging the window blocks the frames as expected. Check: log the frame time at `0x66C828` while someone drags the title bar.
+- Whether dragging the title bar with the mouse blocks just like the move by keyboard messages. A posted mouse move command ended at once, because no button was held.
 - How long the first load after a restart of the PC takes.
-- Whether the interface is still drawn correctly after a window started minimised is restored: its size stays 0.

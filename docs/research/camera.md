@@ -18,7 +18,7 @@ All of this runs on the main thread; engine call 868 in a forwarder is a good mo
 | Put the driving camera anywhere | Replace the matrix of 177 and the value of 176 in a forwarder. Set `0x408860` to `1` first: in the cockpit view the driver has no head and helmet, and the visor's dirt lies over the picture. See [script-camera-and-panels.md](script-camera-and-panels.md#cockpit-or-chase-view) | observed |
 | Show an onboard or trackside camera while driving | Ask engine call 393 for it and use its matrix and field of view in 177 and 176, see [Any camera at any time](#any-camera-at-any-time) | 393's results observed; the combination is derived |
 | Add own onboard cameras | Load an own `cameras.cfg` with engine call 394 | observed |
-| Switch the replay camera | Return `1` from the plugin callback `SpectateCameras`, or write the `int` at `0x56939C` | writing observed; the callback's answer read only |
+| Switch the replay camera | Return `1` from the plugin callback `SpectateCameras`, or write the `int` at `0x56939C` | observed, both |
 | Fly freely in a replay | Set `0x56939C` to the free roam number and write position, angles and field of view, see [Free roam](#replay-cameras) | observed |
 
 There is no free camera while driving. The player has two views there, and no other.
@@ -354,7 +354,7 @@ The game asks the plugins in every replay frame which camera to show (`0x164e80`
 | 3 | current camera, as in the table above |
 | 4 | `int` to fill in |
 
-A plugin that returns `1` after filling in argument 4 switches to that camera (read only). The first plugin that returns `1` wins. The game lowers a number that is too high, but doesn't check for negative ones. This is the way without fixed addresses, and it works for replays only. `SpectateVehicles` (950) does the same for the followed kart.
+A plugin that returns `1` after filling in argument 4 switches to that camera (observed: in a replay with `N` = 9, the answers `1`, `8` and `10` were at `0x56939C` afterwards and `99` became `12`; with `8` the picture showed the camera on the helmet). Answer once: the camera stays, and a plugin that answers in every frame takes the choice from the player. The first plugin that returns `1` wins. The game lowers a number that is too high, but doesn't check for negative ones. This is the way without fixed addresses, and it works for replays only. `SpectateVehicles` (950) does the same for the followed kart (observed, see [plugin-interface.md](plugin-interface.md#spectatevehicles-and-spectatecameras)).
 
 ### Keys
 
@@ -412,5 +412,4 @@ Not covered: how any of it looks, because the window was minimized (for a replac
 
 ## Unknowns
 
-- Whether `SpectateCameras` really switches the camera when a plugin answers. The probe doesn't export it.
 - VR: everything beyond the code.

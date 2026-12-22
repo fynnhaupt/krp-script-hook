@@ -82,7 +82,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
-**Not tried:** drawing over everything before [`SwapBuffers`](frame-order.md#unknowns), most [inline hooks](hook-points.md#unknowns), and a [dedicated server](launch.md#unknowns), which always announces itself.
+**Not tried:** a [dedicated server](launch.md#unknowns), which always announces itself.
 
 ## All files
 
