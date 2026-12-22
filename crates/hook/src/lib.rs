@@ -3,6 +3,7 @@
 mod ansi;
 pub mod config;
 pub mod console;
+pub mod events;
 mod game;
 pub mod guard;
 pub mod host;
@@ -10,6 +11,7 @@ mod keyboard;
 pub mod log;
 mod overlay;
 mod paint;
+mod state;
 mod window;
 
 use std::cell::RefCell;
@@ -91,6 +93,7 @@ fn frame() {
             });
         }
     }
+    events::watch();
     host::frame(elapsed);
 }
 

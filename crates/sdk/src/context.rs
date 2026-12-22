@@ -3,6 +3,10 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 
 use crate::abi::{self, Api, ScriptId, Status, Str};
+use crate::data::{
+    Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
+    TrackPosition, Vec3,
+};
 use crate::{Error, Log, Result};
 
 /// The way to the hook and the game, passed to every function of a [`Script`](crate::Script).
@@ -54,6 +58,107 @@ impl Context {
         self.check(status)
     }
 
+    /// The path of the open screen, such as `pit/time_trial`; `mtrack` and `mtrackm` are the track,
+    /// `replay` is a replay.
+    pub fn screen(&self) -> String {
+        self.text(self.api.screen)
+    }
+
+    /// Whether the game is paused. It can only be while the player [is alone](Self::is_alone).
+    pub fn is_paused(&self) -> bool {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.is_paused)(self.script) }
+    }
+
+    /// Whether the player is in a session that nobody else can join, such as testing.
+    pub fn is_alone(&self) -> bool {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.is_alone)(self.script) }
+    }
+
+    /// All karts, also those in the pit and, in a replay, those in the replay.
+    pub fn karts(&self) -> Vec<Kart> {
+        self.list(self.api.karts)
+    }
+
+    /// The player's kart, unless the player only watches.
+    pub fn player_kart(&self) -> Option<Kart> {
+        self.karts().into_iter().find(|kart| kart.is_player)
+    }
+
+    /// The state of a kart by its race number, if it is on the track.
+    pub fn kart_state(&self, number: i32) -> Option<KartState> {
+        // SAFETY: on the main thread, with a place for the answer.
+        self.ask(|out| unsafe { (self.api.kart_state)(self.script, number, out) })
+    }
+
+    /// The session that runs. There is none in the menus and in a replay file.
+    pub fn session(&self) -> Option<Session> {
+        // SAFETY: as above.
+        self.ask(|out| unsafe { (self.api.session)(self.script, out) })
+    }
+
+    /// The standings of the session, the leader first. Drivers who left stay in them.
+    pub fn standings(&self) -> Vec<Standing> {
+        self.list(self.api.standings)
+    }
+
+    /// The drivers in the event.
+    pub fn drivers(&self) -> Vec<Driver> {
+        self.list(self.api.drivers)
+    }
+
+    /// The laps that a driver has completed in the session, by race number.
+    pub fn laps(&self, number: i32) -> Vec<Lap> {
+        // SAFETY: on the main thread, with room for as many as it says.
+        fill(|out, room| unsafe { (self.api.laps)(self.script, number, out, room) })
+    }
+
+    /// Everybody on the server, spectators and the player too.
+    pub fn players(&self) -> Vec<Player> {
+        self.list(self.api.players)
+    }
+
+    /// The track, while an event or a replay file is open.
+    pub fn track(&self) -> Option<TrackInfo> {
+        // SAFETY: on the main thread, with a place for the answer.
+        self.ask(|out| unsafe { (self.api.track)(self.script, out) })
+    }
+
+    /// The pieces of the track's centre line, in driving direction.
+    pub fn centre_line(&self) -> Vec<Segment> {
+        self.list(self.api.centre_line)
+    }
+
+    /// The highest ground below a point, or up to half a metre above it. Walls and objects don't
+    /// count.
+    pub fn ground(&self, below: Vec3) -> Option<Ground> {
+        // SAFETY: on the main thread, with a place for the answer.
+        self.ask(|out| unsafe { (self.api.ground)(self.script, below, out) })
+    }
+
+    /// Where a point is along the track, if there is ground.
+    pub fn track_position(&self, point: Vec3) -> Option<TrackPosition> {
+        // SAFETY: as above.
+        self.ask(|out| unsafe { (self.api.track_position)(self.script, point, out) })
+    }
+
+    /// The place on the ground of a position along the track, facing in driving direction.
+    pub fn track_pose(&self, position: TrackPosition) -> Option<Pose> {
+        // SAFETY: as above.
+        self.ask(|out| unsafe { (self.api.track_pose)(self.script, position, out) })
+    }
+
+    fn ask<T: Default>(&self, ask: impl FnOnce(*mut T) -> Status) -> Option<T> {
+        let mut out = T::default();
+        (ask(&mut out) == abi::OK).then_some(out)
+    }
+
+    fn list<T: Clone + Default>(&self, list: abi::List<T>) -> Vec<T> {
+        // SAFETY: on the main thread, with room for as many as it says.
+        fill(|out, room| unsafe { list(self.script, out, room) })
+    }
+
     pub(crate) fn check(&self, status: Status) -> Result<()> {
         match status {
             abi::OK => Ok(()),
@@ -74,6 +179,19 @@ impl Context {
             if fits {
                 return String::from_utf8_lossy(&buffer).into_owned();
             }
+        }
+    }
+}
+
+/// Asks for a list, again with more room if it didn't fit.
+fn fill<T: Clone + Default>(list: impl Fn(*mut T, usize) -> usize) -> Vec<T> {
+    let mut items = vec![T::default(); 50];
+    loop {
+        let count = list(items.as_mut_ptr(), items.len());
+        let fits = count <= items.len();
+        items.resize(count, T::default());
+        if fits {
+            return items;
         }
     }
 }

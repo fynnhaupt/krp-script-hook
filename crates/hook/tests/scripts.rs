@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use krp_script_hook::host::{self, Outcome};
 use krp_script_hook::log;
+use krp_script_hook_sdk::{Event, Telemetry};
 
 /// A scripts folder of its own for each test. The host's state is per thread, so tests don't meet
 /// there either; the log is shared, so they use their own script names.
@@ -68,6 +69,24 @@ fn a_script_gets_frames_and_commands() {
     host::stop_all();
     assert_eq!(logged("runner"), ["3 frames", "two words|three", "goodbye"]);
     assert!(host::running().is_empty());
+}
+
+#[test]
+fn events_and_telemetry_reach_every_script() {
+    let game = Game::new("events");
+    game.install("listener", &built("test_script"));
+    game.install("witness", &built("test_script"));
+    host::start_all();
+    host::event(Event::DriverJoined { number: 7 });
+    host::telemetry(&Telemetry {
+        time: 1.5,
+        ..Telemetry::default()
+    });
+    for script in ["listener", "witness"] {
+        let lines = logged(script);
+        let last: Vec<_> = lines.iter().rev().take(2).collect();
+        assert_eq!(last, ["1.50 s", "DriverJoined { number: 7 }"]);
+    }
 }
 
 #[test]

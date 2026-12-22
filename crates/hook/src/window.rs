@@ -128,16 +128,15 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
     }
     match message {
         WM_CHAR => {
-            push(match wparam {
-                8 => Key::Backspace,
-                9 => Key::Tab,
-                13 => Key::Enter,
-                _ => Key::Text(ansi::decode(&[wparam as u8])),
-            });
+            // The console drops control characters: those keys are handled as keys
+            push(Key::Text(ansi::decode(&[wparam as u8])));
             true
         }
         WM_KEYDOWN => {
             match key {
+                VK_RETURN => push(Key::Enter),
+                VK_TAB => push(Key::Tab),
+                VK_BACK => push(Key::Backspace),
                 VK_DELETE => push(Key::Delete),
                 VK_LEFT => push(Key::Left),
                 VK_RIGHT => push(Key::Right),
