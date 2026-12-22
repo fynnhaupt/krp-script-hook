@@ -220,7 +220,9 @@ No field tells the server that somebody watches, but his camera does. Each clien
 
 ### A track without `line.tga`
 
-**A change from a track with `line.tga` to one without crashes the game of everybody who is connected**, once he comes back to the pit of the new track (`0xC0000005` at `0x2a253c`). `0x16d30` frees the strip set of the start lines but keeps its handle at `0x8F1684`; `0x16700` makes the new one only if the picture is there, so the game draws the freed one (read). Seen from `essay` to `ring_kartbahn` and to the test track. The other way is harmless, and so is a change with nobody connected. Of the game's own tracks only `ring_kartbahn` lacks the file.
+**A change from a track with `line.tga` to one without crashes the game of everybody who is connected**, once he comes back to the pit of the new track (`0xC0000005` at `0x2a253c`). `0x16d30` frees the strip set of the start lines but keeps its handle at `0x8F1684`; `0x16700` makes the new one only if the picture is there, so the game draws the freed one (read). Seen from `essay` to `ring_kartbahn` and to the test track. The other way is harmless. Of the game's own tracks only `ring_kartbahn` lacks the file.
+
+**Leaving the server doesn't help**, as the old handle stays in the player's game until it is closed. A guest who was kicked on `essay` joined the same server again on `ring_kartbahn` and crashed at the same place. A fresh game joined `ring_kartbahn` without a crash, and the first game joined `essay` again without one (observed). So the hook refuses the change also with nobody connected. It can't help a player who comes from a track with the file on another server; that he crashes too follows from the above.
 
 ## Simulated drivers
 
@@ -262,7 +264,7 @@ Not covered: two real players (one license allows one guest), so all statements 
 More starts under the same conditions, while the hook's restart was reviewed and corrected. The review brought the two crashes above. Then the camera of a guest was read on `krptest`, `essay`, `genk`, `lonato`, `zuera`, `wackersdorf`, `valvibrata` and `hoddesdon`, with stalls 0 and 3, and the corrected hook was run with one guest:
 
 - It refused to restart while he drove, watched live, or was a spectator, and to go from `essay` to the test track or `ring_kartbahn`, also while he chose his kart after a restart. His game lived on each time. Back in the pit the restart worked, and so did it 2 s after a start of a session.
-- With nobody connected, `essay` to `ring_kartbahn` worked.
+- With nobody connected, `essay` to `ring_kartbahn` worked for the server. A later check found that a player who had been on `essay` then crashes when he joins again, so the hook now refuses this too. With that change the example kicked a guest who watched on `essay`, left out `ring_kartbahn` and went to `genk`, where the same game joined again without a crash.
 - With `pause_session=qualify` it refused the final, and the session went on.
 - A track in a `.pkz` with a `.key` was refused; the same one without it started.
 - The example `server_track_rotation` went through four finals: it waited for a driver who had finished to come to the pit, left out `ring_kartbahn`, found its way in a list that has `essay` twice, and after 40 s kicked a player who watched, then changed the track. His game lived on.

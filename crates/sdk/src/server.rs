@@ -267,9 +267,10 @@ impl Context {
     ///   session begins. In a race, [`disqualify`](Self::disqualify) does that for one driver. Who
     ///   watches can only be asked or [kicked](Self::kick), and a spectator always counts as
     ///   watching.
-    /// - The new track has no file `line.tga`, the current one has, and somebody is connected. Of
-    ///   the game's own tracks, only `ring_kartbahn` has none. This never passes while players are
-    ///   there, so choose another track.
+    /// - The new track has no file `line.tga` and the current one has. Of the game's own tracks,
+    ///   only `ring_kartbahn` has none. This never passes, also with nobody connected: whoever was
+    ///   on the current track would crash when he joins again. Choose another track, or start the
+    ///   server on this one.
     ///
     /// Also refused are a track that the server doesn't have, and one with a licence (a file
     /// `<id>.key`), unless it is the current one: with a licence for another server, the server
@@ -277,7 +278,9 @@ impl Context {
     ///
     /// Some things the server can't know. Who drives out or begins to watch in the very same moment
     /// still crashes, so don't restart as soon as nobody does. So does a driver who watches with
-    /// the free camera right where the pit screen looks from.
+    /// the free camera right where the pit screen looks from. And on a track without `line.tga`,
+    /// a player crashes who joins after he was on a track with one elsewhere, such as on another
+    /// server, and hasn't closed his game since.
     pub fn restart_event(&mut self, plan: &EventPlan) -> Result<()> {
         fn pointer<T>(part: &Option<T>) -> *const T {
             part.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)

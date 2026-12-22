@@ -20,8 +20,7 @@ pub const GUID_SIZE: usize = 9;
 const CLIENTS: usize = 0x9A26A0;
 const CLIENT_SIZE: usize = 4568;
 const CLIENT_COUNT: usize = 0x9A22A0;
-/// The states of a connection; before the first it is about to be dropped
-const CONNECTED: i32 = 2;
+/// The state of a connection in the session; before it the player is still loading
 const IN_SESSION: i32 = 4;
 
 /// Where the game's pit screen looks from, seen from the middle of the player's own stall: ahead
@@ -85,11 +84,6 @@ fn clients() -> impl Iterator<Item = Client<'static>> {
         // runs and not while a script or the hook does.
         Client(unsafe { std::slice::from_raw_parts(place as *const u8, CLIENT_SIZE) })
     })
-}
-
-/// Whether somebody is connected, also while loading or while choosing a kart after a restart.
-pub fn is_anybody_connected() -> bool {
-    clients().any(|client| client.state() >= CONNECTED)
 }
 
 /// An entry as it lies in the server's memory.

@@ -8,6 +8,9 @@
 //! doesn't have is an error when the script starts. One that can't follow the current track is
 //! left out, see `Context::restart_event`.
 //!
+//! The whole change has to happen before the final starts again. So leave `raceover_length` in
+//! `server.ini` at its 3 minutes or more: with 1, a watcher can be kicked and the track still stay.
+//!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example server_track_rotation`,
 //! and copy `target\release\examples\server_track_rotation.dll` to
 //! `scripts\server_track_rotation\server_track_rotation.dll` in the server's folder, the one with
@@ -23,8 +26,7 @@ use krp_script_hook_sdk::{Error, Result, SessionKind, SessionState, server_scrip
 const EMPTY: f32 = 5.0;
 /// Time between two requests to go to the pit, in seconds
 const REMIND: f32 = 20.0;
-/// How long a player may watch after the last kart has left the track, in seconds. With `EMPTY` it
-/// is less than the minute that `raceover_length` allows at least, after which the final starts again.
+/// How long a player may watch after the last kart has left the track, in seconds
 const WATCH: f32 = 40.0;
 
 /// A change of the track that is due.

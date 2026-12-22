@@ -218,7 +218,6 @@ fn change(settings: &mut Settings, track: Option<&Installed>, weather: Option<&E
 fn check_change(
     now: Option<&Installed>,
     next: &Installed,
-    is_anybody_connected: bool,
     has: impl Fn(&Installed, &str) -> bool,
 ) -> Result<(), String> {
     /// The picture for the lines at the start
@@ -233,11 +232,12 @@ fn check_change(
             "the track {id:?} has a licence, which may not fit this server"
         ));
     }
-    // Without the new picture, a player's game goes on with the one that it has freed
-    if is_anybody_connected && !has(next, LINE) && now.is_none_or(|now| has(now, LINE)) {
+    // Without the new picture, a player's game goes on with the one that it has freed. Leaving the
+    // server doesn't help, so it doesn't matter whether somebody is connected now.
+    if !has(next, LINE) && now.is_none_or(|now| has(now, LINE)) {
         return Err(format!(
             "the track {id:?} has no {LINE} and the current one has: this would crash the game of \
-             everybody who is connected"
+             everybody who has been on the current one, even if he joins again later"
         ));
     }
     Ok(())
@@ -258,7 +258,7 @@ pub fn restart(track: Option<&Track>, weather: Option<&EventWeather>) -> Result<
     if let Some(track) = track {
         let now: Text<96> = text(&settings[TRACK..TRACK + NAME_SIZE]);
         let now = list.iter().find(|found| is_same(&found.track.id, &now));
-        check_change(now, track, players::is_anybody_connected(), has)?;
+        check_change(now, track, has)?;
     }
     players::check_restart()?;
     change(&mut settings, track, weather);
@@ -325,16 +325,13 @@ mod tests {
             "paid" => file == "line.tga" || file == "paid.key",
             _ => false,
         };
-        let check = |now, next, is_anybody_connected| {
-            check_change(Some(now), next, is_anybody_connected, has)
-        };
-        assert!(check(&essay, &ring, true).unwrap_err().contains("line.tga"));
-        assert!(check(&essay, &ring, false).is_ok());
-        assert!(check(&ring, &essay, true).is_ok());
-        assert!(check(&ring, &ring, true).is_ok());
-        assert!(check(&ring, &paid, false).unwrap_err().contains("licence"));
+        let check = |now, next| check_change(Some(now), next, has);
+        assert!(check(&essay, &ring).unwrap_err().contains("line.tga"));
+        assert!(check(&ring, &essay).is_ok());
+        assert!(check(&ring, &ring).is_ok());
+        assert!(check(&ring, &paid).unwrap_err().contains("licence"));
         // It runs already, so it fits
-        assert!(check(&paid, &paid, true).is_ok());
+        assert!(check(&paid, &paid).is_ok());
     }
 
     #[test]
