@@ -16,7 +16,7 @@ A script can show its own object in the world with three engine calls (observed)
 2. `91(handle, x, y, z)` puts it at a position, or `90(handle, matrix)` at a position with a rotation.
 3. `92(handle)` removes it.
 
-The engine draws every loaded model in every frame until it is freed; nothing has to be called per frame. The object is only a picture: karts drive through it (read: placing a model touches only the model).
+The engine draws every loaded model in every frame until it is freed; nothing has to be called per frame. The object is only a picture and has no collision (inferred: placing a model touches only the model).
 
 - The path may be absolute, so a script can ship its own `.edf` (observed). A relative path is first looked up in the archives (`misc\objs\cone.edf`, observed).
 - The files are simple enough to write: an `.edf`, `.hrc`, `.anm` and `.pnt` written from the layouts below were loaded and drawn correctly (observed).
@@ -77,11 +77,13 @@ A material:
 | -----: | ---- | ------- |
 | `0` | `int` | Always 0 in `.edf` files |
 | `4` | 3 `float` | Colour in ambient light |
-| `16` | 3 `float` | Colour in direct light. The same as the first, except in 8 shadow models |
+| `16` | 3 `float` | Colour in direct light. The same as the first, except in 8 materials of six shadow models (`*_s.edf`) |
 | `28` | 4 `int` | 0 |
 | `44` | `int` | Texture number from 1; 0 for none |
-| `48` | `int` | Draw order: parts with a lower number are drawn first (`0x2ad980`); equal ones from far to near. 0 almost everywhere, 1 for the horizon and tyre shadows, 4–12 for the lights of a dash |
-| `52` | `int` | 0 |
+| `48` | `int` | Second texture number. Drawing an `.edf` ignores it; only `.map` uses it (`0x2ada70`). 0 almost everywhere; in dashes the lit picture (`RPMLIGHT_on`) where the first is the unlit one |
+| `52` | `int` | 0. Third texture number, also only for `.map` |
+
+Parts are drawn in this order (`0x2b0ad0`, `0x2ad9b0`): solid ones, grouped by texture; those with a yes or no alpha (texture flag `0x1`); then see-through ones (flag `0x2`) from far to near.
 
 ### Object
 
@@ -92,12 +94,12 @@ An object is a node in a tree: a mesh, a bone or just a place to attach somethin
 | Name | `name[100]`. Compared without regard to case |
 | Flags | `int`, see below |
 | Local matrix | 16 `float`, relative to the parent |
-| Second matrix | 16 `float`. For a bone, the inverse of its world matrix in the rest pose; zero for meshes |
+| Second matrix | 16 `float`. For a bone, the inverse of its world matrix at rest; zero for meshes |
 | Parent | `int`, object number from 1; 0 for none |
 | Children | List of object numbers **from 0** |
 | Parts | List of 6 `int`: 0, material (from 0), first triangle, triangle count, first vertex, vertex count. A part is one draw call |
 | Vertex range | `int` vertex count, `int` first vertex |
-| Skin | Only with flag `0x2000`: 124 bytes per vertex: position (3 `float`), normal (3), tangent (4), `int` bone count, 10 `int` object numbers, 10 `float` weights |
+| Skin | Only with flag `0x2000`: 124 bytes per vertex: position (3 `float`), normal (3), tangent (4), `int` bone count (1 to 4 in the shipped ones), 10 `int` object numbers from 0, 10 `float` weights that add up to 1. Position and normal are in the model's space at rest, not in the object's |
 | Vertex clips | Only with flag `0x10000`: list of clips. A clip: `int` frame count *f*; positions (*f* × vertices × 3 `float`), normals (the same), tangents (× 4), then *f* key times from 0 to 1 |
 | Bounds | 6 `float`, in the object's own space |
 
@@ -133,7 +135,7 @@ A **pixel block** is an `int` size of what follows, `int` format, `int` 0, and r
 | 2, 3 | One channel, 1 byte |
 | 4, 5 | Cube of 6 faces, RGBA or RGB |
 
-The main texture is always format 0 in the shipped files; the others occur in the shine maps and fonts.
+In the shipped files, main textures, bump maps and paints have format 0, reflection and highlight maps and fonts 2, cubes 5. 1, 3 and 4 don't occur.
 
 Texture flags. The loader adds some by name (`0x2825e0`):
 
@@ -160,9 +162,10 @@ The maps are textures without flags. The reflection and highlight maps have an e
 
 ### How textures are loaded
 
+- A texture is loaded only if a material's first texture number names it. The loader renumbers just the first material it finds for a texture, and only by the first scene. When writing an `.edf`, use every texture in the first scene, and in exactly one material each; the shipped files never make this matter.
 - Two textures with the same name, size and keys share one copy, also between models, unless they are mirrors, live screens or `W_` textures.
 - The graphics settings can halve large textures (`0x283660`).
-- Textures are compressed to DXT with mipmaps, and the result is kept in the user's `cache\` folder (magic `CFL\0`, writer `0x2b8f30`).
+- With the texture setting `0x9770A0` at 4, and if the graphics card can, textures are compressed to DXT, and the result is kept in the user's `cache\` folder (magic `CFL\0`, writer `0x2b8f30`).
 
 ## `.hrc`: levels of detail
 
@@ -174,9 +177,9 @@ A text file, one block per level:
 | `level%d/name` | Named scene in it; without it the first scene |
 | `level%d/switch` | From which measure on this level is used; 0 for level 0 |
 
-All shipped ones have three levels, with switches such as 0/5/10 or 0/30/60. Objects of the higher levels are matched to those of level 0 by name and take over their movements, so calls only ever deal with level 0.
+All shipped ones have three levels, with switches such as 0/5/10 or 0/30/60. Objects of the higher levels are matched to those of level 0 by name and take over their movements, so calls only ever deal with level 0. If the `.edf` of a level is missing, the load still returns 0 and that level shows nothing (observed: returned 0).
 
-For each view, `0x2ac5e0` computes `measure = tan(field of view / 2) × distance / radius × q1 × q2`, where both `q` come from the graphics settings (`2 × (2 × setting + 0.5)`; `0x9770B0` is one setting). The last level whose switch is below the measure is drawn. A model is not drawn at all when the measure is above 400, its bounds are outside the view, or its alpha is below 0.004. With a field of view of 65° and `q` of 1, a 1 m cone (radius 0.5 m) disappears at about 310 m (derived).
+For each view, `0x2ac5e0` computes `measure = tan(field of view / 2) × distance / radius × q1 × q2`, where both `q` come from the graphics settings (`2 × (2 × setting + 0.5)`; `0x9770B0` is one setting). The last level whose switch is below the measure is drawn. A model is not drawn at all when the measure is above 400, its bounds are outside the view, or its alpha is below 0.004. With a field of view of 65° and `q` of 1, a model of 0.5 m radius disappears at about 310 m (computed).
 
 ## `.anm`: animations
 
@@ -270,11 +273,13 @@ Argument types: `i` integer, `p` pointer, `f` `double`. All return 0 when it wor
 | 94, 95 | `0x2918c0`, `0x291900` | `(i model, i view)` | Never in this view; only in this view. 0 ends it |
 | 96 | `0x291940` | `(i model, f alpha)` | Fades the whole model |
 | 97 | `0x297f30` | `(i model)` | Lets it receive shadows as the track does (inferred). The game calls it for the pit stalls |
-| 153 | `0x28f740` | `(p out, p path)` | Reads a model into memory without showing it |
+| 153 | `0x28f740` | `(p out, p path)` | Reads an `.edf` or `.hrc` into memory without showing it. Refuses `.map` |
 | 154 | `0x28f480` | `(p out, p path, p scene)` | The same with a named scene |
 | 155 | `0x28fcf0` | `(i preload)` | Frees it |
-| 156 | `0x29eb60` | `(p out, i preload)` | Model from a preloaded one |
+| 156 | `0x29eb60` | `(p out, i preload)` | Model from a preloaded one. It stays when the preloaded one is freed (observed) |
 | 157 | `0x29ec10` | `(p out, i preload, i parent model, p object name)` | The same, attached |
+
+The engine dispatcher passes one more integer to 153, 154, 156 and 157, which the functions ignore.
 
 **The matrix of 87 and 89 must not be 0**: the game crashes (observed). It is the shape's place inside the model; pass a unit matrix.
 
@@ -288,13 +293,26 @@ An attached model follows the object's world matrix, so its own position doesn't
 | 121 | `0x294a90` | `(i model, i object, i hide)` | Hides an object and its children |
 | 122 | `0x294af0` | `(i model, i object, f x, f y, f z)` | Turns it about its own axes, in degrees, first x, then y, then z, on top of its pose. +90 about y turns its front from +z to +x |
 | 123 | `0x294ba0` | `(i model, i object, f x, f y, f z)` | Moves it by this much, in its parent's space |
-| 124 | `0x29ef50` | `(i model, i object, p out 64 bytes)` | World matrix, with animation and parents worked out at once |
+| 124 | `0x29ef50` | `(i model, i object, p out 64 bytes)` | World matrix, with animation and parents worked out at once, but **without bone chains** (observed): for an arm it gives the pose before it reaches for its target |
 | 125 | `0x294c50` | `(i model, i object, p a, p b)` | Overrides the world matrix `w` with `a × inverse(b) × w` |
 | 126 | `0x294d30` | `(i model, i object)` | Ends it |
 | 127 | `0x294db0` | `(i model, i object, i layer 1..3, i frame)` | Frame of a texture layer for this object only (inferred) |
-| 137 | `0x298670` | `(i model, p out, p name, p offset, p or 0, p start object, p end object)` | Adds a chain of bones that reaches for a target, such as the driver's arms |
-| 138 | `0x2987d0` | `(i model, i chain, i type, p, p, p or 0, f)` | Its target |
-| 140 | `0x2988d0` | `(i model, i object, 6 f)` | Limits of a bone's rotation |
+| 137 | `0x298670` | `(i model, p out chain, p tip object, p tip offset, p axis or 0, p first object, p last object)` | Adds a bone chain, see below |
+| 138 | `0x2987d0` | `(i model, i chain, i type, p point, p direction, p pole or 0, f 0..1)` | Its target, see below |
+| 139 | `0x2989c0` | `(i model, i chain)` | For debugging: adds coloured sectors that show the limits set with 140. The game never calls it |
+| 140 | `0x2988d0` | `(i model, i object, f x min, f x max, f y min, f y max, f z min, f z max)` | Limits a bone's rotation in a chain, in **degrees** (observed). The game never calls it |
+
+A **bone chain** turns the objects from the first one up through its parents to the last one, so that the tip (a point at an offset in the tip object's space) reaches a target. The game uses it for the steering rods (`SROD_L`, one object, tip `(0, -0.32, 0)`; observed) and the driver's limbs (inferred). The target is set again every frame. `point` and `direction` must not be 0, whatever the type:
+
+| Type | Target (`0x298de0`) |
+| ---: | ------ |
+| 0 | Off. The game sends it too |
+| 1 | The point |
+| 2 | On the line through the point along the direction, as far as the chain reaches |
+| 3 | On the plane through the point with the direction as its normal |
+| 4 | As 3, but only while the tip is behind the plane |
+
+`pole` turns the chain about its own line, so that its `axis` points that way; the last number weakens it (0 fully, 1 not at all).
 
 ### Animation
 
@@ -306,8 +324,8 @@ An attached model follows the object's world matrix, so its own position doesn't
 | 132 | `0x2953e0` | `(i model, i clip)` | Switches it off |
 | 133 | `0x295440` | `(i model, i clip, f 0..1)` | Position. The engine doesn't advance it: set it every frame |
 | 134 | `0x2954f0` | `(i model, i clip, f)` | Weight against other clips of the model. Starts at 0, but a single clip shows without it (observed) |
-| 135 | `0x295560` | `(i model, i clip, i layer)` | Clips of a higher layer come first, those below fill what weight is left |
-| 136 | `0x295640` | `(i model, i layer, f)` | Weight of a layer |
+| 135 | `0x295560` | `(i model, i clip, i layer)` | Layer of a clip, from 0. Clips of a higher layer come first, those below fill what weight is left |
+| 136 | `0x295640` | `(i model, i layer, f)` | Weight of a layer; starts at 1. **Crashes without an earlier 135** (observed), and accepts one layer too many, writing past the end |
 | 119 | `0x297d60` | `(i model, i clip from 0, f 0..1)` | Position in a vertex clip, for all objects |
 | 128 | `0x294e40` | `(i model, i object, i clip from 0, f 0..1)` | The same for one object |
 | 159 | `0x28f750` | `(p out, p path)` | Reads a `.anm` into memory |
@@ -322,17 +340,17 @@ An attached model follows the object's world matrix, so its own position doesn't
 | 98 | `0x2957d0` | `(i model, i frame)` | Shows this frame of all textures; 0 is the main picture |
 | 112 | `0x2958a0` | `(i model, i texture, i frame)` | The same for one: the flags of the marshals |
 | 113 | `0x295910` | `(i model, i texture, f red, f green, f blue)` | Light of its own, 0 for none. The lit starting lights get 3.0 |
-| 114 | `0x2959f0` | `(i model, i texture, f, f)` | Not known |
+| 114 | `0x2959f0` | `(i model, i texture, f u, f v)` | Shifts the texture (`0x2762e0`). The game moves textures of the kart with it every frame |
 | 115, 117 | `0x297a50`, `0x297ba0` | `(i model, i texture, i layer, i frame)`; without the texture for all | Frame of a layer |
 | 116, 118 | `0x297af0`, `0x297c40` | the same with 3 `f` in place of the frame | Colour of a layer |
 | 158 | `0x291300` | `(i model, p paints)` | Changes the paint of a loaded model |
 | 152 | `0x282b20` | `(p out 100 bytes, p path)` | Name of a paint |
 
-The next ones work only on textures with flag `0x40`; on others they return 1 (observed). x and y count from the top left. Colours are `0xAABBGGRR`.
+The next ones work only on textures with flag `0x40`. On others they return 1, **but 111 crashes the game** (both observed). 101, 104 and 111 don't check for a negative x or y. x and y count from the top left. Colours are `0xAABBGGRR`.
 
 | Id | Function | Arguments | Purpose |
 | -: | -------- | --------- | ------- |
-| 100 | `0x295b20` | `(i model, i texture, p path, i column width, p out picture)` | Adds a `.tga` or `.spr` to draw with. Pictures count **from 0**. A column width splits it into columns, such as the letters of a font |
+| 100 | `0x295b20` | `(i model, i texture, p path, i column width, p out picture)` | Adds a `.tga`, `.bmp`, `.jpg`, `.dds` or `.spr` to draw with. Pictures count **from 0**. A column width splits it into columns, such as the letters of a font |
 | 110 | `0x297880` | `(i model, i texture, i colour)` | Fills it |
 | 105 | `0x2966f0` | `(i model, i texture, i x, i y, i picture, i column, i blend)` | Draws a picture over what is there. `blend` 0 takes only pixels with alpha from 128 |
 | 102, 103 | `0x295ee0`, `0x296230` | the same | Draws it over the texture's original pixels; 103 writes the alpha too |
@@ -343,13 +361,24 @@ The next ones work only on textures with flag `0x40`; on others they return 1 (o
 
 ### For the track's model
 
-141–147 draw skid marks, rubber and the like onto the track, 148 loads a `.scr` (`(i track model, p path, p folder for *)`), 149 sets the wind (`(i track model, f, f)`), 150 places many small objects such as tyre walls (`(i model, i count, p records of 24 bytes)`), and 151 changes tyre layers. Their arguments were taken from the dispatcher and not followed further.
+The first argument is the track model's handle (150 takes any model).
+
+| Id | Function | Arguments | Purpose |
+| -: | -------- | --------- | ------- |
+| 141 | `0x29b7c0` | from the dispatcher only | Creates an overlay of cells on the track |
+| 142, 143 | `0x29de90`, `0x29e050` | `(i, p cells, p changes)` (names inferred) | Sends the state of the cells for its two layers, such as rubber and water (inferred) |
+| 144, 145 | `0x29e210`, `0x29e2f0` | the same pattern as 141 and 142 | The marbles beside the line (`effects\marbles`) |
+| 146, 147 | `0x29e3f0`, `0x29e460` | not followed | A further overlay |
+| 148 | `0x29f040` | `(i, p path, p folder for *)` | Loads a `.scr` |
+| 149 | `0x29a750` | `(i, f, f)` | Wind for the flags |
+| 150 | `0x29e7a0` | `(i model, i count, p records of 24 bytes)` | Places many small objects such as tyre walls: position, then 3 `float` of rotation (inferred) |
+| 151 | `0x29e920` | `(i, f field of view, p camera matrix, f near, f far, f, f red, f green, f blue)` | Camera and light of the `SCREEN_LIVE` textures (field of view, near and far inferred). The game sends 5, a matrix, 0.1, 1000, 15, 0.5, 0.5, 0.6 every frame (observed) |
 
 ## Engine calls 376–391
 
 These are not vehicle parts but two kinds of moving dots.
 
-**376–385: particles.** The game module uses them for smoke, exhaust, dust, sand, sparks and water. The engine calls 188–194 draw what these compute.
+**376–385: particles.** The game module uses them for smoke, exhaust, dust, sand, sparks and water, fetches them with 383 and hands them to the engine calls 191–194 for drawing.
 
 | Id | Function | Arguments | Purpose |
 | -: | -------- | --------- | ------- |
@@ -360,10 +389,10 @@ These are not vehicle parts but two kinds of moving dots.
 | 380 | `0x198400` | `(i system, i source, p position, p direction, f radius)` | Places it, as a disc of this radius; a position pointer of 0 pauses it |
 | 381 | `0x198600` | `(i system, i source, f number per second, f strength)` | Up to 1; a weaker one makes smaller particles that live shorter |
 | 382 | `0x1986c0` | `(i system, i source, p velocity, f spread in degrees)` | How the particles leave |
-| 383 | `0x198830` | `(i system, p out count, p buffer, i maximum)` | Copies the living particles, 36 bytes each |
+| 383 | `0x198830` | `(i system, p out count, p buffer, i maximum)` | Copies the living particles, 36 bytes each, the position first. The game sends a maximum of 1000 (observed) |
 | 384, 385 | `0x198a20`, `0x198c30` | `(p settings, p out)`, `(i system, p out)` | A checksum of the settings (inferred) |
 
-The settings begin with `int` maximum number, `float` life, gravity, friction, start size, end size, `int` number of colour keys.
+The settings have 204 bytes: `int` maximum number; `float` life, gravity, friction, start size, end size; `int` number of colour keys; five pairs of `float` time and value each for red (`+28`), green (`+68`) and blue (`+108`); `int` number of alpha keys (`+148`); five pairs for alpha (`+152`); 3 `float` (`+192`; the game passes 1).
 
 **386–391: water drops on a windscreen.** 386 (`0x1a4d70`) reads a file with the magic `WSS\0`: a list of surfaces (`name[100]`, list of triangles with 9 `float` each), and wipers from a text file (`ref_mesh`, `wiper%d/pos`, `angle_min`, `angle_max`, `direction`, `offset`, `length`). 387 updates, 388 clears, 389 draws, 390 hides, 391 frees. The game module never calls them and no archive contains such a file, so Kart Racing Pro doesn't use them.
 
@@ -374,7 +403,7 @@ The settings begin with `int` maximum number, `float` life, gravity, friction, s
 | `0x975990` | Pointer to the model table: `int` count, then 16 bytes per model: `int` handle, 4 unused, pointer to the model. Sorted by handle |
 | `0x1c0910` | Lookup in such a table: `(table, handle)`, returns the pointer or 0 |
 | `0x8F15A4` | Handle of the track's model |
-| `0x8F15B8`, `0x8F15BC` | Number of pit stalls; their handles |
+| `0x8F15B8`, `0x8F15BC` | Number of pit stalls; their handles, one after the other (all looked at were 0 on the test track) |
 | `0x8F28C8`, `0x8F28D0` | Number of `.lyt` objects; pointer to their handles |
 
 A model has 6,416 bytes:
@@ -389,8 +418,10 @@ A model has 6,416 bytes:
 | 348 | Bounds, 6 `float` |
 | 460, 472 | Centre and radius |
 | 488, 492 | Level of detail drawn last, number of levels |
-| 536, 544 | Number of textures, pointer to records of 72 bytes: `+0` texture, `+16` frame, `+32` own light (3 `float`) |
+| 536, 544 | Number of textures, pointer to records of 72 bytes: `+0` texture, `+16` frame, `+32` own light (3 `float`), `+44` 1 after call 114, `+48` its u and v |
 | 552, 560 | Number of clips, pointer to records of 152 bytes: `+0` name, `+100` frames, `+128` mode, `+132` position, `+140` weight, `+144` layer |
+| 568 | Number of animation layers, 0 until call 135 |
+| 604, 608 | Number of bone chains, pointer to records of 456 bytes: `+0` type, `+4` point, `+60` tip object, `+160` tip offset, `+172` first and `+272` last object |
 | 616 | Alpha |
 | 6400, 6404 | Views of calls 94 and 95 |
 
@@ -398,7 +429,7 @@ With one kart in a test session on the test track, the game had 71 models of its
 
 ## Runtime check
 
-Runtime check (2026-12-22, `release14`), with the probe on the test track, the kart standing at (-95.7, 0, -30) facing +x. Three sessions; the calls were sent with the probe's `engine` command and the result was looked at in screenshots.
+Runtime check (2026-12-22, `release14`), with the probe on the test track, the kart standing at (-95.7, 0, -30) facing +x. The calls were sent with the probe's `engine` command. The first table comes from three sessions with screenshots; the second from two later sessions by another checker with the window minimized, so only from return values, memory and traces.
 
 | Tried | Observed |
 | ----- | -------- |
@@ -416,14 +447,25 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, the k
 | An own `.edf` (two objects, a texture with an extra frame, a named scene), `.pnt`, `.anm` and `.hrc`, by absolute path | Drawn with the expected shape, colours, frame and paint. The lid turned and rose as the clip says, blended between two frames. 158 changed the paint later |
 | The own `.hrc` with a switch at 20, at 36 m and 96 m | Level 0 and level 1 (measure 14 and 38, computed from field of view 65 and radius 1.6). A shipped one with 0/5/10 went from 0 to 2 |
 
-Not covered: more than one view (mirrors, replay), models with a skin or vertex clips written by hand, call 97's effect (it returned 0 and set its flag; no shadow fell there), layers, bone chains, particles, and what happens to a script's models when the session ends or another track loads.
+| Tried again or new | Observed |
+| ------------------ | -------- |
+| 81, 91, 124 on the cone; 82 with an unknown scene; 92 twice | As above; the second 92 returned 1 |
+| 153 with the own `.edf`, 156, then 155 on the preload | New model, which stayed. A second 155 returned 1 |
+| 159 and 161 with the own `.anm`, 133 with 0.55 | The lid stood at y 1.55, turned by 49.5° towards -x. 134 with 0.1 changed nothing |
+| 114 with 0.25, 0.5 | Stored in the texture's record. The shift itself was not looked at |
+| 94 and 95 with view 1 | Stored at 6400 and 6404 |
+| `.hrc` whose second level is missing | Returned 0; the game went on with that level selected |
+| Chain `SROD_L` of the kart: matrix in memory against its target | The rod pointed at the target, 5 mm short |
+| 140 on `SROD_L` with ±60, then ±180 | The rod's local rotation stopped at exactly 60° about x and z; then it was free again. 124 gave the same matrix all the time |
+| 111 on a texture without `W_`; 136 on a model without 135 | Both crashed the game |
+| Traces while driving | The game sends 114, 127, 138, 142, 143, 145, 147, 151 and 380–383 all the time, and never 139 or 140 |
+
+Not covered: more than one view (mirrors, replay), models with a skin or vertex clips written by hand, call 97's effect (it returned 0 and set its flag; no shadow fell there), texture layers, chain types 2 to 4, particles beyond the traces, and what happens to a script's models when the session ends or another track loads.
 
 ## Unknowns
 
-- What call 114 sets, and the last `int` of a kind 2 texture.
+- The last `int` of a kind 2 texture.
 - The difference between the modes 1 to 5 of call 131.
-- The types of a bone chain's target (138), and the unit of the limits (140).
-- The arguments of the track calls 141–151 in detail.
+- The arguments of the track calls 141–147 in detail, and the float after near and far in 151.
 - Whether the game frees a script's models at the end of a session. Until that is known, free them before it ends, and don't trust old handles afterwards.
 - The exact meaning of the values in `.grv`.
-- Whether the picture looks right to a person in motion; only still screenshots were looked at.
