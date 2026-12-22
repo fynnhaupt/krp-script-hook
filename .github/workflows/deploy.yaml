@@ -2,7 +2,7 @@ name: Deploy
 
 # On every push to main:
 # - releases every package whose version has no tag yet (after a release PR is merged):
-#   the hook with krp_script_hook.dlo attached; the SDK is also published to crates.io if its version is not there yet
+#   the hook with krp_script_hook.dlo attached, the server hook with krp-server.zip (launcher and DLL); the SDK is also published to crates.io if its version is not there yet
 # - opens or updates the release PR (chore/prepare-releases) while change files wait in .changeset/
 #
 # Publishing to crates.io uses trusted publishing (OIDC), configured on crates.io
@@ -22,42 +22,60 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-hook:
+  build-dlls:
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
 
     outputs:
-      release: ${{ steps.hook.outputs.release }}
+      hook: ${{ steps.versions.outputs.hook }}
+      server: ${{ steps.versions.outputs.server }}
 
     steps:
       - uses: actions/checkout@v7
-      - id: hook
-        name: Check whether the hook version is released
+      - id: versions
+        name: Check which versions are not released
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/hook/Cargo.toml | head -n 1)
-          if [ -n "$(git ls-remote --tags origin "refs/tags/krp-script-hook/v$version")" ]; then
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.hook.outputs.release == 'true'
+          check() {
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "crates/$1/Cargo.toml" | head -n 1)
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$2/v$version")" ]; then
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          check hook krp-script-hook
+          check server krp-script-hook-server
+      - if: steps.versions.outputs.hook == 'true' || steps.versions.outputs.server == 'true'
         uses: dtolnay/rust-toolchain@stable
-      - if: steps.hook.outputs.release == 'true'
+      - if: steps.versions.outputs.hook == 'true'
         # The game loads plugins that end in .dlo
         run: |
           cargo build --release -p krp-script-hook
           cp target/release/krp_script_hook.dll krp_script_hook.dlo
-      - if: steps.hook.outputs.release == 'true'
+      - if: steps.versions.outputs.hook == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: krp-script-hook-dlo
           path: krp_script_hook.dlo
           if-no-files-found: error
+      - if: steps.versions.outputs.server == 'true'
+        run: |
+          cargo build --release -p krp-script-hook-server
+          mkdir krp-server
+          cp target/release/{krp-server.exe,krp_server_hook.dll} LICENSE krp-server
+          cd krp-server
+          7z a ../krp-server.zip krp-server.exe krp_server_hook.dll LICENSE
+      - if: steps.versions.outputs.server == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: krp-server-zip
+          path: krp-server.zip
+          if-no-files-found: error
 
   knope-deploy:
-    needs: build-hook
+    needs: build-dlls
     runs-on: ubuntu-latest
     environment: Deploy
 
@@ -78,10 +96,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - if: needs.build-hook.outputs.release == 'true'
+      - if: needs.build-dlls.outputs.hook == 'true'
         uses: actions/download-artifact@v8.0.2
         with:
           name: krp-script-hook-dlo
+          path: artifacts
+      - if: needs.build-dlls.outputs.server == 'true'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: krp-server-zip
           path: artifacts
       - run: knope release
         env:

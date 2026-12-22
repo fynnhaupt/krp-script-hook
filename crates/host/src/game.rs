@@ -6,16 +6,18 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_NT_HEADERS64,
+    FlushInstructionCache, IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_NT_HEADERS64,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
     GetModuleHandleW,
 };
-use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
+};
 use windows_sys::Win32::System::SystemServices::{IMAGE_DOS_HEADER, IMAGE_IMPORT_DESCRIPTOR};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 pub const VERSION: &str = "release14";
 /// The time stamp in the header of `release14`, which needs no address of the game's own.
@@ -46,9 +48,15 @@ fn headers() -> &'static IMAGE_NT_HEADERS64 {
     }
 }
 
+/// Whether the header is that of the version whose addresses the hook knows. Works before the game
+/// has run and its code is readable.
+pub fn has_known_header() -> bool {
+    headers().FileHeader.TimeDateStamp == TIME_STAMP
+}
+
 /// Whether this is the version whose addresses the hook knows.
 pub fn is_known() -> bool {
-    if headers().FileHeader.TimeDateStamp != TIME_STAMP {
+    if !has_known_header() {
         return false;
     }
     // SAFETY: the time stamp fits, so the function is there. It returns a static string.
@@ -61,7 +69,7 @@ pub fn is_known() -> bool {
 }
 
 /// The place where `kart.exe` keeps the address of a function it imports.
-fn import(library: &str, function: &str) -> Option<*mut usize> {
+pub fn import(library: &str, function: &str) -> Option<*mut usize> {
     let base = base();
     let table = headers().OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
     let mut descriptor = (base + table.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
@@ -94,17 +102,21 @@ fn import(library: &str, function: &str) -> Option<*mut usize> {
 }
 
 /// A pointer of the game's that the hook replaced with a function of its own.
-struct Replaced {
+pub struct Replaced {
     place: *mut usize,
     own: usize,
 }
+
+// SAFETY: the place is in the game's memory, which every thread can reach.
+unsafe impl Send for Replaced {}
 
 impl Replaced {
     /// Returns what the pointer held.
     ///
     /// # Safety
-    /// Must run on the main thread. `place` must hold a function that fits `own`.
-    unsafe fn new(place: *mut usize, own: usize) -> (Self, usize) {
+    /// Must run on the main thread, or before the game has run at all. `place` must hold a function
+    /// that fits `own`.
+    pub unsafe fn new(place: *mut usize, own: usize) -> (Self, usize) {
         // SAFETY: guaranteed by the caller.
         let before = unsafe { place.read() };
         // SAFETY: as above.
@@ -117,7 +129,7 @@ impl Replaced {
     ///
     /// # Safety
     /// Must run on the main thread.
-    unsafe fn restore(self, before: usize) {
+    pub unsafe fn restore(self, before: usize) {
         // SAFETY: `new` got a valid place.
         unsafe {
             if self.place.read() == self.own {
@@ -141,6 +153,61 @@ pub fn stay_loaded() {
     }
 }
 
+/// Leads a function of the game to one of the hook's, and returns the address at which the original
+/// can still be called. Fails, and changes nothing, if the function doesn't start with these
+/// bytes: then this is another version, or somebody else has changed it.
+///
+/// # Safety
+/// Must run on the main thread. The bytes must be at least 14, be whole instructions and work at
+/// any address, and `to` must fit the function.
+pub unsafe fn detour(function: usize, start: &[u8], to: usize) -> Result<usize, String> {
+    /// `jmp [rip]`, followed by the address
+    const JUMP: [u8; 6] = [0xFF, 0x25, 0, 0, 0, 0];
+    const NOP: u8 = 0x90;
+    let jump = |to: usize| [&JUMP[..], &to.to_le_bytes()[..]].concat();
+
+    let place = function as *mut u8;
+    // SAFETY: guaranteed by the caller.
+    let found = unsafe { std::slice::from_raw_parts(place, start.len()) };
+    if found != start {
+        return Err(format!(
+            "the function at {function:#x} starts with {found:02x?}"
+        ));
+    }
+    let original = [start, &jump(function + start.len())].concat();
+    let mut patch = jump(to);
+    patch.resize(start.len(), NOP);
+    let mut protection = 0;
+    // SAFETY: the new memory has room for the original's start and the jump, and the caller
+    // answers for the function, which nothing runs meanwhile.
+    unsafe {
+        let copy = VirtualAlloc(
+            std::ptr::null(),
+            original.len(),
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_EXECUTE_READWRITE,
+        )
+        .cast::<u8>();
+        if copy.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        copy.copy_from_nonoverlapping(original.as_ptr(), original.len());
+        if VirtualProtect(
+            place.cast(),
+            patch.len(),
+            PAGE_EXECUTE_READWRITE,
+            &mut protection,
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        place.copy_from_nonoverlapping(patch.as_ptr(), patch.len());
+        VirtualProtect(place.cast(), patch.len(), protection, &mut protection);
+        FlushInstructionCache(GetCurrentProcess(), place.cast(), patch.len());
+        Ok(copy as usize)
+    }
+}
+
 /// # Safety
 /// `place` must be a pointer in the game that may hold `value`.
 unsafe fn write_pointer(place: *mut usize, value: usize) {
@@ -154,44 +221,12 @@ unsafe fn write_pointer(place: *mut usize, value: usize) {
     }
 }
 
-type SwapBuffers = unsafe extern "system" fn(HDC) -> c_int;
-
-static SWAP_BEFORE: AtomicUsize = AtomicUsize::new(0);
 /// What the engine dispatcher pointer held; the trampoline goes on there.
 static ENGINE_BEFORE: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
-    static SWAP: Cell<Option<Replaced>> = const { Cell::new(None) };
     static DISPATCH: Cell<Option<Replaced>> = const { Cell::new(None) };
-    static ON_SWAP: Cell<fn(HDC)> = const { Cell::new(|_| {}) };
     static ON_ENGINE_CALL: Cell<fn(&mut EngineCall) -> bool> = const { Cell::new(|_| false) };
-}
-
-/// Calls a function before the finished picture is shown. Finds its place by name, so it works
-/// with every version of the game.
-///
-/// # Safety
-/// Must run on the main thread of the game.
-pub unsafe fn hook_swap(on_swap: fn(HDC)) -> bool {
-    let Some(place) = import("GDI32.dll", "SwapBuffers") else {
-        return false;
-    };
-    ON_SWAP.set(on_swap);
-    // SAFETY: the place holds `SwapBuffers`, which `swap` stands in for.
-    let (replaced, before) = unsafe { Replaced::new(place, swap as *const () as usize) };
-    SWAP_BEFORE.store(before, Relaxed);
-    SWAP.set(Some(replaced));
-    true
-}
-
-unsafe extern "system" fn swap(dc: HDC) -> c_int {
-    ON_SWAP.get()(dc);
-    // SAFETY: `hook_swap` stored what was there before. Nothing can call this earlier, as the
-    // game's main thread, which is the one that swaps, is in `hook_swap` until then.
-    unsafe {
-        let before: SwapBuffers = std::mem::transmute(SWAP_BEFORE.load(Relaxed));
-        before(dc)
-    }
 }
 
 /// Shows every engine call to a function, which may change its arguments or answer it: then it
@@ -226,18 +261,14 @@ pub unsafe fn engine() -> unsafe extern "C" fn(c_int, ...) -> c_int {
     unsafe { std::mem::transmute(base() + ENGINE_DISPATCHER) }
 }
 
-/// Takes all hooks out.
+/// Takes the hook of the engine calls out.
 ///
 /// # Safety
 /// Must run on the main thread of the game.
 pub unsafe fn unhook() {
-    ON_SWAP.set(|_| {});
     ON_ENGINE_CALL.set(|_| false);
     // SAFETY: guaranteed by the caller.
     unsafe {
-        if let Some(swap) = SWAP.take() {
-            swap.restore(SWAP_BEFORE.load(Relaxed));
-        }
         if let Some(dispatch) = DISPATCH.take() {
             dispatch.restore(ENGINE_BEFORE.load(Relaxed));
         }
@@ -361,4 +392,53 @@ pub unsafe fn read<T: Copy>(rva: usize) -> T {
 pub unsafe fn write<T: Copy>(rva: usize, value: T) {
     // SAFETY: guaranteed by the caller.
     unsafe { ((base() + rva) as *mut T).write_unaligned(value) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Add = unsafe extern "C" fn(u32) -> u32;
+
+    /// `lea eax, [rcx + 7]`, fourteen times `nop`, `ret`
+    fn add_seven() -> (usize, Vec<u8>) {
+        let start = [&[0x8D, 0x41, 7][..], &[0x90; 14]].concat();
+        let code = [&start[..], &[0xC3]].concat();
+        // SAFETY: the new memory has room for the code.
+        let place = unsafe {
+            let flags = MEM_COMMIT | MEM_RESERVE;
+            let place = VirtualAlloc(std::ptr::null(), 64, flags, PAGE_EXECUTE_READWRITE);
+            place.cast::<u8>().copy_from(code.as_ptr(), code.len());
+            place as usize
+        };
+        (place, start)
+    }
+
+    unsafe extern "C" fn own(value: u32) -> u32 {
+        value * 100
+    }
+
+    fn call(address: usize, value: u32) -> u32 {
+        // SAFETY: the tests pass addresses of such functions.
+        unsafe { std::mem::transmute::<usize, Add>(address)(value) }
+    }
+
+    #[test]
+    fn a_detour_leads_to_the_own_function_and_keeps_the_original() {
+        let (function, start) = add_seven();
+        // SAFETY: the start is that of the function, and `own` fits it.
+        let original = unsafe { detour(function, &start, own as *const () as usize) }.unwrap();
+        assert_eq!(call(function, 3), 300);
+        assert_eq!(call(original, 3), 10);
+    }
+
+    #[test]
+    fn a_detour_refuses_a_function_it_does_not_know() {
+        let (function, mut start) = add_seven();
+        start[2] = 8;
+        // SAFETY: as above, but for the start, which is checked.
+        let refused = unsafe { detour(function, &start, own as *const () as usize) };
+        assert!(refused.is_err());
+        assert_eq!(call(function, 3), 10);
+    }
 }

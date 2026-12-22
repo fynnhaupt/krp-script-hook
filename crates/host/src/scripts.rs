@@ -1,0 +1,452 @@
+//! Loads the scripts and calls them. What the two kinds of script don't have in common comes with
+//! a [`Kind`].
+//!
+//! The state belongs to the main thread. It is never borrowed while a script runs: a script calls
+//! back into it, and a crash inside would leave it borrowed for good.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::{CStr, c_char, c_void};
+use std::fs;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+use krp_script_hook_sdk::abi::{self, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
+use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::System::LibraryLoader::{
+    AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
+};
+
+use crate::{guard, log};
+
+/// A kind of script: for players or for a server.
+pub struct Kind {
+    /// The version of the interface that the hook has for it
+    pub version: abi::Version,
+    /// The name of the function that such a script exports
+    pub entry: &'static CStr,
+    /// The hook's functions, which a script gets when it starts: a static of the `Api` of its kind
+    pub api: *const c_void,
+    /// What a user updates if a script needs a newer version of the interface
+    pub product: &'static str,
+    /// The entry of the other kind, and what such a script is
+    pub other: (&'static CStr, &'static str),
+    /// Frees what a script owned
+    pub forget: fn(ScriptId),
+}
+
+// SAFETY: `api` leads to a static that never changes.
+unsafe impl Sync for Kind {}
+
+pub struct Script {
+    pub name: String,
+    pub folder: PathBuf,
+    descriptor: Descriptor,
+    state: *mut c_void,
+    last_error: String,
+}
+
+#[derive(Default)]
+pub struct Host {
+    kind: Option<&'static Kind>,
+    scripts_folder: PathBuf,
+    scripts: BTreeMap<ScriptId, Script>,
+    /// How many calls into scripts are on the stack
+    calls: u32,
+    /// Tell all scripts what happened while one was called
+    events: Vec<Box<dyn FnOnce()>>,
+}
+
+impl Host {
+    pub fn script(&self, id: ScriptId) -> Option<&Script> {
+        self.scripts.get(&id)
+    }
+
+    fn kind(&self) -> &'static Kind {
+        self.kind.expect("scripts are started after `init`")
+    }
+}
+
+thread_local! {
+    static HOST: RefCell<Host> = RefCell::default();
+}
+
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+pub fn with<R>(run: impl FnOnce(&mut Host) -> R) -> R {
+    HOST.with_borrow_mut(run)
+}
+
+/// Sets where the scripts are, and of which kind.
+pub fn init(scripts_folder: &Path, kind: &'static Kind) {
+    with(|host| {
+        host.scripts_folder = scripts_folder.to_owned();
+        host.kind = Some(kind);
+    });
+}
+
+/// The names of the folders in the scripts folder.
+fn installed() -> Vec<String> {
+    let folder = with(|host| host.scripts_folder.clone());
+    let Ok(entries) = fs::read_dir(&folder) else {
+        return vec![];
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// The names of the scripts that run.
+pub fn running() -> Vec<String> {
+    with(|host| {
+        host.scripts
+            .values()
+            .map(|script| script.name.clone())
+            .collect()
+    })
+}
+
+pub fn start_all() {
+    for name in installed() {
+        if let Err(error) = start(&name) {
+            log::error(error);
+        }
+    }
+}
+
+/// Starts a script from the scripts folder.
+fn start(name: &str) -> Result<(), String> {
+    let id = NEXT_ID.fetch_add(1, Relaxed);
+    log::set_name(id, name);
+    let (folder, descriptor) = load(name)?;
+    with(|host| {
+        host.scripts.insert(
+            id,
+            Script {
+                name: name.to_owned(),
+                folder,
+                descriptor,
+                state: std::ptr::null_mut(),
+                last_error: String::new(),
+            },
+        );
+    });
+    let api = with(|host| host.kind().api).cast();
+    let mut state = std::ptr::null_mut();
+    // SAFETY: the script gets the hook's own functions and a place for its state.
+    let result = counted(|| guard::call(|| unsafe { (descriptor.load)(api, id, &mut state) }));
+    if result == Ok(abi::OK) {
+        with(|host| {
+            if let Some(script) = host.scripts.get_mut(&id) {
+                script.state = state;
+            }
+        });
+        log::info(format!("started {name}"));
+        return Ok(());
+    }
+    remove(id);
+    // The script has logged the reason, unless it is a fault
+    let reason = match result {
+        Err(fault) => format!(": {fault}"),
+        Ok(_) => String::new(),
+    };
+    Err(format!("{name} did not start{reason}"))
+}
+
+/// Loads a script's DLL.
+fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
+    let folder = with(|host| host.scripts_folder.join(name));
+    let dll = folder.join(format!("{name}.dll"));
+    if !dll.is_file() {
+        return Err(format!(
+            "{name} is no script: scripts\\{name}\\{name}.dll is missing"
+        ));
+    }
+
+    // DLLs that the script brings along
+    let wide_folder = wide(&folder);
+    let wide_dll = wide(&dll);
+    // SAFETY: both paths end with a zero.
+    let module = guard::call(|| unsafe {
+        AddDllDirectory(wide_folder.as_ptr());
+        LoadLibraryExW(
+            wide_dll.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        )
+    })
+    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
+    if module.is_null() {
+        // SAFETY: always safe to call.
+        let error = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
+        return Err(format!("{name} can't be loaded: {error}"));
+    }
+    let kind = with(|host| host.kind());
+    // SAFETY: the module stays loaded, and the name ends with a zero.
+    let export = |entry: &CStr| unsafe { GetProcAddress(module, entry.as_ptr().cast()) };
+    let Some(entry) = export(kind.entry) else {
+        let (other, what) = kind.other;
+        return Err(match export(other) {
+            Some(_) => format!("{name} is {what}"),
+            None => format!("{name} is not a script: it doesn't use the SDK's macro"),
+        });
+    };
+    // SAFETY: a function of this name has this signature. The kinds differ only in where `api` leads.
+    let entry: Entry = unsafe { std::mem::transmute(entry) };
+    // SAFETY: the version is the first field in every version of the interface, and the rest is
+    // only read if it fits.
+    let descriptor = guard::call(|| unsafe {
+        let descriptor = entry();
+        let version = descriptor.cast::<abi::Version>().read();
+        if kind.version.runs(version) {
+            Ok(descriptor.read())
+        } else {
+            Err(version)
+        }
+    })
+    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
+    match descriptor {
+        Ok(descriptor) => Ok((folder, descriptor)),
+        Err(version) => {
+            let hook = kind.version;
+            let advice = if (version.major, version.minor) > (hook.major, hook.minor) {
+                format!("update {}", kind.product)
+            } else {
+                "the script needs a new build".to_owned()
+            };
+            Err(format!(
+                "{name} was built for version {}.{} of the interface, {} has {}.{}: {advice}",
+                version.major, version.minor, kind.product, hook.major, hook.minor
+            ))
+        }
+    }
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+pub fn stop_all() {
+    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    for id in ids {
+        if call_with(id, Call::Unload, std::ptr::null()) {
+            let name = remove(id);
+            log::info(format!("stopped {name}"));
+        }
+    }
+}
+
+/// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
+/// would crash the game otherwise.
+fn remove(id: ScriptId) -> String {
+    // First of all, so that a crash further down doesn't leave a crashed script running
+    let script = with(|host| host.scripts.remove(&id));
+    with(|host| host.kind().forget)(id);
+    script.map(|script| script.name).unwrap_or_default()
+}
+
+/// Counts a call into a script while it runs. The call must come back even if the script crashes.
+fn counted<R>(call: impl FnOnce() -> R) -> R {
+    with(|host| host.calls += 1);
+    let result = call();
+    with(|host| host.calls -= 1);
+    result
+}
+
+/// Calls a script with the data that belongs to the kind.
+pub fn call<T>(id: ScriptId, kind: Call, data: &T) {
+    call_with(id, kind, (&raw const *data).cast());
+}
+
+/// Calls a script; `false` if it crashed and is gone.
+fn call_with(id: ScriptId, kind: Call, data: *const c_void) -> bool {
+    let Some((call, state)) = with(|host| {
+        let script = host.scripts.get(&id)?;
+        Some((script.descriptor.call, script.state))
+    }) else {
+        return false;
+    };
+    // SAFETY: the state is the script's own, and callers pass the data that fits the kind.
+    let result = counted(|| guard::call(|| unsafe { call(state, kind as u32, data) }));
+    let reason = match result {
+        Ok(abi::PANICKED) => "a panic".to_owned(),
+        Err(fault) => fault.to_string(),
+        Ok(_) => return true,
+    };
+    let name = remove(id);
+    log::error(format!("{name} is switched off after {reason}"));
+    false
+}
+
+pub fn call_all<T>(kind: Call, data: &T) {
+    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    for id in ids {
+        call(id, kind, data);
+    }
+}
+
+/// Calls every script once.
+pub fn frame(elapsed: f32) {
+    for tell in with(|host| std::mem::take(&mut host.events)) {
+        tell();
+    }
+    call_all(Call::Frame, &abi::Frame { elapsed });
+}
+
+pub fn has_scripts() -> bool {
+    with(|host| !host.scripts.is_empty())
+}
+
+/// Tells every script what happened, with the `Event` of the kind of script that runs here. If
+/// a script made it happen, which it did in a call that is still running, this waits for the next
+/// frame: a script can't be called twice at a time.
+pub fn event<E: 'static>(event: E) {
+    let tell = move || call_all(Call::Event, &event);
+    if is_calling() || with(|host| !host.events.is_empty()) {
+        with(|host| host.events.push(Box::new(tell)));
+    } else {
+        tell();
+    }
+}
+
+/// Whether a script is being called right now.
+pub fn is_calling() -> bool {
+    with(|host| host.calls > 0)
+}
+
+/// Runs a function of the interface for a script. A panic must not leave it: it would end the
+/// game.
+pub fn answer(id: ScriptId, run: impl FnOnce(&mut Host) -> Result<(), (Status, String)>) -> Status {
+    if !guard::has_stack() {
+        return abi::FAILED;
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        with(|host| {
+            let (status, error) = match run(host) {
+                Ok(()) => return abi::OK,
+                Err(error) => error,
+            };
+            if let Some(script) = host.scripts.get_mut(&id) {
+                script.last_error = error;
+            }
+            status
+        })
+    }));
+    result.unwrap_or(abi::FAILED)
+}
+
+/// Copies a text of a script into its buffer.
+///
+/// # Safety
+/// The buffer must have room for `size` bytes.
+pub unsafe fn copy(
+    id: ScriptId,
+    buffer: *mut c_char,
+    size: usize,
+    text: impl FnOnce(&Script) -> String,
+) -> usize {
+    if !guard::has_stack() {
+        return 0;
+    }
+    let text = with(|host| host.scripts.get(&id).map(text)).unwrap_or_default();
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), buffer.cast(), text.len().min(size));
+    }
+    text.len()
+}
+
+/// # Safety
+/// A script must pass a valid text.
+pub unsafe extern "C" fn api_log(id: ScriptId, level: u32, text: Str) {
+    if !guard::has_stack() {
+        return;
+    }
+    let level = match level {
+        0 => Level::Info,
+        1 => Level::Warning,
+        _ => Level::Error,
+    };
+    // SAFETY: the script passes a valid text. It is copied before the log is locked.
+    let text = unsafe { text.read() };
+    log::write_as(id, level, &text);
+}
+
+/// # Safety
+/// A script must pass a buffer of this size.
+pub unsafe extern "C" fn api_last_error(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: the script passes a buffer of this size.
+    unsafe { copy(id, buffer, size, |script| script.last_error.clone()) }
+}
+
+/// # Safety
+/// A script must pass a buffer of this size.
+pub unsafe extern "C" fn api_name(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: as above.
+    unsafe { copy(id, buffer, size, |script| script.name.clone()) }
+}
+
+/// # Safety
+/// A script must pass a buffer of this size.
+pub unsafe extern "C" fn api_folder(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: as above.
+    unsafe {
+        copy(id, buffer, size, |script| {
+            script.folder.display().to_string()
+        })
+    }
+}
+
+/// Answers a question about the game. A panic must not leave it: it would end the game.
+pub fn ask<R>(empty: R, question: impl FnOnce() -> R) -> R {
+    if !guard::has_stack() {
+        return empty;
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(question)).unwrap_or(empty)
+}
+
+/// # Safety
+/// `out` must be a place for a `T`.
+pub unsafe fn give<T>(out: *mut T, question: impl FnOnce() -> Option<T>) -> Status {
+    match ask(None, question) {
+        Some(answer) => {
+            // SAFETY: guaranteed by the caller.
+            unsafe { out.write(answer) };
+            abi::OK
+        }
+        None => abi::NOTHING,
+    }
+}
+
+/// # Safety
+/// `out` must have room for `room` things.
+pub unsafe fn give_list<T>(out: *mut T, room: usize, question: impl FnOnce() -> Vec<T>) -> usize {
+    let items = ask(vec![], question);
+    let count = items.len();
+    for (index, item) in items.into_iter().take(room).enumerate() {
+        // SAFETY: guaranteed by the caller.
+        unsafe { out.add(index).write(item) };
+    }
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_script_makes_happen_waits_for_the_next_frame() {
+        let waiting = || with(|host| host.events.len());
+        counted(|| event(1));
+        // Keeps its place behind the one that waits
+        event(2);
+        assert_eq!(waiting(), 2);
+        frame(0.01);
+        assert_eq!(waiting(), 0);
+    }
+}

@@ -56,15 +56,28 @@ pub fn encode(text: &str) -> CString {
 pub fn path(path: &Path) -> Option<CString> {
     let exact = |path: &str| Some(encode(path)).filter(|name| decode(name.as_bytes()) == path);
     let name = path.to_string_lossy();
-    exact(&name).or_else(|| {
-        let long: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let mut short = vec![0_u16; 1024];
-        // SAFETY: the name ends with a zero, and the buffer has the size given.
-        let size = unsafe {
-            GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) as usize
-        };
-        exact(&String::from_utf16_lossy(short.get(..size)?)).filter(|_| size > 0)
-    })
+    exact(&name).or_else(|| exact(&short(path)?))
+}
+
+/// A path that has only ASCII, if need be by the short name that Windows may know for it.
+pub fn plain_path(path: &Path) -> Option<String> {
+    let name = path.to_string_lossy().into_owned();
+    if name.is_ascii() {
+        return Some(name);
+    }
+    short(path).filter(|name| name.is_ascii())
+}
+
+/// The path with short names, as far as Windows has them. None if there is no such file.
+fn short(path: &Path) -> Option<String> {
+    let long: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0_u16; 1024];
+    // SAFETY: the name ends with a zero, and the buffer has the size given.
+    let size = unsafe {
+        GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) as usize
+    };
+    let name = String::from_utf16_lossy(short.get(..size)?);
+    (!name.is_empty()).then_some(name)
 }
 
 #[cfg(test)]
@@ -82,6 +95,19 @@ mod tests {
         let name = |text: &str| path(Path::new(text));
         assert!(name(r"C:\Users\Driver\horn.wav").is_some());
         assert!(name("C:\\nowhere\\\u{4e00}.wav").is_none());
+    }
+
+    #[test]
+    fn a_plain_path_never_has_an_umlaut() {
+        assert_eq!(plain_path(Path::new(r"C:\a b")).as_deref(), Some(r"C:\a b"));
+        assert_eq!(plain_path(Path::new("C:\\nowhere\\\u{e4}")), None);
+        let file = std::env::temp_dir().join(format!("krp-\u{e4}-{}", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        // None on a drive without short names
+        if let Some(plain) = plain_path(&file) {
+            assert!(plain.is_ascii() && Path::new(&plain).exists(), "{plain}");
+        }
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

@@ -29,9 +29,22 @@ The track built for runtime checks, with a loop, a row of surfaces and a ramp. I
 The DLL `krp_script_hook.dlo`, which Kart Racing Pro loads as a plugin and which runs the scripts.
 _Avoid_: mod loader, framework
 
+**Server hook**:
+The DLL `krp_server_hook.dll`, which the launcher loads into a dedicated server and which runs the server scripts. Not the hook, which only players have.
+
+**Launcher**:
+The program `krp-server.exe`, which starts the game's own dedicated server with the server hook inside and waits until it ends.
+_Avoid_: starter, loader, server manager
+
 **Script**:
 A DLL written against the SDK that the hook loads from its own folder in the game's `scripts` folder. The folder's name is the script's name.
 _Avoid_: mod, plugin (that is what the game loads itself), resource
+
+**Server script**:
+A script of a kind of its own that runs on a dedicated server, with its own part of the SDK. The server hook loads it from the `scripts` folder in the server folder; neither hook takes the other's scripts.
+
+**Server folder**:
+The folder of one dedicated server, with its `server.ini`, its server scripts and its log. Lies outside the game's folder.
 
 **Overlay**:
 What scripts draw over the finished picture, in units of which the screen is 1080 high. Shows only on the monitor, not in a headset.

@@ -18,6 +18,31 @@ A script hook for [Kart Racing Pro](https://www.kartracing-pro.com): it loads in
 
 What the hook and the scripts report is in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook\log.txt`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
 
+## Run scripts on a dedicated server
+
+`krp-server.exe` starts the game's own dedicated server and loads server scripts into it. Players need nothing for it. Steam must run on the PC, with an account that owns the game.
+
+1. Download `krp-server.zip` from the [releases](https://github.com/fynnhaupt/krp-script-hook/releases) and unpack it anywhere, but not into the game's folder. Keep the two files together.
+2. Make a folder for the server and put its `server.ini` there. Its full path may have at most 99 characters. The paths inside the file should be full ones.
+3. Put each server script into a folder of its own in there: `scripts\<name>\<name>.dll`.
+4. Start the server:
+
+```text
+krp-server.exe <server folder> [--port <port>] [--private] [--game <folder>]
+```
+
+| Option            | What it does                                                         |
+| ----------------- | -------------------------------------------------------------------- |
+| `--port <port>`   | The UDP port, 54410 by default                                       |
+| `--private`       | Keeps the server out of the public list; players join by its address |
+| `--game <folder>` | The folder of `kart.exe`, if it isn't the one that Steam knows       |
+
+- The launcher waits until the server ends. Ctrl+C ends the server, and so do its `Quit` button and the remote admin. If the launcher is killed, the server goes on. The exit code is `0` after a normal end and `1` if the server didn't start, crashed, or had to be stopped by force.
+- What the server hook and the scripts report is in `krp-server.log` in the server's folder.
+- Several servers can run at once, each with a folder, a port, and ports for the live feed and the remote admin of its own.
+- With another version of the game than `release14` the server runs without scripts, and the launcher and the log say so. With `--private` it doesn't start then, because only the server hook keeps it out of the list.
+- A virus scanner may object to the launcher, because it loads a DLL into another program.
+
 ## Write a script
 
 ```rust
@@ -47,14 +72,18 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
 
+A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead; the smallest one is [`server_hello`](crates/sdk/examples/server_hello.rs).
+
 ## Crates
 
 The repository is a Cargo workspace; every crate lives in `crates/`:
 
-| Crate                                  | What it is                                                                          |
-| -------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`krp-script-hook`](crates/hook)       | The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts    |
-| [`krp-script-hook-sdk`](crates/sdk)    | The library that scripts build against: a safe Rust API over the hook's C interface |
+| Crate                                     | What it is                                                                          |
+| ----------------------------------------- | ----------------------------------------------------------------------------------- |
+| [`krp-script-hook`](crates/hook)          | The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts    |
+| [`krp-script-hook-server`](crates/server) | The launcher for dedicated servers, and the DLL that it loads into them             |
+| [`krp-script-hook-host`](crates/host)     | What both hooks share: loading and calling scripts, and the way into the game       |
+| [`krp-script-hook-sdk`](crates/sdk)       | The library that scripts build against: a safe Rust API over the hook's C interface |
 
 ## Development
 

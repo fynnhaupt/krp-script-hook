@@ -170,3 +170,14 @@ fn says_what_is_wrong() {
     assert!(hook_logged("empty.dll is missing"));
     assert!(hook_logged("ERROR broken can't be loaded"));
 }
+
+#[test]
+fn a_server_script_is_told_apart() {
+    let game = Game::new("kinds");
+    game.install("misplaced", &built("script_for_servers"));
+    host::start_all();
+    assert!(host::running().is_empty());
+    assert!(hook_logged(
+        "ERROR misplaced is a script for a dedicated server"
+    ));
+}

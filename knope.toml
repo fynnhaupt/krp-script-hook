@@ -3,9 +3,18 @@ versioned_files = ["crates/hook/Cargo.toml", "Cargo.lock"]
 changelog = "crates/hook/CHANGELOG.md"
 scopes = ["krp-script-hook"]
 
-# Built by the Deploy workflow's build-hook job
+# Built by the Deploy workflow's build-dlls job
 [[packages.krp-script-hook.assets]]
 path = "artifacts/krp_script_hook.dlo"
+
+[packages.krp-script-hook-server]
+versioned_files = ["crates/server/Cargo.toml", "Cargo.lock"]
+changelog = "crates/server/CHANGELOG.md"
+scopes = ["krp-script-hook-server"]
+
+# The launcher and the server hook, built by the same job
+[[packages.krp-script-hook-server.assets]]
+path = "artifacts/krp-server.zip"
 
 [packages.krp-script-hook-sdk]
 versioned_files = ["crates/sdk/Cargo.toml", "Cargo.lock"]

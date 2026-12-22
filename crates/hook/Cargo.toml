@@ -19,24 +19,23 @@ crate-type = ["cdylib"]
 name = "old_script"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "script_for_servers"
+crate-type = ["cdylib"]
+
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+krp-script-hook-host = { path = "../host" }
 krp-script-hook-sdk = { path = "../sdk" }
 
 [dependencies.windows-sys]
 version = "0.61"
 features = [
     "Win32_Foundation",
-    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_OpenGL",
-    "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_Debug",
-    "Win32_System_Kernel",
-    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
-    "Win32_System_SystemInformation",
-    "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ]

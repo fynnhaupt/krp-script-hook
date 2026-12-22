@@ -24,19 +24,19 @@ impl Context {
     /// The log, which can be kept and used in other threads.
     pub fn log(&self) -> Log {
         Log {
-            api: self.api,
+            write: self.api.log,
             script: self.script,
         }
     }
 
     /// The script's name, which is that of its folder.
     pub fn name(&self) -> String {
-        self.text(self.api.name)
+        text(self.script, self.api.name)
     }
 
     /// The script's folder, for files of its own.
     pub fn folder(&self) -> PathBuf {
-        self.text(self.api.folder).into()
+        text(self.script, self.api.folder).into()
     }
 
     /// The time since the last frame, in seconds; `0` outside [`Script::frame`]. It can be long:
@@ -112,13 +112,13 @@ impl Context {
     /// The text typed since the last frame, if this script has [everything](Focus::EVERYTHING). Enter is
     /// `\r`, Backspace `\u{8}` and Tab `\t`.
     pub fn typed_text(&self) -> String {
-        self.text(self.api.typed_text)
+        text(self.script, self.api.typed_text)
     }
 
     /// The path of the open screen, such as `pit/time_trial`; `mtrack` and `mtrackm` are the track,
     /// `replay` is a replay.
     pub fn screen(&self) -> String {
-        self.text(self.api.screen)
+        text(self.script, self.api.screen)
     }
 
     /// Whether the game is paused. It can only be while the player [is alone](Self::is_alone).
@@ -220,22 +220,23 @@ impl Context {
         match status {
             abi::OK => Ok(()),
             abi::TAKEN => Err(Error::Taken {
-                by: self.text(self.api.last_error),
+                by: text(self.script, self.api.last_error),
             }),
-            _ => Err(Error::Failed(self.text(self.api.last_error))),
+            _ => Err(Error::Failed(text(self.script, self.api.last_error))),
         }
     }
+}
 
-    fn text(&self, copy: CopyText) -> String {
-        let mut buffer = vec![0_u8; 512];
-        loop {
-            // SAFETY: on the main thread, and the buffer has the size given.
-            let size = unsafe { copy(self.script, buffer.as_mut_ptr().cast(), buffer.len()) };
-            let fits = size <= buffer.len();
-            buffer.resize(size, 0);
-            if fits {
-                return String::from_utf8_lossy(&buffer).into_owned();
-            }
+/// Asks for a text, again with a larger buffer if it didn't fit. Only on the main thread.
+pub(crate) fn text(script: ScriptId, copy: CopyText) -> String {
+    let mut buffer = vec![0_u8; 512];
+    loop {
+        // SAFETY: on the main thread, and the buffer has the size given.
+        let size = unsafe { copy(script, buffer.as_mut_ptr().cast(), buffer.len()) };
+        let fits = size <= buffer.len();
+        buffer.resize(size, 0);
+        if fits {
+            return String::from_utf8_lossy(&buffer).into_owned();
         }
     }
 }

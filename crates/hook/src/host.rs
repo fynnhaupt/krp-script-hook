@@ -1,58 +1,27 @@
-//! Loads the scripts, calls them, and knows what each one owns.
-//!
-//! The state belongs to the main thread. It is never borrowed while a script runs: a script calls
-//! back into it, and a crash inside would leave it borrowed for good.
+//! The functions that scripts of players get, and what each script owns.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::ffi::{c_char, c_void};
-use std::fs;
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::c_char;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
+use krp_script_hook_host::scripts::{
+    self, Host, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, copy,
+    give, give_list, with,
+};
+use krp_script_hook_sdk::abi::{self, Api, Call, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
     Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
     GhostPose, Ground, Hotkey, ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key,
     Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit, Replay, Segment, Session,
     SessionPlan, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry,
-    Text, TimeSpan, TrackInfo, TrackPosition, Vec3, Weather, WorldShape, WorldValue,
-};
-use windows_sys::Win32::Foundation::GetLastError;
-use windows_sys::Win32::System::LibraryLoader::{
-    AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
+    Text, TimeSpan, TrackInfo, TrackPosition, Vec3, Weather, WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, guard, input, karts, log, looks, objects, race, replay, scene, screen, setup,
-    sounds, state, time, weather,
+    camera, chat, input, karts, log, looks, objects, race, replay, scene, screen, setup, sounds,
+    state, time, weather,
 };
-
-struct Script {
-    name: String,
-    folder: PathBuf,
-    descriptor: Descriptor,
-    state: *mut c_void,
-    last_error: String,
-}
-
-#[derive(Default)]
-struct Host {
-    scripts_folder: PathBuf,
-    scripts: BTreeMap<ScriptId, Script>,
-    /// How many calls into scripts are on the stack
-    calls: u32,
-    /// What happened while a script was called
-    events: Vec<Event>,
-}
-
-thread_local! {
-    static HOST: RefCell<Host> = RefCell::default();
-}
-
-static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
 static API: Api = Api {
     version: abi::VERSION,
@@ -170,170 +139,25 @@ static API: Api = Api {
     release_paints: api_release_paints,
 };
 
-fn with<R>(run: impl FnOnce(&mut Host) -> R) -> R {
-    HOST.with_borrow_mut(run)
-}
+static KIND: Kind = Kind {
+    version: abi::VERSION,
+    entry: abi::ENTRY,
+    api: (&raw const API).cast(),
+    product: "the hook",
+    other: (
+        server::abi::ENTRY,
+        "a script for a dedicated server: put it into the scripts folder of that server",
+    ),
+    forget,
+};
 
 /// Sets where the scripts are.
 pub fn init(scripts_folder: &Path) {
-    with(|host| host.scripts_folder = scripts_folder.to_owned());
+    scripts::init(scripts_folder, &KIND);
 }
 
-/// The names of the folders in the scripts folder.
-fn installed() -> Vec<String> {
-    let folder = with(|host| host.scripts_folder.clone());
-    let Ok(entries) = fs::read_dir(&folder) else {
-        return vec![];
-    };
-    let mut names: Vec<_> = entries
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    names.sort_unstable();
-    names
-}
-
-/// The names of the scripts that run.
-pub fn running() -> Vec<String> {
-    with(|host| {
-        host.scripts
-            .values()
-            .map(|script| script.name.clone())
-            .collect()
-    })
-}
-
-pub fn start_all() {
-    for name in installed() {
-        if let Err(error) = start(&name) {
-            log::error(error);
-        }
-    }
-}
-
-/// Starts a script from the scripts folder.
-fn start(name: &str) -> Result<(), String> {
-    let id = NEXT_ID.fetch_add(1, Relaxed);
-    log::set_name(id, name);
-    let (folder, descriptor) = load(name)?;
-    with(|host| {
-        host.scripts.insert(
-            id,
-            Script {
-                name: name.to_owned(),
-                folder,
-                descriptor,
-                state: std::ptr::null_mut(),
-                last_error: String::new(),
-            },
-        );
-    });
-    let mut state = std::ptr::null_mut();
-    // SAFETY: the script gets the hook's own functions and a place for its state.
-    let result = counted(|| guard::call(|| unsafe { (descriptor.load)(&API, id, &mut state) }));
-    if result == Ok(abi::OK) {
-        with(|host| {
-            if let Some(script) = host.scripts.get_mut(&id) {
-                script.state = state;
-            }
-        });
-        log::info(format!("started {name}"));
-        return Ok(());
-    }
-    remove(id);
-    // The script has logged the reason, unless it is a fault
-    let reason = match result {
-        Err(fault) => format!(": {fault}"),
-        Ok(_) => String::new(),
-    };
-    Err(format!("{name} did not start{reason}"))
-}
-
-/// Loads a script's DLL.
-fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
-    let folder = with(|host| host.scripts_folder.join(name));
-    let dll = folder.join(format!("{name}.dll"));
-    if !dll.is_file() {
-        return Err(format!(
-            "{name} is no script: scripts\\{name}\\{name}.dll is missing"
-        ));
-    }
-
-    // DLLs that the script brings along
-    let wide_folder = wide(&folder);
-    let wide_dll = wide(&dll);
-    // SAFETY: both paths end with a zero.
-    let module = guard::call(|| unsafe {
-        AddDllDirectory(wide_folder.as_ptr());
-        LoadLibraryExW(
-            wide_dll.as_ptr(),
-            std::ptr::null_mut(),
-            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-        )
-    })
-    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
-    if module.is_null() {
-        // SAFETY: always safe to call.
-        let error = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
-        return Err(format!("{name} can't be loaded: {error}"));
-    }
-    // SAFETY: the module stays loaded, and the name ends with a zero.
-    let Some(entry) = (unsafe { GetProcAddress(module, abi::ENTRY.as_ptr().cast()) }) else {
-        return Err(format!(
-            "{name} is not a script: it doesn't use script!() of the SDK"
-        ));
-    };
-    // SAFETY: a function of this name has this signature.
-    let entry: Entry = unsafe { std::mem::transmute(entry) };
-    // SAFETY: the version is the first field in every version of the interface, and the rest is
-    // only read if it fits.
-    let descriptor = guard::call(|| unsafe {
-        let descriptor = entry();
-        let version = descriptor.cast::<abi::Version>().read();
-        if abi::VERSION.runs(version) {
-            Ok(descriptor.read())
-        } else {
-            Err(version)
-        }
-    })
-    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
-    match descriptor {
-        Ok(descriptor) => Ok((folder, descriptor)),
-        Err(version) => {
-            let hook = abi::VERSION;
-            let advice = if (version.major, version.minor) > (hook.major, hook.minor) {
-                "update the hook"
-            } else {
-                "the script needs a new build"
-            };
-            Err(format!(
-                "{name} was built for version {}.{} of the interface, this hook has {}.{}: {advice}",
-                version.major, version.minor, hook.major, hook.minor
-            ))
-        }
-    }
-}
-
-fn wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain([0]).collect()
-}
-
-pub fn stop_all() {
-    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
-    for id in ids {
-        if call(id, Call::Unload, std::ptr::null()) {
-            let name = remove(id);
-            log::info(format!("stopped {name}"));
-        }
-    }
-}
-
-/// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
-/// would crash the game otherwise.
-fn remove(id: ScriptId) -> String {
-    // First of all, so that a crash further down doesn't leave a crashed script running
-    let script = with(|host| host.scripts.remove(&id));
+/// Frees what a script owned.
+fn forget(id: ScriptId) {
     input::remove(id);
     screen::remove(id);
     scene::remove(id);
@@ -347,188 +171,22 @@ fn remove(id: ScriptId) -> String {
     looks::remove(id);
     weather::release_light(id);
     weather::release_weather(id);
-    script.map(|script| script.name).unwrap_or_default()
 }
 
-/// Counts a call into a script while it runs. The call must come back even if the script crashes.
-fn counted<R>(call: impl FnOnce() -> R) -> R {
-    with(|host| host.calls += 1);
-    let result = call();
-    with(|host| host.calls -= 1);
-    result
-}
-
-/// Calls a script; `false` if it crashed and is gone.
-fn call(id: ScriptId, kind: Call, data: *const c_void) -> bool {
-    let Some((call, state)) = with(|host| {
-        let script = host.scripts.get(&id)?;
-        Some((script.descriptor.call, script.state))
-    }) else {
-        return false;
-    };
-    // SAFETY: the state is the script's own, and callers pass the data that fits the kind.
-    let result = counted(|| guard::call(|| unsafe { call(state, kind as u32, data) }));
-    let reason = match result {
-        Ok(abi::PANICKED) => "a panic".to_owned(),
-        Err(fault) => fault.to_string(),
-        Ok(_) => return true,
-    };
-    let name = remove(id);
-    log::error(format!("{name} is switched off after {reason}"));
-    false
-}
-
-fn call_all<T>(kind: Call, data: &T) {
-    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
-    for id in ids {
-        call(id, kind, (&raw const *data).cast());
-    }
-}
-
-/// Calls every script once.
-pub fn frame(elapsed: f32) {
-    for event in with(|host| std::mem::take(&mut host.events)) {
-        call_all(Call::Event, &event);
-    }
-    call_all(Call::Frame, &abi::Frame { elapsed });
-}
-
-pub fn has_scripts() -> bool {
-    with(|host| !host.scripts.is_empty())
-}
-
-/// Tells every script what happened. If a script made it happen, which it did in a call that is
-/// still running, this waits for the next frame: a script can't be called twice at a time.
+/// Tells every script what happened.
 pub fn event(event: Event) {
-    let waits = with(|host| {
-        let waits = host.calls > 0 || !host.events.is_empty();
-        if waits {
-            host.events.push(event);
-        }
-        waits
-    });
-    if !waits {
-        call_all(Call::Event, &event);
-    }
+    scripts::event(event);
 }
 
 /// A hotkey of a script was pressed.
 pub fn hotkey(script: ScriptId, hotkey: Hotkey) {
-    call(script, Call::Hotkey, (&raw const hotkey).cast());
+    scripts::call(script, Call::Hotkey, &hotkey);
 }
 
 pub fn telemetry(telemetry: &Telemetry) {
-    if with(|host| host.calls == 0) {
-        call_all(Call::Telemetry, telemetry);
+    if !scripts::is_calling() {
+        scripts::call_all(Call::Telemetry, telemetry);
     }
-}
-
-/// Runs a function of the interface for a script. A panic must not leave it: it would end the
-/// game.
-fn answer(id: ScriptId, run: impl FnOnce(&mut Host) -> Result<(), (Status, String)>) -> Status {
-    if !guard::has_stack() {
-        return abi::FAILED;
-    }
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        with(|host| {
-            let (status, error) = match run(host) {
-                Ok(()) => return abi::OK,
-                Err(error) => error,
-            };
-            if let Some(script) = host.scripts.get_mut(&id) {
-                script.last_error = error;
-            }
-            status
-        })
-    }));
-    result.unwrap_or(abi::FAILED)
-}
-
-/// Copies a text of a script into its buffer.
-///
-/// # Safety
-/// The buffer must have room for `size` bytes.
-unsafe fn copy(
-    id: ScriptId,
-    buffer: *mut c_char,
-    size: usize,
-    text: impl FnOnce(&Script) -> String,
-) -> usize {
-    if !guard::has_stack() {
-        return 0;
-    }
-    let text = with(|host| host.scripts.get(&id).map(text)).unwrap_or_default();
-    // SAFETY: guaranteed by the caller.
-    unsafe {
-        std::ptr::copy_nonoverlapping(text.as_ptr(), buffer.cast(), text.len().min(size));
-    }
-    text.len()
-}
-
-unsafe extern "C" fn api_log(id: ScriptId, level: u32, text: Str) {
-    if !guard::has_stack() {
-        return;
-    }
-    let level = match level {
-        0 => Level::Info,
-        1 => Level::Warning,
-        _ => Level::Error,
-    };
-    // SAFETY: the script passes a valid text. It is copied before the log is locked.
-    let text = unsafe { text.read() };
-    log::write_as(id, level, &text);
-}
-
-unsafe extern "C" fn api_last_error(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
-    // SAFETY: the script passes a buffer of this size.
-    unsafe { copy(id, buffer, size, |script| script.last_error.clone()) }
-}
-
-unsafe extern "C" fn api_name(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
-    // SAFETY: as above.
-    unsafe { copy(id, buffer, size, |script| script.name.clone()) }
-}
-
-unsafe extern "C" fn api_folder(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
-    // SAFETY: as above.
-    unsafe {
-        copy(id, buffer, size, |script| {
-            script.folder.display().to_string()
-        })
-    }
-}
-
-/// Answers a question about the game. A panic must not leave it: it would end the game.
-fn ask<R>(empty: R, question: impl FnOnce() -> R) -> R {
-    if !guard::has_stack() {
-        return empty;
-    }
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(question)).unwrap_or(empty)
-}
-
-/// # Safety
-/// `out` must be a place for a `T`.
-unsafe fn give<T>(out: *mut T, question: impl FnOnce() -> Option<T>) -> Status {
-    match ask(None, question) {
-        Some(answer) => {
-            // SAFETY: guaranteed by the caller.
-            unsafe { out.write(answer) };
-            abi::OK
-        }
-        None => abi::NOTHING,
-    }
-}
-
-/// # Safety
-/// `out` must have room for `room` things.
-unsafe fn give_list<T>(out: *mut T, room: usize, question: impl FnOnce() -> Vec<T>) -> usize {
-    let items = ask(vec![], question);
-    let count = items.len();
-    for (index, item) in items.into_iter().take(room).enumerate() {
-        // SAFETY: guaranteed by the caller.
-        unsafe { out.add(index).write(item) };
-    }
-    count
 }
 
 unsafe extern "C" fn api_screen(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
@@ -546,7 +204,7 @@ unsafe extern "C" fn api_is_alone(_id: ScriptId) -> bool {
 
 /// The error for what another script has.
 fn taken(host: &Host, owner: ScriptId) -> (Status, String) {
-    let owner = host.scripts.get(&owner).map(|script| script.name.clone());
+    let owner = host.script(owner).map(|script| script.name.clone());
     (abi::TAKEN, owner.unwrap_or_default())
 }
 
@@ -626,7 +284,7 @@ unsafe fn give_image(
 ) -> Status {
     let mut made = None;
     let status = answer(id, |host| {
-        let script = host.scripts.get(&id).ok_or((abi::FAILED, String::new()))?;
+        let script = host.script(id).ok_or((abi::FAILED, String::new()))?;
         made = Some(make(script).map_err(|error| (abi::FAILED, error))?);
         Ok(())
     });
@@ -834,7 +492,7 @@ unsafe extern "C" fn api_draw_in_world(
 /// # Safety
 /// The text must be valid.
 unsafe fn in_folder(id: ScriptId, path: Str) -> PathBuf {
-    let folder = with(|host| host.scripts.get(&id).map(|script| script.folder.clone()));
+    let folder = with(|host| host.script(id).map(|script| script.folder.clone()));
     // SAFETY: guaranteed by the caller.
     folder.unwrap_or_default().join(unsafe { path.read() })
 }
@@ -1099,7 +757,7 @@ unsafe extern "C" fn api_create_object(
     // SAFETY: the script passes a shape with a valid text, a pose and a place for the answer.
     unsafe {
         create(id, out, || {
-            let folder = with(|host| host.scripts.get(&id).map(|script| script.folder.clone()));
+            let folder = with(|host| host.script(id).map(|script| script.folder.clone()));
             objects::create(id, &*shape, &folder.unwrap_or_default(), &*pose)
         })
     }
@@ -1206,20 +864,4 @@ lists! {
     api_players() -> Player = state::players;
     api_centre_line() -> Segment = state::centre_line;
     api_cast_ray(from: Vec3, direction: Vec3, length: f32) -> RayHit = objects::cast_ray;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_a_script_makes_happen_waits_for_the_next_frame() {
-        let waiting = || with(|host| host.events.len());
-        counted(|| event(Event::Entered));
-        // Keeps its place behind the one that waits
-        event(Event::Started);
-        assert_eq!(waiting(), 2);
-        frame(0.01);
-        assert_eq!(waiting(), 0);
-    }
 }
