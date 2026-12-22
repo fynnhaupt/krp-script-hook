@@ -360,7 +360,7 @@ All objects stay where they are (`0x1e45a0`):
 
 ### `bestline.tl`
 
-`TL \0`, then a list of points (`long`, `lat`). A positive `lat` is to the right of the centre line: in all 13 stock tracks the line lies at 1.2 to 3.0 m on average in right-hand bends and at −1.8 to −4.0 m in left-hand ones (read from the files). Stock files have a point every 4 m. The line through them has a length of its own, which engine call 365 returns.
+`TL \0`, then a list of points (`long`, `lat`). A positive `lat` is to the right of the centre line: in all 13 stock tracks the line lies at 0.9 to 2.6 m on average in right-hand bends with a radius below 30 m, and at −1.5 to −3.3 m in left-hand ones (worked out from the files). Stock files have a point every 4 m. The line through them has a length of its own, which engine call 365 returns.
 
 ### Dynamic surface files
 

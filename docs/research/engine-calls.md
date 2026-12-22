@@ -567,7 +567,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 780 | `0x309870` | `(client, out data)` | The login data that came with the wish to drive, 464 bytes (game event 12) |
 | 781 | `0x3098c0` | `(client or 0, data, size)` | Sets the checksums that a client must match; `0` for all |
 | 782 | `0x309930` | `(client, int, list)` | Asks a client for a data check, at a random time within 30 s. Never called |
-| 809 | `0x303ee0` | `(client, out reason, out, out)` | Why the server dropped the client (client `+0x11C8`, set by `0x303f40`). Reasons: 1 timeout, 2 internal, 3 a data block with a wrong checksum; the other two values depend on the reason, for 3 one is the block's number (inferred). Never called |
+| 809 | `0x303ee0` | `(client, out reason, out, out)` | Why the server dropped the client (client `+0x11C8`, set by `0x303f40`). Reasons as in the [table of network.md](network.md#client-events): here 1 timeout, 2 internal, 3 game data differs, 4 removed by 808, 5 removed by a poll; the other two values depend on the reason, for 3 one is the block's number (inferred). Never called |
 | 783, 784 | `0x3057e0`, `0x305840` | `(client, out count)`; `(client, index, out data, out size)` | The client's own list of checksums (game event 9) |
 | 800 | `0x309ac0` | `(client, out kind, out size, out data)` | Data that a client sent (game event 20) |
 | 801 | `0x309b30` | `(client, out int)` | `1` while the player is away, as his client reports with 837 (inferred) |

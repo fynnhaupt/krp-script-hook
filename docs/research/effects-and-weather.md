@@ -87,7 +87,17 @@ Wetness lowers the grip in two steps (`0x1e3460`): on hard surfaces the friction
 
 At 1.0 kg/m³ the idling KF1 stalled within 4 s without throttle (observed). Less air with the same fuel makes the [mixture](engine-and-drivetrain.md) too rich: 0.0723 against the best 0.0555, which leaves about half of the idle throttle. With the carburettor value at vehicle `0x23CD0` set to 0.0453, so that the mixture was 0.0555 again, the motor idled at 36.5 rps at the same density and the kart drove off. At 3.44 the mixture is far too lean instead (derived).
 
-**A script that changes the density should multiply `0x23CD0` by density / 1.225.**
+**A script that changes the density should multiply `0x23CD0` by density / 1.225.** This keeps the idle only from about 0.6 to 1.5 kg/m³. Observed with the KF1, started at 60 rps or less, without throttle:
+
+| Density | Carburettor value unchanged (0.059) | Scaled |
+| ------: | ----------------------------------- | ------ |
+| 0.6 | stalls | idles at 37.6 rps |
+| 1.0 | stalls; on full throttle it runs on | idles at 36.3 rps |
+| 1.5 | not tried | idles at 33.5 rps |
+| 2.0 | not tried | stalls; on full throttle it runs |
+| 3.44 | stalls, on full throttle too | stalls, on full throttle too |
+
+Above that the engine brake is the likely reason: it grows with the density as well (inferred). Engine calls 481 and 482 set `0x23CD0` back to the value of the setup (`0x1d0910`), so write it again after them.
 
 ### How the server makes the weather
 
@@ -349,11 +359,12 @@ light0
 ```
 
 - `type`: `1` point, `2` spot. A spot also has the blocks `direction` (`x`, `y`, `z`) and `spot` (`innerangle`, `outerangle`, `falloff`), with the angles of the full cone in degrees.
-- `attenuationfactor` acts as a range in metres (inferred). Colours may be above 1.
-- Karts and models take the light at once, the track only after the next call 73.
+- `attenuationfactor` *a*: full strength up to √*a* metres, then falling as *a* / distance², and nothing from 16 · √*a* metres on (`0x2a7670`, read; used for the track's static objects). With 40 that is 6.3 m and 101 m. Colours may be above 1.
+- Karts and models take the light at once, the track's static objects (walls, fences, boards) only after the next call 73.
+- **The ground of stock tracks takes no light from lamps.** On `essay`, `genk`, `lonato` and `zuera` road and grass stayed black under a lamp that lit the kart, on `essay` even with a colour of 60 (observed). So lamps don't make a stock track drivable at night: leave enough ambient light or sun. Only the project's own test track had a lit road; its ground is probably built differently (inferred).
 - A strip is lit as a whole by the lamps near it.
-- **185 frees the list but not the lights** (`0x2a7600`). After 185 and 73 all still shone (observed). Remove each light with 183 first, or its place among the 100 is lost. The set's record is at `0x96F440` + 24 · n: count at `+4`, pointer to the list at `+8`.
-- Bright enough to see where to drive, judged from pictures, not by driving: at night (71 and 181 almost black), a lamp 4 m up with the values above took the lower part of the picture from 4, 4, 6 to 77, 74, 70; daylight gives 93, 93, 92. Road and lines are clear around the lamp and dark beyond. Colour 1, 0.9, 0.7 with a range of 15 is weak.
+- **185 frees the list but not the lights** (`0x2a7600`). After 185 and 73 all still shone; after 183 and 73 they were gone (both observed). Remove each light with 183 first, or its place among the 100 is lost. The set's record is at `0x96F440` + 24 · n: count at `+4`, pointer to the list at `+8`.
+- On the test track, at night (71 and 181 almost black), a lamp 4 m up with the values above took the lower part of the picture from 4, 4, 6 to 77, 74, 70; daylight gives 93, 93, 92. Road and lines are clear around the lamp and dark beyond. Colour 1, 0.9, 0.7 with an `attenuationfactor` of 15 is weak.
 
 ### Text (186–190)
 
@@ -484,7 +495,7 @@ A second set of runs in new sessions; speeds are after about 5 s on the straight
 | The same without the 5 m/s headwind | faster | 10.73 m/s |
 | 30 m/s from behind, from the front | faster, slower | 3.3 instead of 2.0 m/s²; pushed backwards, engine stopped |
 | Density 1.3 instead of 1.145 | faster | 13.9 instead of 10.8 m/s |
-| Density 0.4, 1.0, 3.44 | slower, slower, faster | the engine stops on full throttle in all three; the cause is the mixture (checked at 1.0, derived for the others), see [Air density](#air-density) |
+| Density 0.4, 1.0, 3.44 | slower, slower, faster | the engine stops on full throttle in all three; at 1.0 the cause is the mixture, at 3.44 not the mixture alone, see [Air density](#air-density) |
 | Air at −20 °C | tyres cool from 30 °C | 27.3 °C |
 | Track at 90 °C, dry | tyres as before | 30.02 °C, the same as at 35 °C |
 | Track at 90 °C and 0 °C, wet | tyres warm, cool | 31.4 °C, 29.4 °C |
@@ -507,6 +518,8 @@ Runtime check (2026-12-22, `release14`) of the wet look on `essay`, wetness 1 th
 | 168 with no marbles, and `0x9770D8` | No change: no marbles lay there |
 | 166 with a normal and with a mirrored camera | Black; the normal picture flipped, without a differing pixel |
 
+A second, independent check gave the same results for 217, 168 and 166. A mirrored camera without 166 is black as well.
+
 Not covered:
 
 - Cloudy and rainy realistic weather, race events, servers with other players, and replays.
@@ -516,4 +529,6 @@ Not covered:
 
 ## Unknowns
 
+- Why the ground of stock tracks takes no light from lamps, and whether a track file can change that.
+- Why the KF1 stops on full throttle at a density of 3.44 kg/m³ even with a matching carburettor value.
 - How spray and a wet track sound, and whether they follow a live change: someone has to listen.

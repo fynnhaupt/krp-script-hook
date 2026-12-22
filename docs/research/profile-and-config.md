@@ -350,7 +350,7 @@ Both are in the game folder and belong to the installation, so a script should l
 | ----- | ---- |
 | `primary` | `screen_distance`, `screen_width`, `screen_height`, `width`, `height` |
 | `global` | `angle_x`, `angle_y` |
-| `monitorN`, up to 10 | `display`, `res_x`, `res_y`, `bpp`, `refresh`, `multisample`, `width`, `height` (default: those of `primary`), `pos_x`, `pos_y`, `shift_x`, `shift_y`, `shift_z`, `angle_x`, `angle_y` |
+| `monitorN`, from 0, up to 10; the first one without `display` ends the list | `display`, `res_x`, `res_y`, `bpp`, `refresh`, `multisample`, `width`, `height` (default: `screen_width` and `screen_height` of `primary`), `pos_x`, `pos_y`, `shift_x`, `shift_y`, `shift_z`, `angle_x`, `angle_y` |
 
 **Frame cap.** The game stores the cap as whole milliseconds per frame (`1000 / cap`) at `0x622488`, with an on/off flag at `0x621A38`; `WinMain` (`0x1ab6e0`) reads both every frame. Real caps are therefore steps: `200` is 5 ms, and everything above 500 is 1 ms. Without a cap, a frame still takes at least 1 ms.
 

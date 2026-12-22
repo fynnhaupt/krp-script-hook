@@ -151,7 +151,7 @@ The sky does not react to light, fog, its material colours or engine call 96, an
 
 The tint is multiplied by the ambient light on each colour channel. Correct for it on every change of the ambient light: a fixed orange tint of 3, 1.8, 1.2 looked purple at an ambient light of 0.23, 0.20, 0.23.
 
-For lamps at night, load an own `.lgh` with engine call 184 and call 73. In pictures this lights the track well enough to see the road and its lines (nobody drove by it), see [Lamps at night](effects-and-weather.md#lamps-at-night).
+For lamps at night, load an own `.lgh` with engine call 184 and call 73. They light karts, walls and boards, but **not the road and grass of stock tracks** (observed on four), so keep enough ambient light to drive by. See [Lamps at night](effects-and-weather.md#lamps-at-night).
 
 ## Slow motion and pause
 

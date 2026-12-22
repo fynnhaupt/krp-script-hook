@@ -461,7 +461,7 @@ With one kart in a test session on the test track, the game had 71 models of its
 
 ## Drawing order (97)
 
-See-through parts (a texture with the flag `0x2`, or a faded model) are sorted by distance and drawn from far to near. Call 97 sets bit 0 at `+8` of each of the model's 128-byte part records. The comparison of the sort (`0x2ad9b0`) is the only reader found: marked parts come before all unmarked ones, whatever their distance. So anything see-through that isn't marked is drawn over the model, even from behind it. Use 97 for a large pane that must not cover others; it does nothing for solid models and nothing to shadows.
+See-through parts (a texture with the flag `0x2`, or a faded model) are sorted by distance and drawn from far to near. Call 97 sets bit 0 at `+8` of each of the model's 128-byte part records. The comparison of the sort (`0x2ad9b0`) is the only reader found: marked parts come before all unmarked ones, whatever their distance. So anything see-through that isn't marked is drawn over the model, even from behind it. Trees and fences count too: they were drawn over a marked pane in front of them (observed). Two marked panes are not sorted from far to near either: the nearer one was drawn first, so the farther one lay over it (observed). Use 97 for a large pane that must not cover others, and for one at a time; it does nothing for solid models and nothing to shadows.
 
 ## Runtime check
 
@@ -501,6 +501,7 @@ Runtime check (2026-12-22, `release14`) of own `.edf` panels, with a fixed camer
 | Tried | Observed |
 | ----- | -------- |
 | Red pane, half see-through, 1 m in front of a blue one; then 97 on the red one | Where they overlap, the colour went from 111, 53, 82 to 82, 57, 112: blue now lies over red |
+| Four such pairs side by side, in a second check: 97 on neither, on the red one in front, on the blue one behind, on both | Changed only where the pane in front was marked: with the red one, and with both. In both cases blue then lies over red |
 | Panel with a texture named `MIRROR` | It shows the mirrored surroundings |
 | `0x9770B8` at `1`, then the mirror turned | The mirror keeps its last picture. Back at `0`, 21 % of the panel changed |
 | Kind 2 texture, plain grey, last `int` 0 and 1 | The same picture |

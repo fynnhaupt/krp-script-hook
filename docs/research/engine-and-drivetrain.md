@@ -465,6 +465,5 @@ The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood s
 
 ## Unknowns
 
-- The unit of fuel is litres by all that is known, but no text says so: the tank weighs 0.74 kg per unit (see [physics.md](physics.md)), and the KF1 burns about 20 units an hour at full throttle and 200 rps (derived).
 - Whether damage, temperatures or a changed parameter reach other players online, or are checked there.
 - How a changed limiter, curve or temperature sounds: only a person can hear it.
