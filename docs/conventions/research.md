@@ -8,6 +8,14 @@
 - Until REA's IDA provider is set up (`REA_IDA_MCP_CONFIG`), use the ida-mcp plugin directly on the same database instead.
 - After a game update, make a new unpacked executable before researching further: addresses from the old one no longer hold.
 
+## Runtime checks
+
+- Do runtime checks with the probe (`crates\probe\probe.ps1`), without asking the user to drive. Ask them only for what the probe can't do or see, such as hearing a sound.
+- Drive on the test track (`probe.ps1 track` installs it) unless the check needs a stock track.
+- When a check needs several games at once, give each a `-Name` (e.g. `probe.ps1 start -Name a`), and start them one after the other.
+- Stop every game you started (`probe.ps1 stop -Name a`): the last stop removes the probe from the game.
+- Close only games the probe started, never the player's own.
+
 ## Findings
 
 - Write research findings into `docs/research/`, one file per topic (e.g. `docs/research/plugin-interface.md`). Extend the topic's file with a new finding; start a new file only when no topic fits.

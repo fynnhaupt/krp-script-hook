@@ -14,3 +14,13 @@ _Avoid_: game logic, mod
 **Engine dispatcher**:
 The engine function the game module calls for everything it needs from the engine, with an id that selects the engine call and that call's arguments.
 _Avoid_: dispatcher, syscall table
+
+**Runtime check**:
+A test of a research finding in the running game, as opposed to reading it from the unpacked executable.
+
+**Probe**:
+The test plugin `krp-script-hook-probe`, which drives the game for a runtime check without a player.
+_Avoid_: test plugin
+
+**Test track**:
+The track built for runtime checks, with a loop, a row of surfaces and a ramp. Installed as `krptest`, `krptest_pads` and `krptest_ramp`, which differ only in where the kart starts.

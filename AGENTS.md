@@ -37,7 +37,7 @@ Run from the root:
 | `cargo fmt --all`                                       | rustfmt                          |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Clippy, zero warnings allowed    |
 | `cargo audit`                                           | Check dependencies against RustSec |
-| `crates\probe\probe.ps1 start` / `send` / `stop`         | Run the game without a player    |
+| `crates\probe\probe.ps1 start` / `send` / `stop`         | Run the game without a player; `-Name` runs several at once |
 | `crates\probe\probe.ps1 track` / `lap`                  | Build and install the test track, drive laps on it |
 
 For one crate, use `-p <crate>` instead of `--workspace`.

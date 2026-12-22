@@ -1,7 +1,8 @@
 //! A test plugin that drives Kart Racing Pro without a player, for runtime checks.
 //!
 //! It takes commands from `krpprobe\commands.txt` in the user data folder and writes what
-//! happens to `krpprobe\log.txt`. `probe.ps1` builds, installs and talks to it.
+//! happens to `krpprobe\log.txt`. `probe.ps1` builds, installs and talks to it. Several games can
+//! run at once, each with a folder of its own such as `krpprobe-a`.
 //! How it works inside the game: `docs/research/launch.md`.
 
 mod command;
@@ -18,9 +19,20 @@ use std::time::{Duration, Instant};
 
 use command::{CONTROLS, Command, TUCK};
 
-/// The parameter file `probe.ps1` starts the game with. Without it on the command line, the
-/// player started the game, and the probe stays out.
-const PARAMETER_FILE: &str = "krpprobe.ini";
+/// The folder for this game: named like the parameter file `probe.ps1` starts it with, which is
+/// `krpprobe.ini` or `krpprobe-<name>.ini`. Without one on the command line, the player started
+/// the game, and the probe stays out.
+fn folder_name(mut args: impl Iterator<Item = String>) -> Option<String> {
+    args.find_map(|arg| {
+        let stem = arg.strip_suffix(".ini")?;
+        let name = stem.strip_prefix("krpprobe")?;
+        let named = name.strip_prefix('-').is_some_and(|name| {
+            !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        });
+        (name.is_empty() || named).then(|| stem.to_owned())
+    })
+}
+
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 struct Session {
@@ -240,16 +252,16 @@ pub unsafe extern "C" fn Startup(user_data_folder: *const c_char) -> c_int {
     const UNLOAD: c_int = -1;
     const NO_ERROR: c_int = 0;
 
-    if !std::env::args().any(|arg| arg == PARAMETER_FILE) {
+    let Some(folder) = folder_name(std::env::args()) else {
         return UNLOAD;
-    }
+    };
     // SAFETY: the game passes a C string.
     let user_data_folder = unsafe { CStr::from_ptr(user_data_folder) };
     let Ok(user_data_folder) = user_data_folder.to_str() else {
         return UNLOAD;
     };
     SESSION.get_or_init(|| Session {
-        folder: PathBuf::from(user_data_folder).join("krpprobe"),
+        folder: PathBuf::from(user_data_folder).join(folder),
         started: Instant::now(),
     });
     // SAFETY: the game calls `Startup` on its main thread.
@@ -308,5 +320,43 @@ pub unsafe extern "C" fn RunTelemetry(
     };
     for (slot, material) in MATERIALS.iter().zip(materials) {
         slot.store(material, Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder_name;
+
+    fn folder(args: &[&str]) -> Option<String> {
+        folder_name(args.iter().map(|arg| (*arg).to_owned()))
+    }
+
+    #[test]
+    fn each_game_has_its_own_folder() {
+        assert_eq!(
+            folder(&["kart.exe", "-set", "params", "krpprobe.ini"]).as_deref(),
+            Some("krpprobe")
+        );
+        assert_eq!(
+            folder(&["kart.exe", "-set", "params", "krpprobe-a2.ini"]).as_deref(),
+            Some("krpprobe-a2")
+        );
+    }
+
+    #[test]
+    fn the_players_own_game_has_none() {
+        assert_eq!(folder(&["kart.exe"]), None);
+        for file in [
+            "testing.ini",
+            "krpprobe-.ini",
+            r"krpprobe-..\x.ini",
+            "krpprobe",
+        ] {
+            assert_eq!(
+                folder(&["kart.exe", "-set", "params", file]),
+                None,
+                "{file}"
+            );
+        }
     }
 }
