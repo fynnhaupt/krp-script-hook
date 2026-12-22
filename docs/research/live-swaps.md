@@ -60,7 +60,11 @@ More fields of the object:
 | `0x5E20`, `0x5E30` | smoke and rolling sounds loaded, engine sounds loaded |
 | `0x80F4` | hidden |
 
-**In a test session the trainer's kart is loaded too**, with the player's look and its graphics object at `0x8E9350` (observed: front bumper handle at `0x8E96C0`). `0x35670` builds it if `[testing] trainer` in `profile.ini` is on, which is the default. It matters for [restoring textures](#shared-textures).
+**In a test session the kart of the best-lap [trainer](replays.md#trainers) is loaded too**, with the player's look and its graphics object at `0x8E9350` (observed: front bumper handle at `0x8E96C0`). `0x35670` builds it if `[testing] trainer` in `profile.ini` is on, which is the default, and hides it at once; it is drawn only when it replays a lap. It matters for [restoring textures](#shared-textures).
+
+- If a best lap for this track and kart was saved earlier, `0x35670` also builds a second trainer's kart at `0x951350`, with the look stored in that file. Trainers added in the pit are further karts. See [kart-models.md](kart-models.md#how-the-game-does-it) for their addresses.
+- These karts have only the outside set. `0x36B60` frees them all.
+- The kart in the menus is none of these: its graphics object is at `0x56A000` (`0x116C60`).
 
 Remote karts and karts of a replay have only the outside set.
 
@@ -169,7 +173,7 @@ Models with the same paint share one texture struct, except for `W_` textures. I
 
 - An upload therefore shows on all of them at once, also on other karts with the same paint (inferred for these).
 - **Give the part an own paint with an own key first, and upload into that one.** Then a single 158 with the original paint brings the old look back (observed).
-- After an upload into a shared texture, 158 with the original paint **doesn't undo it** while another model still holds the texture: the engine finds the key and takes the changed one. Repainting outside and cockpit away and back did not help either, because the trainer's kart held it. After doing the same with all three, the original was back (observed).
+- After an upload into a shared texture, 158 with the original paint **doesn't undo it** while another model still holds the texture: the engine finds the key and takes the changed one. Repainting outside and cockpit away and back did not help either, because the trainer's kart held it. After doing the same with all three, the original was back (observed). A trainer's kart loaded from a file can hold the texture as well, if it has the same paint (inferred).
 
 ## One part: `0x65E60`
 
