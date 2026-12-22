@@ -20,9 +20,9 @@ All of these are plain memory writes or calls on the game's main thread while th
 | Hold the kart in place | engine call 483 `(handle, 1)`, release with `(handle, 0)` ([holding](#holding-a-kart)) | observed against a 60 m/s wind |
 | Wind, air density | `float`s in the physics world ([world](#physics-worlds)) | observed |
 | Wet track | engine call 337 `(2, double wetness)`, `0`–`1` for the whole track, on your own server or alone ([wetness](#track-state)) | observed |
-| Slipstream for karts | flag at vehicle object `0x22F90` ([aerodynamics](#aerodynamics)) | inferred; the mechanism is observed |
+| Slipstream for karts | write `1` to the leading kart's vehicle object `0x22F90` ([aerodynamics](#aerodynamics)) | observed with a spawned kart |
 | Softer or stiffer chassis | the `.cfg` values in the [chassis table](#chassis) | observed for the stiffness of the front corners |
-| Slow motion | make each step shorter, see [Time](physics-worlds.md#time) | observed at half speed; lap times keep running in real time |
+| Slow motion | scale the milliseconds of the whole tick or of the player's physics only, see [Slow motion and pause](live-conditions.md#slow-motion-and-pause) | observed |
 | Run the physics ahead | `0x1e8a30(1, milliseconds)` | observed: 500 moved the simulated time on by 0.5 s at once |
 | Mass | fuel or ballast fields: mass and inertia are rebuilt every step | observed |
 | Bounce and hardness of collisions | material table at `0x622D20` | observed (stiffness) |
@@ -34,7 +34,7 @@ Things to know:
 - **The tyre fields `λx`, `λy` and the rolling resistance scale are overwritten every step** (observed). Change `dry_grip` instead.
 - Tyre changes survive leaving and re-entering the track (observed), so put the old values back.
 - Wind, density and temperatures stayed as written during the check; the game sets them all together with engine call 369. Wetness does not stay: see [Track state](#track-state).
-- The step length `0x622D18` sets the precision, not the speed: with another value the game runs more or fewer steps for the same time (observed), and with 4 ms the kart hopped by itself. For slow motion, give the step a smaller milliseconds-to-seconds factor than 0.001, never a larger one. Don't overwrite the constant itself, other code reads it too: see [Time](physics-worlds.md#time).
+- The step length `0x622D18` sets the precision, not the speed: with another value the game runs more or fewer steps for the same time (observed), and with 4 ms the kart hopped by itself. For slow motion, scale the milliseconds instead ([Slow motion and pause](live-conditions.md#slow-motion-and-pause)). Giving the step a smaller milliseconds-to-seconds factor than 0.001 works too, but never a larger one, and don't overwrite the constant itself, other code reads it too: see [Time](physics-worlds.md#time).
 
 ## Physics worlds
 
@@ -332,7 +332,7 @@ Both fit what was observed at 20 °C: from 0.2 to 0.198 in 20 s when clear, and 
 - Drag = ½ · coefficient · front area · density · speed². Air from behind uses `0x249A8` instead of the drag coefficient. Lift is the same with the lift coefficient, forward only.
 - The last tenth of the tuck (`0x24AC4` from 0.9 to 1) lowers the drag coefficient by up to 10 %. Each detached part called `fbumper` raises it by half.
 - **Slipstream** (`0x1d5960`): each vehicle leaves a box behind it, 0.04 · speed² metres long, 3 m wide and 1 m high. Inside, density is lower by up to 40 %, less with distance and to the side. A hand-made box of 20 m, 2 m ahead of the kart, lowered the density used from 1.227 to 0.842, as the formula gives (observed).
-- **It seems to be switched off for karts** (inferred): a box counts only if the `int` at vehicle object `0x22F90` is not 0. It was 0 on track (observed), and no code was found that sets it for karts. Writing 1 there on the leading kart should switch it on (not tried).
+- **The game leaves it off for karts**: a box counts only if the `int` at vehicle object `0x22F90` is not 0. It was 0 on the player's kart and on a spawned one (observed), and no code was found that sets it for karts. Writing 1 there on the leading kart switches it on, and the flag survives a reset with engine call 482 (observed). The measured densities are in [spawning-karts.md](spawning-karts.md#slipstream).
 - **Resistance boxes** (`0x1d54b0`) are the collision boxes of track objects marked `soft` in `objs.cfg`, such as cones. These objects are not solid but brake what drives through them (`0x1e45a0`, `0x255890`, `0x1d52f0`): ½ · d · overlapping area · speed² per axis, with d 900 for `soft` 1, 600 for 2, 300 for 3.
 - The code supports a wing (`0x1d5110`), but no stock kart has one.
 
@@ -407,7 +407,7 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, kart 
 - **Wind and density.** Wind +60 in x pushed the freely rolling kart to 16 m/s in 3 s. A density of 12 showed up as the density used.
 - **Tuck.** Loads front and rear 703.3 and 931.6 N; tucked 738.6 and 895.8 N; back after releasing.
 - **Chassis.** Front corner stiffness a tenth: resting angle six times as large.
-- **Slipstream.** The stand-in box was linked into the list at world `0x38`. With its flag at 0 the density went back to 1.227.
+- **Slipstream.** The stand-in box was linked into the list at world `0x38`. With its flag at 0 the density went back to 1.227. The slipstream and a collision between two karts were checked with a spawned kart, see [spawning-karts.md](spawning-karts.md).
 - **Dirt, heat.** Rolled 10 m over grass, then driven around the test track for 20 s and 60 s at 11 and 12 m/s.
 - **Wetness.** Set in worlds 1 and 2, then rain in world 2, each watched for about 20 s.
 - **Hold.** With mode 1 the same wind moved the kart only 0.13 m, as expected from 1,258 N of drag and 10,000 N/m. After release it rolled off.
@@ -417,12 +417,10 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, kart 
 - **Damage.** At 20 m/s into the wall the front bumper broke off. The kart's mass without driver stayed at 91.6 kg and the loads at 1,634 N.
 - **Step length.** With 1 and 4 ms the simulated time still ran at normal speed. One extra call of `0x1e8a30` with 500 ms put it 0.5 s ahead.
 
-Not covered: driving at the limit, sessions with other karts (slipstream between karts, kart against kart, online), `soft` objects, changing track temperature or the wing, and every surface not named above.
+Not covered: driving at the limit, online sessions, `soft` objects, changing track temperature or the wing, and every surface not named above.
 
 ## Unknowns
 
-- Whether the slipstream really never acts between karts, and whether writing the flag at `0x22F90` switches it on.
 - Whether changed physics is noticed or rejected in an online session.
-- Whether scaling the milliseconds the client passes to its physics callback (pointer at `0x12393D0`, see [Time](physics-worlds.md#time)) gives usable slow or fast motion (not tried).
 - How the forces of a changed kart feel to a driver: only a person can tell.
 - The use of `g_Czphi1` and `g_Dzphi1`.
