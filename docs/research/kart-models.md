@@ -33,7 +33,7 @@ The functions here are not engine calls but functions of the game module. They w
 
 ## Recipe: a ghost
 
-Memory of the script: one model block of 33,016 bytes (`0x80F8`), one [512 struct](vehicle.md#the-512-struct) of 5,716 bytes, one setup record of 204 bytes. **Clear the struct and the record before the first use.** 526 does not fill all of the struct, and garbage in the damage level of a detachable part crashed the game at `0x7968e` (observed). 525 adds to the value at offset 108 of the record instead of setting it (`0x1e0690`), so clear the record before every 525.
+Memory of the script: one model block of 33,016 bytes (`0x80F8`), one [512 struct](vehicle.md#the-512-struct) of 5,716 bytes, one setup record of 204 bytes. **Clear the struct and the record before the first use.** 526 does not fill all of the struct, and garbage in the damage level of a detachable part crashed the game at `0x7968e` (observed). 525 leaves the entries for gears the kart does not have as they were (see [setup.md](setup.md)), so clear the record before every 525.
 
 | Step | Call |
 | ---- | ---- |
