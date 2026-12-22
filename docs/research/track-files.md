@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis (IDA Pro, Hex-Rays), the stock tracks in `tracks.pkz`, and [runtime checks](#runtime-check) with a track written from scratch and two stock tracks.
+- Source: static analysis (IDA Pro, Hex-Rays), the stock tracks in `tracks.pkz`, and [runtime checks](#runtime-check) with tracks written from scratch and two stock tracks.
 
 What a track consists of, how to write one without PiBoSo's tools, and how to ask the running game about it. [`krpfiles.py`](../../crates/probe/track/krpfiles.py) writes both binary formats.
 
@@ -16,10 +16,11 @@ Statements without a mark were read from the code or from the files. "Observed" 
 | A distance along the lap → a point in the world, with heading and ground height | Engine call 312 |
 | A point in the world → distance along the lap and offset from the centre line | Engine call 313 |
 | Surface and height of the ground under a point | Engine call 314 |
-| Rubber, dust and wetness under a point | Function [`0x1e54f0`](#asking-the-running-game) |
+| Rubber, marbles and wetness under a point | Function [`0x1e54f0`](#asking-the-running-game) |
 | Shape of the centre line | Engine call 346, or `TrackCenterline` in [plugin-interface.md](plugin-interface.md) |
 | Racing line | Engine calls [360–368](#racing-line-objects) |
 | Finish line, splits, checkpoints, pit stalls, grid | [Race data](#race-data-in-memory) in memory |
+| Query a track that isn't loaded | Load its `.trp` into world 3 with engine call [309](#other-calls) (observed) |
 | Start the kart elsewhere | Write its pit stall in the race data (observed) |
 | Move a split | Write its two end points in the server's race data (observed) |
 | List the installed tracks | [Track list](#track-list) in memory |
@@ -32,14 +33,14 @@ A track is the folder `tracks\<id>\` in `tracks.pkz` (a zip), or `mods\tracks\<i
 | ---- | ------- |
 | [`.ini`](#ini) | Name, length, pictures, weather |
 | [`.map`](#map) | What is drawn |
-| [`.trp`](#trp) | What is driven on and crashed into, and the centre line. If it doesn't load, the game tries `.trh`, a height map (`0x257140`; no stock track has one) |
+| [`.trp`](#trp) | What is driven on and crashed into, and the centre line. If it doesn't load, the game tries [`.trh`](#trh), a height map (no stock track has one) |
 | [`.rdf`](#rdf) | Finish line, splits, checkpoints, pit stalls, starting grid |
 | [`.amb`](#amb) | Sun, light and sky per weather |
 | `.tsc` | Trackside cameras, see [camera.md](camera.md) |
 | `.tga` | Picture for the menu, named in the `.ini` |
 | [`.lyt`](#lyt-and-objects) | Objects such as cones, hay bales and tyres |
 | [`.roc`](#roc) | Roofs that keep the rain off |
-| [`.grv`, `.mrb`, `.wet`, `.dfm`](#dynamic-surface-files) | Rubber, dust, wetness and deformation to start with |
+| [`.grv`, `.dfm`](#dynamic-surface-files) | Rubber and deformation to start with |
 | [`bestline.tl`](#bestlinetl) | Racing line |
 | [`marshals.cfg`](#marshalscfg) | Where the marshals stand |
 | `.scr` | Moving objects: flags, turning things, animated textures, see [model-files.md](model-files.md) |
@@ -47,7 +48,9 @@ A track is the folder `tracks\<id>\` in `tracks.pkz` (a zip), or `mods\tracks\<i
 | `line.tga` | Texture of the lines drawn along the start corridors |
 | `.pnt`, `default.pnt` | Paint for the track model; which one depends on `[paint]` in the `.ini` |
 | `.lgh`, `glow.cfg` | Lights and their glow, see [effects-and-weather.md](effects-and-weather.md). No stock track has them |
-| `.env` | Reverb zones. No stock track has one |
+| `.env`, `.ssc` | Reverb zones and looped sounds, see [game-sound.md](game-sound.md). No stock track has them |
+| `<kart>\<name>.stp` | Setups that come with the track (`0x84c20`). No stock track has them |
+| `.key` | Licence of a paid track on a server, up to 100 bytes (`0x96b70`, `0x96950`) |
 
 The first seven are enough for a test session.
 
@@ -59,9 +62,9 @@ A layout is a subfolder with an `.ini` of its own: `tracks\<id>\<layout>\<layout
 
 | From the layout's folder | From the parent's folder |
 | ------------------------ | ------------------------ |
-| `.ini`, `.trp`/`.trh`, `.rdf`, `.tsc`, `.lyt`, `.grv` (named after the layout), `bestline.tl`, `marshals.cfg` | `.map`, `.amb`, `.roc`, `.scr`, `.env`, `.lgh`, `glow.cfg`, `stall.edf`, `line.tga`, `.pnt` |
+| `.ini`, `.trp`/`.trh`, `.rdf`, `.tsc`, `.lyt`, `.grv`, `.dfm` (named after the layout), `bestline.tl`, `marshals.cfg` | `.map`, `.amb`, `.roc`, `.scr`, `.env`, `.lgh`, `glow.cfg`, `stall.edf`, `line.tga`, `.pnt` |
 
-Without `pic` in its `.ini`, a layout takes the parent's picture.
+From its `.ini`, the game takes the names, `length`, the pictures and `[photo]`. Weather, altitude, `[paint]`, author and location come from the parent's `.ini` (`0x12830`, `0x96cf0`). Without `pic`, a layout takes the parent's picture.
 
 ## Conventions
 
@@ -98,7 +101,7 @@ A material has a 16-byte name and nine floats. It makes the ground uneven withou
 - Four pairs of amplitude and wavelength in metres. The bump at (x, z) is the sum of amplitude × smooth noise(x / wavelength, z / wavelength), added to the triangle's height (`0x25a3f0`, called by `0x25a490`). The noise is the same on every start.
 - A ninth float. No code that reads it was found.
 
-The game looks up the materials by name, and each surface has a fixed one:
+The game looks up the materials by name, and each surface has a fixed one. Surfaces above 9 have none, so no bumps:
 
 | Material | Surfaces | Amplitudes at 2, 5, 10, 35 m | Ninth float |
 | -------- | -------- | ---------------------------- | ----------- |
@@ -126,21 +129,23 @@ All stock tracks have these values. A track can bring others, for a bumpy or a p
 | 8 | `TRKLINE` | paint | 1 |
 | 9 | `TRKTURF` | artificial turf; no stock track uses it | 10 |
 
+- The physics knows four more, `10`–`13` (soft soil, compact soil, gravel, rock; see [physics.md](physics.md)). No stock track uses them. The loader takes any value, and 314 gives it back (observed with `12`).
 - The last column is the wheel material of [`RunTelemetry`](plugin-interface.md#runtelemetry-data-176-bytes): surface + 1, except that engine call 512 (`0x1de480`) turns the asphalts and paint into 0 first. To tell them apart, use engine call 314 or the wheel's surface in the vehicle (`kart+0x25B80`, see [effects-and-weather.md](effects-and-weather.md)). `1` and `4`–`8` were observed.
 - Where two triangles lie on top of each other at the same height, the test track's special surfaces win over the asphalt (observed).
 
 ### Areas
 
-The area of a triangle says which line it belongs to. The game uses it when it turns a point into a distance (`0x254ca0`):
+The area of a triangle says which line it belongs to. The game uses it when it looks up rubber, marbles and wetness under a point (`0x1e54f0` → `0x254ca0`), and takes the nearest line that the area allows. Engine call 313 ignores it and always answers for the centre line (observed).
 
 | Area | Meaning |
 | ---- | ------- |
 | 0 | The track |
-| 1–3 | Pit lane. Counts for the track as long as the file has no pit lane line |
+| 1–3 | Line 1, the pit lane |
 | 4 | Next to the track (grass and the like). Counts for every line |
-| 5, 6 | The third and fourth line, inferred: pit entry and exit |
+| 5 | Line 2 |
+| 6 | Line 3 |
 
-Stock tracks use `0`–`4`. The names `PIT_`, `PITIN_`, `PITOUT_` and `OFF_` in the 3D files belong to them (inferred).
+If the file lacks that line, the area counts for the track. All seven were observed, with and without the lines. Stock tracks use `0`–`4`. The names `PIT_`, `PITIN_`, `PITOUT_` and `OFF_` in the 3D files belong to them (inferred).
 
 ### Wall types
 
@@ -148,15 +153,35 @@ Stock tracks use `0`–`4`. The names `PIT_`, `PITIN_`, `PITOUT_` and `OFF_` in 
 
 ### Trailers
 
-Each ends in a 4-byte tag and an `int`, its size with these 8 bytes. The loader reads them from the end of the file backwards. All are optional; every stock file has only the first.
+Each ends in a 4-byte tag and an `int`, its size with these 8 bytes. The loader reads them from the end of the file backwards. All are optional; every stock file has only the first. A file without any still loads and answers all queries, but has no grid and so no rubber (observed).
 
 | Order from the end | Tag | Content |
 | ------------------ | --- | ------- |
 | 1 | `EXT\0` | Limits of the track: leftmost and rightmost `lat`, then a list of (left, right), one per started 1.8 m of the centre line |
-| 2 | `EXT\0` | Three more lines: pit lane, and two others. Each is an `int` (`0` for none), x, z, heading and a list of segments. Then limits for each of the three |
-| 3 | `EX3\0` | List of soft blocks, 56 bytes each: material, softness, size, position, two axes |
+| 2 | `EXT\0` | Three more lines: pit lane (1), and two others (2, 3; inferred: pit entry and exit). Each is an `int` (`0` for none), x, z, heading and a list of segments. Then limits for each of the three |
+| 3 | `EX3\0` | List of soft blocks, 56 bytes each: material, softness, size, position, up and forward direction. They work like [soft objects](#lyt-and-objects) and share their list |
 
 The limits also size the [grids](#dynamic-surface-files) for rubber and wetness: rows = entries in the list, columns = (right − left) / 0.3 m, rounded up, + 2.
+
+## `.trh`
+
+A height map instead of ground triangles, loaded by `0x257140`. The layout was checked with a file written from scratch.
+
+| Part | Content |
+| ---- | ------- |
+| Magic | `TRH\0` |
+| Heights | samples in x and in z (two `int`), then one 16-bit signed integer each, x fastest |
+| Size | size x, height range, size z, lowest x, y, z |
+| Surfaces | list of layers: surface (`int`), thickness in metres, mask width and height (`int`), mask |
+| Areas | list of layers: area (`int`), mask width and height, mask |
+| The rest | the same as in a `.trp`, from the header to the tree. Then the limits of the centre line without tag and size, then the optional trailers 2 and 3 |
+
+- Height = lowest y + (value + 32,768) / 65,535 × range, interpolated between the samples.
+- A mask has one byte per point, 0 to 255, and covers the whole height map. Without one (sizes `0`), a layer is everywhere.
+- **Surface:** the last layer lies on top. Thickness × mask gives its depth, and the first layer from the top with more than 1 cm counts, adding up the thinner ones above it. The first in the list is the ground below them all. Without any layer it is `7`, soil.
+- **Area:** from the last layer down, the first one with more than half of what is left, otherwise the strongest.
+- The [deformation](#dynamic-surface-files) digs through the layers, so the surface can change while driving (read, not tried).
+- The height map gets no bumps. It can have ground triangles as well. The queries read the first tree node without a check, so put at least one triangle in, anywhere outside (inferred).
 
 ## `.map`
 
@@ -165,14 +190,14 @@ Loaded by `0x28a850`. Without the magic, the loader tries `MP2\0` followed by an
 | Part | Content |
 | ---- | ------- |
 | Magic | `MAP\0` |
-| Materials | list, 56 bytes each: `0`, six floats (colours, inferred), four `0`, texture number from 1 (`0` for none), two `0` |
+| Materials | list, 56 bytes each: `int` flag (`0` or `1`; with `1`, half the diffuse colour is added to the ambient one, on tree walls and the like), ambient and diffuse colour (three floats each), four `0`, three texture numbers from 1 (`0` for none): base, second (tyre marks, shadows) and third (puddles). Inferred: one per UV set |
 | Scene | [mesh](#mesh-and-tree) with three UV sets, then its tree |
 | Textures | list of [textures](#texture), each followed by a list of extra ones (56 bytes and a texture; empty in every stock track) |
 | [Grass](#grass) | list, `0`–`2` entries in stock tracks |
 | Shadow casters | list of vertices (x, y, z), then their UVs (2 floats each); list of triangles; list of shadow textures (width, height, size, data); tree |
 | Ground | list of vertices; list of triangles; list of nodes: bounds, child, child, triangle count, first triangle |
 | Reflections | [mesh](#mesh-and-tree) with two UV sets, then its tree: the standing objects with y negated, normals and winding kept. The unchecked read of its tree is in `0x2b1310` |
-| [Shade](#shade) | 12 values, a list of 32-byte entries, an `int`, and a sized block. All may be `0` |
+| [Shade](#shade) | 12 values, a list of nodes, an `int`, and a sized block. All may be `0` |
 | [Trailer](#road-mesh) | optional, ends in `EXT\0` and its size, as in `.trp` |
 
 **No tree may be empty.** The drawing code reads the first node of the shadow tree (`0x2ad5d0` → `0x2ad140`) and of the reflection tree (`0x2b1310` → `0x2ac4d0`) without looking at the count. An empty shadow tree crashed the game at `0x2ac2d1`, but only after three runs without trouble, so a track that loads is not yet a track that works.
@@ -219,7 +244,18 @@ Stock tracks have lawn (25 or 50 blades per m², 5–22 cm high) and plants (0.0
 
 ### Shade
 
-An octree over the whole scene: position and size of its box, more values, then the nodes with eight children each, and the data of the leaves. For the kart and other moving objects, the game looks up one value at their position (`0x282450`, called by `0x2ac5e0`). Inferred: how much they stand in the shade of the scenery. `ring_kartbahn` has none.
+An octree that says how much each spot lies in the shade of the scenery. The game looks up the value at a kart or other moving object and multiplies the sunlight on it with 1 − value (`0x282450`, `0x2ada70`).
+
+| Part | Content |
+| ---- | ------- |
+| 12 values | least x, y, z; greatest x, y, z; cells per leaf in x, y, z (`int`; 8, 2, 8 in every stock file); size of a cell in metres (1, 2, 1) |
+| Nodes | list, 32 bytes each: eight child numbers from 1, `0` for none. In the child's index, bit 0 is the upper half in x, bit 1 in y, bit 2 in z |
+| `int` | number of the root, from 1 |
+| Data | size in bytes, then the leaves |
+
+If a node's first `int` has bit `0x1000000`, the node is a leaf, and the lower 24 bits are the offset of its data. Leaf data is run-length encoded, x fastest, then y, then z. In each control byte the low 7 bits + 1 are the length of the run. With the high bit set one value follows for the whole run, otherwise one per cell. 255 is full shade.
+
+All 8 stock trees could be walked to the last leaf, six levels deep. `ring_kartbahn` has none.
 
 ### Road mesh
 
@@ -239,7 +275,7 @@ Read by `0x12830` for the list of tracks, and once more by the server for the we
 | `[info] altitude` | Shown to the player; default `0`. For the air density the game reads `[track] altitude`, which no stock track has |
 | `[ui] pic` | Picture; required, except in layouts |
 | `[ui] pic_info`, `author`, `location` | Optional |
-| `[data] code` | `0` or `1`, default `1`. Meaning not known |
+| `[data] code` | Read, but not used |
 | `[paint] testing`, `race` | Name of the `.pnt` for test sessions and for races |
 | `[weather] …` | `cloudy_prob`, `rainy_prob`, `air_temp_base`, `air_temp_range`, `wind_speed_base`, `wind_speed_range`, `wind_direction`, see [effects-and-weather.md](effects-and-weather.md). `rainy_prob = 1` makes it rain (observed) |
 | `[photo] long`, `lat`, `angle` | Where the kart stands on the photo screen (`0xb9180`) |
@@ -253,11 +289,13 @@ Read by `0x139f10`.
 | `finish_line/long`, `left`, `right` | The finish line: its distance, and the `lat` of its two ends |
 | `speedtrap_line/…` | The same for the speed trap |
 | `split1/…`, `split2/…` | The two splits. Numbers start at 1 |
-| `num_checkpoints`, `checkpointN/long`, `left`, `right`, `penalty` | Lines the kart must cross on every lap. In a race the penalties of the missed ones are added up, outside a race the lap doesn't count (`0x12ef00`). Inferred: seconds |
+| `num_checkpoints`, `checkpointN/long`, `left`, `right`, `penalty` | Lines the kart must cross on every lap. In a race the penalties of the missed ones, in seconds, are added up and rounded up; a kart that already has five penalties is disqualified instead (`0x134830`, `0x12fb40`). Outside a race the lap doesn't count (`0x12ef00`) |
 | `pit_lane/numstalls`, `pit_lane/start_stallN/long`, `lat`, `angle` | Pit stalls, up to 50; `angle` in degrees to the right of the centre line's heading (observed) |
 | `starting_grid/numstalls`, `starting_grid/stallN/long`, `lat` | Starting grid, up to 50 |
 | `corridor0`, `corridor1`, `corridors_length` | `lat` of the two lanes for a rolling start, and their length, default 70 m. The game draws lines 1.25 m to both sides of each, from the finish line backwards |
-| `pit_in/long`, `left`, `right`, `pit_out/…` | Loaded, but no stock track has them |
+| `pit_in/long`, `left`, `right`, `pit_out/…` | Loaded and part of the checksum of the race data. No other use was found, and no stock track has them |
+
+The server's loader doesn't check the numbers of stalls and checkpoints (there is room for 50 each). More would overwrite what follows.
 
 **Not read by the game**, though every stock file has them: `line`, `checkpointN/start`, `starting_grid/stallN/angle` (the karts always face along the track), and all the other keys in `pit_lane` and `starting_grid`: `starttype`, `startstartlong`, `startposx`, `numstallsperrow`, `rowspacing` and so on. They are inferred to be the settings from which an editor made the stalls.
 
@@ -278,21 +316,21 @@ A test session uses pit stall 0, however far from the centre line (tried up to 9
 
 `objN/name`, `objN/pos/x`, `y`, `z`, `objN/rot/x`, `y`, `z`. The game doesn't read `pos_x`, `pos_y`, `pos_z` and `rot_y`, which the stock files have as well.
 
-The names come from `misc\objs\objs.cfg`: `cone`, `haybale red`, `haybale white`, `tyre`, `tyre red`, `tyre white`, `tyre stack`, `tyre stack red`, `tyre stack white`, `marshal 1`, `marshal 2`, `marshal 3 l`, `marshal 3 r`, `plastic barrier red`, `plastic barrier white`, `tyrewall`. A track can add its own in the `.lyt`, up to 50 kinds in all:
+The names come from `misc\objs\objs.cfg`: `cone`, `haybale red`, `haybale white`, `tyre`, `tyre red`, `tyre white`, `tyre stack`, `tyre stack red`, `tyre stack white`, `marshal 1`, `marshal 2`, `marshal 3 l`, `marshal 3 r`, `plastic barrier red`, `plastic barrier white`, `tyrewall`. A track can add its own in the `.lyt`, up to 50 kinds in all. One with the name of a stock object replaces it.
 
 | Key | Meaning |
 | --- | ------- |
-| `customobjN/name`, `model` | Name, and model in the track's folder |
+| `customobjN/name`, `model` | Name, and model in the track's folder (the parent's, for a layout) |
 | `customobjN/coll/box0`, `box1` | Up to two collision boxes: width, height, length |
 | `customobjN/material` | `concrete`, `tire`, `haybale` or `plastic` |
 | `customobjN/soft` | See below; default `0` |
 
-No stock track has custom objects.
+No stock track has custom objects. An `objN` with an unknown name ends the list for the collisions (observed), while drawing only skips it.
 
 All objects stay where they are (`0x1e45a0`):
 
 - `soft = 0`: a solid box.
-- `soft = 1`, `2`, `3`: a volume that karts drive through and that brakes them with (3 − 2s) × 150 × area × speed², where s is `0`, `0.5` or `1` (`0x1d52f0`). `1` brakes three times as much as `3`. Of the stock objects only the cone is soft, with `2`.
+- `soft = 1`, `2`, `3`: a volume that karts drive through and that brakes them with (3 − 2s) × 150 × area × speed², where s is `0`, `0.5` or `1` (`0x1d52f0`). `1` brakes three times as much as `3` (observed). It uses only the last of its boxes. Of the stock objects only the cone is soft, with `2`.
 - Without a box, like the marshals: nothing to hit.
 
 ### `.roc`
@@ -312,13 +350,13 @@ All objects stay where they are (`0x1e45a0`):
 | File | Magic | Then |
 | ---- | ----- | ---- |
 | `.grv` rubber | `GRV\0` | rows, columns, one `int` per cell, 0 to 2³¹ − 1 |
-| `.mrb` dust | `MRB\0` | the same |
+| `.mrb` marbles (loose rubber beside the line) | `MRB\0` | the same |
 | `.wet` wetness | `WET\0` | wetness off the grid, then the same |
 | `.dfm` deformation | `DFM\0` | two sizes and one `int` per cell; only for height maps |
 
-Rows and columns must be those of the [track's limits](#trailers), otherwise the game ignores the file. That happens to the stock `lonato.grv`: it has 659 rows, the track 660, so Lonato starts without rubber, while Genk's file is loaded (both observed).
+From the track's folder, the game loads only `.grv` and `.dfm` (`0x0a8de0`). `.mrb` and `.wet` come from saved races and test sessions, see [physics.md](physics.md#track-state).
 
-What the values do and how to change them: [effects-and-weather.md](effects-and-weather.md).
+Rows and columns must be those of the [track's limits](#trailers), otherwise the game ignores the file. That happens to the stock `lonato.grv`: it has 659 rows, the track 660, so Lonato starts without rubber, while Genk's file is loaded (both observed).
 
 ## Asking the running game
 
@@ -326,8 +364,8 @@ Engine calls, on a physics world from `1` to `3`. World 1 is the local kart's; w
 
 | Id | Engine function | Arguments | Result |
 | -- | --------------- | --------- | ------ |
-| 312 | `0x1e56c0` | `(world, line, long, lat, out 60 bytes)` | [Point](#point) at a distance. `line`: `0` centre line, `1` pit lane, `2`, `3`. On a closed line `long` wraps around |
-| 313 | `0x1e5700` | `(world, x, z, y, out long, out lat)` | Nearest place on the centre line. `1` if there is no ground at (x, z). `y` matters only where the track crosses itself |
+| 312 | `0x1e56c0` | `(world, line, long, lat, out 60 bytes)` | [Point](#point) at a distance. `line`: `0` centre line, `1` pit lane, `2`, `3`. On a closed line `long` wraps around. The height is without bumps |
+| 313 | `0x1e5700` | `(world, x, z, y, out long, out lat)` | Nearest place on the centre line, whatever the [area](#areas). `1` if there is no ground at (x, z). `y` matters only where the track crosses itself |
 | 314 | `0x1e5670` | `(world, x, z, y, out 72 bytes)` | [Point](#point) on the ground: the highest ground that is not more than 0.5 m above `y`, with bumps |
 | 315 | `0x1e5770` | `(world, out)` | Length of the centre line |
 | 316 | `0x1e57a0` | `(world, out 3 floats, out 3 floats)` | Bounds |
@@ -345,27 +383,30 @@ Mind the order **x, z, y** in 313 and 314.
 | `0x0C` | normal of the ground |
 | `0x18` | [surface](#surfaces) (`int`) |
 | `0x1C` | [area](#areas) (`int`) |
-| `0x20` | `1` on a height map (inferred) |
-| `0x24`, `0x28`, `0x2C` | rubber, dust, wetness, `0`–`1`; only from `0x1e54f0` |
-| `0x30` | 312: direction of the centre line (x, 0, z). From `0x1e54f0`, `0x3C` is the line |
-| `0x40`, `0x44` | `long`, `lat`; only from `0x1e54f0` |
+| `0x20` | `1` on a height map (observed) |
+| `0x24`, `0x28`, `0x2C` | rubber, marbles, wetness, `0`–`1`; only from `0x1e54f0` |
+| `0x30` | direction (x, 0, z); only from 312. It is the centre line's, even if another line was asked for |
+| `0x3C` | line, `0`–`3`; only from `0x1e54f0` |
+| `0x40`, `0x44` | `long`, `lat` on that line; only from `0x1e54f0` |
 
-For rubber, dust and wetness call the function `0x1e54f0(world pointer, x, z, y, 0, out 72 bytes)` with real `float`s; engine call 314 passes `1` instead of `0`, which leaves these fields at `0`. The world pointer is `0x95A0A0 + 0x6160 × (world − 1)`.
+For rubber, marbles and wetness call the function `0x1e54f0(world pointer, x, z, y, 0, out 72 bytes)` with real `float`s; engine call 314 passes `1` instead of `0`, which leaves these fields at `0`. The world pointer is `0x95A0A0 + 0x6160 × (world − 1)`.
 
 ### Other calls
 
 | Id | Arguments | What it does |
 | -- | --------- | ------------ |
-| 309 | `(world, .trp, .grv, .mrb, .wet, .dfm, .lyt, objs.cfg, .roc, int, int, extra file)` | Loads a track into a world (`0x1e45a0`). Files may be null |
+| 309 | `(world, .trp or .trh, .grv, .mrb, .wet, .dfm, .lyt, objs.cfg, .roc, int, int, .key)` | Loads a track into a world (`0x1e45a0`). Files may be null, and absolute paths work, so a script can load any track file into world 3, which normally holds only a flat plane, and query it (observed; 311 first) |
 | 310 | `(world, pointer, pointer)` | Replaces the track by a plane (`0x1e51a0`) |
 | 311 | `(world)` | Unloads it |
 | 324, 325; 334, 335; 344; 355, 356 | `(world, file)` | Save and load `.grv`; `.mrb`; save `.wet`; save and load `.dfm` |
+| 348 | `(world, out samples x, out samples z, out 4, out block x, out block z)` | Size of the height map, `0` without one |
 | 358 | `(world, out, out, out)` | Sums over the track's data (inferred: to compare tracks online) |
+| 359 | `(world, out bytes, out size)` | Content of the `.key` |
 | 373, 374 | `(world, count, 28 bytes each)`; `(world, one int per box)` | Boxes, 1.5 × 1.6 × 2.4 m, one at every pit stall, and which of them are solid. The game makes one solid while a kart is parked there (inferred) |
-| 371, 372 | the same | A second set of boxes. No caller |
+| 371, 372 | `(world, count, 28 bytes each)`; `(world, int)` | A second set of boxes, made solid all at once. No caller |
 | 375 | `(world, out)` | Hash of the world's state (inferred). No caller |
 
-317–323, 326–343, 345 and 349–354 change and copy the dynamic surface; see [effects-and-weather.md](effects-and-weather.md).
+317–323, 326–333, 336–343, 345, 349–354 and 357 change and copy the dynamic surface; see [physics.md](physics.md#track-state) and [effects-and-weather.md](effects-and-weather.md).
 
 ### Racing line objects
 
@@ -373,10 +414,10 @@ The engine holds up to 100 lines. The game keeps two: the handle at `0x8F1690` i
 
 | Id | Arguments | Result |
 | -- | --------- | ------ |
-| 360 | `(world, out handle, .tl file, make if missing, int)` | Makes a line. If the file is missing and the fourth argument is `1`, it follows the centre line |
+| 360 | `(world, out handle, .tl file, make if missing, int)` | Makes a line. If the file is missing and the fourth argument is `1`, it follows the centre line. The last argument must be `0`, or 363 and 364 have no pieces |
 | 361 | `(handle, long, out)` | `lat` of the line there |
 | 362 | `(handle)` | Frees it |
-| 363 | `(handle, x, z, out index, out 20 bytes)` | Nearest piece of the line: type (`1` curve), length, radius (negative to the left), a value, distance within it. |
+| 363 | `(handle, x, z, out index, out 20 bytes)` | Nearest piece of the line: type (`1` curve), length, radius (negative to the left), `0`, distance within it |
 | 364 | `(handle, index, out next index, out 16 bytes)` | The piece after it, for example to look ahead for the next corner |
 | 365 | `(handle, out)` | Length of the line |
 | 366 | `(handle, distance, out 3 floats)` | Point at a distance along it |
@@ -401,6 +442,7 @@ The content of the `.rdf` lies in two structs with the same layout. The one at `
 - The client's copy has world points only for the finish line, and no checkpoints (observed).
 - The game times a kart when it crosses the line between the two world points, going forward (`0x14bf20`). So the points at `+0x0C` and `+0x18` of a line in the server's copy count, not its `long`: after writing them for split 1, `RunSplit` came at the new place (observed).
 - The kart starts from the client's copy. After writing `long`, `lat` and `angle` of its stall, the next start was there, with that angle (observed).
+- Up to 50 stalls, grid places and checkpoints fit.
 - `0x146730(kart id, out 3 floats)` gives a kart's pit stall as `long`, `lat`, `angle`. The kart id is the one in `RaceAddEntry`; it was `2` in a test session (observed).
 
 These are changes for test sessions and one's own server. Against others the server has its own copy, and it decides.
@@ -416,8 +458,12 @@ These are changes for test sessions and one's own server. Against others the ser
 | 168, 428 | picture, info picture |
 | 688, 752 | author, location |
 | 816 | layout id, empty for the main track |
-| 848, 880 | parent folder, root folder |
+| 848, 880 | group folder, root folder (both empty for stock tracks) |
 | 1140, 1172 | paint for tests, for races |
+
+- Tracks may lie one folder deeper, `tracks\<group>\<id>\` (`0x13520`).
+- The list is sorted by name. The stock tracks are read first, and a mod with the id and layout of one replaces it.
+- A picture that a layout takes from its parent starts with `*`.
 
 ### Track in a physics world
 
@@ -432,6 +478,9 @@ At world `+0xCE8`; `0x95AD88` for world 1. For the grids see [effects-and-weathe
 | 272 | bounds |
 | 1504–1544 | ground |
 | 1552–1584 | walls |
+| 1592, 1600 | tree over the ground: number of nodes, pointer |
+| 1856, 1860, 1864, 1872 | height map: samples in x and z, pointer to them as loaded, pointer to the copy in use |
+| 1880–1900 | its size x, size z, height range, lowest x, y, z |
 | 2048, 2056 | soft blocks: number, pointer (232 bytes each) |
 
 ## Runtime check
@@ -455,13 +504,21 @@ A second check (2026-12-22, `release14`) on `krptest`, `lonato` and `genk`. The 
 - **Split moved.** With its points moved from 250 m to x = 0, `RunSplit` came between x = −3.1 and 0.7.
 - **Pit stall moved.** With `long` 100, `lat` 2, `angle` 45 the kart started at (−0.5, −31.5), facing 135°: 0.7 m behind the point (0, −32), as at its normal stall.
 
-Not covered: lines 1 to 3, `EX3\0`, height maps, custom and soft objects, 371–374, the shade values, and anything online.
+A third, independent check (2026-12-22, `release14`) on `krptest` and with files written for it. They were loaded into world 3 while the kart stood in world 1 (the function `0x1e45a0` of engine call 309), and the expected values were written down first:
+
+- **Repeated.** 315, 316, 312, 313, 314 on a pad and on the ramp, and the race data gave the expected values again. At one place 312 gave a height of exactly 0, 314 one 0.1 mm higher: the bump.
+- **Lines and areas.** A track with a pit lane and lines 2 and 3, and one 20 m tile for each area 0–6: `0x1e54f0` answered for the lines 0, 1, 1, 1, 1, 2, 3 with the right `lat`. Without the extra lines it was line 0 on every tile.
+- **No trailer.** 312, 313, 314 and `0x1e54f0` worked; rubber was `0`.
+- **Height map.** Of 5 × 3 samples with two surface and two area layers, 314 gave the expected height at five places, and the expected surface and area at each, two of them close to a mask's edge.
+- **Soft objects.** A custom box of 6 × 3 × 10 m from a `.lyt`, loaded into world 1, which the kart hit at 20 m/s. At full throttle it went on through it at 1.36 m/s with `soft = 1` and at 2.38 m/s with `soft = 3`. With drag three times as strong, the ratio should be √3 = 1.73; it was 1.75.
+- **Moved again.** In the same run the pit stall was moved to `long` 50, and the kart started at x = −50.6. Split 1 was moved to x = 10, and `RunSplit` came at x = 9.5.
+- **Crash.** With the track of world 1 replaced like this, going back to the pit crashed the game.
+
+Not covered: 371–374, wall types other than `0`, deformation, the shade values, how anything looks, and anything online.
 
 ## Unknowns
 
 - What the ninth float of a `.trp` material does.
-- Whether the game misses anything in a `.trp` without a trailer. Without limits there is no grid, so no rubber (inferred).
-- The format of `.trh`, and what the second and third extra line are for.
-- `[data] code` in the `.ini`, and what uses `pit_in` and `pit_out`.
-- The last six of the 12 values and the leaves of the shade tree in `.map`, and the names of the extra maps.
-- How grass, bumps with other values and custom objects look and feel: someone has to drive and look.
+- What lines 2 and 3 are for (inferred: pit entry and exit), and what `pit_in` and `pit_out` were meant for.
+- The names of the extra maps of a `.map` texture.
+- How grass, bumps with other values, height maps and custom models look and feel: someone has to drive and look.
