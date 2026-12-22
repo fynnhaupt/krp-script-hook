@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "krp-script-hook"
-version = "0.1.0-rc.0"
+version = "0.1.0"
 dependencies = [
  "image",
  "krp-script-hook-sdk",
@@ -97,7 +97,7 @@ version = "0.0.0"
 
 [[package]]
 name = "krp-script-hook-sdk"
-version = "0.1.0-rc.0"
+version = "0.1.0"
 
 [[package]]
 name = "miniz_oxide"
