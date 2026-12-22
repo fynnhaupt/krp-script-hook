@@ -7,6 +7,7 @@
 
 use std::ffi::{c_char, c_void};
 
+use crate::change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
 use crate::data::{
     Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
     TrackPosition, Vec3,
@@ -25,7 +26,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 3 };
+pub const VERSION: Version = Version { major: 0, minor: 4 };
 
 impl Version {
     /// Whether a hook with this version can run a script built with `script`.
@@ -157,6 +158,9 @@ pub enum Level {
     Error = 2,
 }
 
+/// Changes something about a kart, given by its race number.
+pub type SetKart<T> = unsafe extern "C" fn(ScriptId, kart: i32, T) -> Status;
+
 /// Writes one thing, or returns [`NOTHING`].
 pub type Ask<T> = unsafe extern "C" fn(ScriptId, out: *mut T) -> Status;
 /// Writes at most `room` things and returns how many there are.
@@ -246,6 +250,62 @@ pub struct Api {
     ) -> Status,
     /// Frees a picture.
     pub free_image: unsafe extern "C" fn(ScriptId, image: u32),
+    /// Holds a driving control at a value.
+    pub hold_control: unsafe extern "C" fn(ScriptId, Control, value: f32) -> Status,
+    /// Gives a driving control back to the player.
+    pub release_control: unsafe extern "C" fn(ScriptId, Control),
+    /// Holds a driving aid on or off.
+    pub hold_aid: unsafe extern "C" fn(ScriptId, Aid, is_on: bool) -> Status,
+    /// Leaves a driving aid to the player's settings.
+    pub release_aid: unsafe extern "C" fn(ScriptId, Aid),
+    /// Shifts a kart up or down.
+    pub shift: SetKart<bool>,
+    /// Puts a kart on the ground, standing; `reset` makes it as new.
+    pub place_kart: unsafe extern "C" fn(
+        ScriptId,
+        kart: i32,
+        position: Vec3,
+        heading: f32,
+        reset: bool,
+    ) -> Status,
+    /// Moves and turns a kart with its speed.
+    pub move_kart: SetKart<*const Pose>,
+    /// Sets the velocity of a kart in the world.
+    pub set_velocity: SetKart<Vec3>,
+    /// Sets the angular velocity of a kart about its axes.
+    pub set_angular_velocity: SetKart<Vec3>,
+    /// A value of a kart.
+    pub kart_value: unsafe extern "C" fn(ScriptId, kart: i32, KartValue, out: *mut f32) -> Status,
+    /// Sets or holds a value of a kart.
+    pub set_kart_value: unsafe extern "C" fn(ScriptId, kart: i32, KartValue, amount: f32) -> Status,
+    /// Lets a held value of a kart go back.
+    pub release_kart_value: unsafe extern "C" fn(ScriptId, kart: i32, KartValue),
+    /// A value of the world.
+    pub world_value: unsafe extern "C" fn(ScriptId, WorldValue, out: *mut f32) -> Status,
+    /// Holds a value of the world.
+    pub hold_world_value: unsafe extern "C" fn(ScriptId, WorldValue, amount: f32) -> Status,
+    /// Lets a value of the world go back.
+    pub release_world_value: unsafe extern "C" fn(ScriptId, WorldValue),
+    /// What a kart offers for an item of its setup.
+    pub setup_item:
+        unsafe extern "C" fn(ScriptId, kart: i32, SetupItem, out: *mut SetupChoices) -> Status,
+    /// Copies the name of a choice, without a zero at the end. Returns its length, or `0` if there
+    /// is no such choice.
+    pub setup_choice: unsafe extern "C" fn(
+        ScriptId,
+        kart: i32,
+        SetupItem,
+        index: i32,
+        buffer: *mut c_char,
+        size: usize,
+    ) -> usize,
+    /// Changes the setup of a kart, all of the changes or none.
+    pub change_setup: unsafe extern "C" fn(
+        ScriptId,
+        kart: i32,
+        changes: *const SetupChange,
+        count: usize,
+    ) -> Status,
 }
 
 impl std::fmt::Debug for Api {

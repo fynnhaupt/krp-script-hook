@@ -22,6 +22,10 @@ crate-type = ["cdylib"]
 name = "menu"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "tuning"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

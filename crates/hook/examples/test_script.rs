@@ -2,8 +2,8 @@
 //! `shared` start with the script's name, so that several copies can run at once.
 
 use krp_script_hook_sdk::{
-    Align, Color, Context, Control, Event, Focus, Font, Hotkey, Image, Key, Result, Script,
-    Telemetry, script,
+    Aid, Align, Color, Context, Control, Event, Focus, Font, Hotkey, Image, KartValue, Key, Pose,
+    Result, Script, SetupChange, SetupItem, Telemetry, Vec3, WorldValue, script,
 };
 
 struct TestScript {
@@ -69,12 +69,106 @@ fn recurse(context: &mut Context) {
     std::hint::black_box(context);
 }
 
+/// Changes the kart: a word for the function, then its numbers. Values, controls, aids and items go
+/// by their codes.
+fn change(context: &mut Context, arguments: &[String]) -> Option<String> {
+    let numbers: Vec<f32> = arguments
+        .iter()
+        .skip(1)
+        .filter_map(|text| text.parse().ok())
+        .collect();
+    let number = |index: usize| numbers.get(index).copied();
+    let code = |index: usize| number(index).map(|number| number as i32);
+    let vector = || Some(Vec3::new(number(0)?, number(1)?, number(2)?));
+    let kart = context.player_kart()?.number;
+    let result = match arguments.first()?.as_str() {
+        "hold" => context.hold_control(Control(code(0)?), number(1)?),
+        "let" => {
+            context.release_control(Control(code(0)?));
+            Ok(())
+        }
+        "aid" => context.hold_aid(Aid(code(0)?), number(1)? != 0.0),
+        "unaid" => {
+            context.release_aid(Aid(code(0)?));
+            Ok(())
+        }
+        "shift" => context.shift(kart, number(0)? > 0.0),
+        "place" => context.place_kart(kart, vector()?, number(3)?),
+        "reset" => context.reset_kart(kart, vector()?, number(3)?),
+        "move" => context.move_kart(kart, &Pose::upright(vector()?, number(3)?)),
+        "speed" => context.set_velocity(kart, vector()?),
+        "spin" => context.set_angular_velocity(kart, vector()?),
+        "get" => {
+            return Some(format!(
+                "{:?}",
+                context.kart_value(kart, KartValue(code(0)?))
+            ));
+        }
+        "set" => context.set_kart_value(kart, KartValue(code(0)?), number(1)?),
+        "free" => {
+            context.release_kart_value(kart, KartValue(code(0)?));
+            Ok(())
+        }
+        "gravity" => context.hold_world_value(WorldValue::GRAVITY, number(0)?),
+        "ungravity" => {
+            context.release_world_value(WorldValue::GRAVITY);
+            Ok(())
+        }
+        "state" => {
+            let state = context.kart_state(kart)?;
+            let (pose, v) = (state.pose, state.velocity);
+            return Some(format!(
+                "at {:.3} {:.3} {:.3} heading {:.2} velocity {:.2} {:.2} {:.2} rpm {:.0} gear {}",
+                pose.position.x,
+                pose.position.y,
+                pose.position.z,
+                pose.heading(),
+                v.x,
+                v.y,
+                v.z,
+                state.rpm,
+                state.gear
+            ));
+        }
+        "setup" => {
+            for item in SetupItem::ALL {
+                let Some(choices) = context.setup_item(kart, *item) else {
+                    continue;
+                };
+                let names: Vec<_> = (0..choices.count)
+                    .filter_map(|index| context.setup_choice(kart, *item, index))
+                    .collect();
+                let text = format!("{item:?} {}: {}", choices.index, names.join(", "));
+                context.log().info(text);
+            }
+            Ok(())
+        }
+        "choose" => {
+            let changes: Vec<_> = numbers
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| SetupChange {
+                    item: SetupItem(pair[0] as i32),
+                    index: pair[1] as i32,
+                })
+                .collect();
+            context.change_setup(kart, &changes)
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })
+}
+
 impl Script for TestScript {
     fn load(context: &mut Context) -> Result<Self> {
         let name = context.name();
         for command in [
             "say", "frames", "panic", "fault", "overflow", "recurse", "draw", "take", "release",
-            "hotkey", "keys",
+            "hotkey", "keys", "kart",
         ] {
             context.register_command(&format!("{name}-{command}"), "For the tests")?;
         }
@@ -165,6 +259,10 @@ impl Script for TestScript {
                 context.control(Control::THROTTLE),
                 context.mouse(),
             )),
+            Some("kart") => match change(context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
             _ => log.info("shared was called"),
         }
     }

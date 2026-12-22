@@ -50,6 +50,7 @@
 #![warn(missing_docs)]
 
 pub mod abi;
+mod change;
 mod context;
 mod data;
 mod draw;
@@ -60,6 +61,7 @@ mod panel;
 #[doc(hidden)]
 pub mod runtime;
 
+pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
 pub use context::Context;
 pub use data::*;
 pub use draw::*;

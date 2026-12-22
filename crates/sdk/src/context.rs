@@ -217,7 +217,7 @@ impl Context {
         self.ask(|out| unsafe { (self.api.track_pose)(self.script, position, out) })
     }
 
-    fn ask<T: Default>(&self, ask: impl FnOnce(*mut T) -> Status) -> Option<T> {
+    pub(crate) fn ask<T: Default>(&self, ask: impl FnOnce(*mut T) -> Status) -> Option<T> {
         let mut out = T::default();
         (ask(&mut out) == abi::OK).then_some(out)
     }
@@ -252,7 +252,7 @@ impl Context {
 }
 
 /// Asks for a list, again with more room if it didn't fit.
-fn fill<T: Clone + Default>(list: impl Fn(*mut T, usize) -> usize) -> Vec<T> {
+pub(crate) fn fill<T: Clone + Default>(list: impl Fn(*mut T, usize) -> usize) -> Vec<T> {
     let mut items = vec![T::default(); 50];
     loop {
         let count = list(items.as_mut_ptr(), items.len());

@@ -14,7 +14,7 @@ The engine's vehicle object of a kart: what a script can read from it, what it c
 | Change the kart's velocity | Write the linear velocity of its four [bodies](#bodies), not the vehicle's velocity field | observed |
 | Make it jump | The same, with `y` | observed |
 | Move it a little, keeping its speed | Add the same offset to the position of all four bodies | observed |
-| Turn it | Turn all four bodies around one point: positions, matrices and quaternions. Lift the kart about 0.3 m, see [Bodies](#bodies) | observed |
+| Turn it, or move it far | Turn all four bodies around one point: positions, matrices and quaternions, and the wheels' contact points with them, see [Bodies](#bodies) | observed |
 | Put it somewhere, standing | Engine call 481 `(handle, x, z, yaw, y)`; 482 also resets fuel, temperatures, damage and tyres | observed |
 | Push it | Add a force to the central body with `0x30dcd0`, each 2 ms step: the force only lasts one step | observed |
 | Freeze it | Engine call 483 `(handle, 1)`; `(handle, 0)` lets go | observed |
@@ -75,6 +75,7 @@ Rules for changing motion:
 - Write from the game's main thread, between two frames or in a callback, as the probe does. Writing from another thread can hit the middle of a step (inferred).
 - The wheels keep their own angular speed, so a kart sped up through its bodies first drags its wheels along. To avoid the dip, also write speed / tyre radius to the front wheels' `+0x780` and to the rear axle speed `0x246B0` (observed: set to 8 m/s, the kart then lost only the 0.2 m/s each second it always loses when rolling).
 - **Turning on the ground gets a kick from the tyres.** They take their slip from how far the contact point moved since the last step (`0x1d1850`). A kart turned by 90° on the spot was thrown back by about 11° within 0.1 s; turned in the same way but 0.3 m higher, it landed and kept exactly 90° (observed).
+- **To move or turn a kart far, move its contact points too:** `+0x68C` (the step before) and `+0x698` (the last step) of each wheel. The tyres take their speed over the ground from the difference, divided by the step (`0x1d1850`). With 40 m between them the game looked for ground outside the track's grid and ended (`0x250c8c`, observed). With both points turned and moved along, a kart jumped 160 m, and one turned by 90° on the ground kept 90.1° without a kick (observed).
 - An angular velocity alone only works in the air: 3 rad/s written to all four bodies of a standing kart was gone within 0.1 s; during a jump the kart kept turning, at 1.7 rad/s (observed). The bodies share the turn through their hinges, so it is lower than what was written (inferred).
 
 ## What sticks when written
