@@ -23,7 +23,7 @@ pub enum Command {
     Leave,
     /// Close the game from anywhere.
     Quit,
-    /// Save a screenshot into a folder.
+    /// Save a screenshot into a folder. Refused if the game started minimized.
     Shot(String),
     /// Log the state once.
     State,

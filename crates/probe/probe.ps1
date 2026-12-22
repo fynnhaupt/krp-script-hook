@@ -24,10 +24,12 @@ crates\probe\probe.ps1 stop -Name b
 .DESCRIPTION
 start   Builds and installs the probe, starts a test session and waits for the pit.
         -Kart and -Track pick the kart and the track. -Minimized keeps the window out
-        of the way and leaves the focus where it is; screenshots are black then.
+        of the way and leaves the focus where it is; no screenshots then.
         -Settings sets what docs\research\launch.md lists under [settings], such as temperature=30,
         and with a section in front any other key, such as kart.paint=red.
-        -Join <address> joins a server instead of starting a test session.
+        -Join <address> joins a server instead of starting a test session; -Kart and -Track have no
+        effect then. A second game on one PC needs a port of its own:
+        -Join '127.0.0.1:54410 -clientport 54511'.
         -Timeout is how many seconds the game may take to the pit.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
 stop    Closes the game, and removes the probe with the last one.

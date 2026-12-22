@@ -323,7 +323,7 @@ impl Probe {
                 Some(Command::Leave) if in_pit => game::leave(),
                 Some(Command::Quit) => game::quit(),
                 Some(Command::Shot(folder)) => match CString::new(folder) {
-                    Ok(folder) => game::screenshot(&folder),
+                    Ok(folder) => return game::screenshot(&folder),
                     Err(_) => return false,
                 },
                 Some(Command::State) => log_state(),

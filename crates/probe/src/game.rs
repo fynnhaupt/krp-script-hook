@@ -14,6 +14,8 @@ const SCREEN_STACK: usize = 0x66E300;
 const SCREEN_DEPTH: usize = 0x5722D8;
 const LOCAL_SLOT: usize = 0x67AD10;
 const SLOTS: usize = 0x6F8540;
+/// The window's width as the game read it when it made the window.
+const WINDOW_WIDTH: usize = 0x66B9C8;
 const FIND_VEHICLE: usize = 0x1E90B0;
 
 const TESTING_PIT_CALLBACK: usize = 0x111BC0;
@@ -222,9 +224,17 @@ pub unsafe fn quit() {
     unsafe { dispatcher()(35) };
 }
 
+/// Takes a screenshot; `false` if the game started minimized. Its window then has no size, and the
+/// JPEG library ends the game over an empty picture.
+///
 /// # Safety
 /// Must run on the main thread of the hooked game.
-pub unsafe fn screenshot(folder: &CStr) {
+pub unsafe fn screenshot(folder: &CStr) -> bool {
+    // SAFETY: static data.
+    if unsafe { read::<i32>(WINDOW_WIDTH) } == 0 {
+        return false;
+    }
     // SAFETY: engine call 29 takes a folder and copies it.
     unsafe { dispatcher()(29, folder.as_ptr()) };
+    true
 }
