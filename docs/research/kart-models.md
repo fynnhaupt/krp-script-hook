@@ -51,7 +51,7 @@ Memory of the script: one model block of 33,016 bytes (`0x80F8`), one [512 struc
 - **A ghost of the player's own kart** needs no 524 and 525: the slot holds a handle of the same kind at `0x9EBC` and the setup at `0x9BF8` (observed), and the ids at `0x30` and after ([game-state.md](game-state.md#layout)).
 - **Step 4 stops the game for 0.3 to 0.5 s** (observed: 323, 408 and 516 ms). Do it in the pit, or preload.
 - Until the first pose the kart stands at the world's origin (observed), so pose it in the same frame. The hidden flag is clear after building.
-- The block outlives a trip to the pit and back (observed). It was also still allocated when a session was left; there the program ended without an error (observed). Going on to the menu and to the next session with a block was not tried. Free it at the end of the session at the latest.
+- The block outlives a trip to the pit and back (observed). It was also still allocated when a session was left; there the program ended without an error (observed). Its models, shadows, sounds and reflection map should also last into the menu and the next session: the game frees none of a script's, as tried with single ones ([lifetimes.md](lifetimes.md#all-resources); inferred for a whole block). So free it yourself, at the end of the session at the latest.
 - `0x737f0` frees the models but does not clear the block. Clear it, or build again into it; both builders clear it first. Do not call it twice (inferred).
 - On the stock track `essay` the kart casts a shadow (observed). On the test track none was visible.
 
@@ -117,6 +117,16 @@ With zeros behind the matrix the kart stands with straight wheels (observed). Ta
 
 Empty text (not a null pointer) stands for "no paint". Without paints kart and suit are white (observed).
 
+**Check the helmet first:** `0x64380` takes any, also one for another type of driver. When the game reloads a kart from its slot (`0x93290`), it calls `0x2d210(kart id, helmet id, char out[112])` before and passes `out` as the helmet:
+
+| Result | Meaning | `out` |
+| ------ | ------- | ----- |
+| `0` | the helmet has the `driver_type` of the kart | its id |
+| `1` | it does not, or is not installed | the first helmet that fits |
+| `2` | no helmet fits, or the kart is unknown | not written |
+
+After `1` or `2` the game passes an empty helmet paint.
+
 | Flag | Meaning | Used by the game for |
 | ---- | ------- | -------------------- |
 | `0x01` | no sounds | trainers |
@@ -156,7 +166,7 @@ Lookups for the indexes: `0x2c3a0` intake, `0x2d190` helmet, `0x2ec30` dash, eac
 
 | Function | Does |
 | -------- | ---- |
-| `0x64df0`, `0x65e60` | Swap bodywork with fuel tank, intake and dash: free the old models and load the new ones from files. The first does one set, the second both sets of a block, and keeps the new parts hidden if the block is hidden. For the kart in the menus (`0x116c60`); not tried |
+| `0x64df0`, `0x65e60` | Swap bodywork with fuel tank, intake and dash: free the old models and load the new ones from files. The first does one set, the second both sets of a block, and keeps the new parts hidden if the block is hidden. The game uses the second for the kart in the menus (`0x116c60`), but it also works on the player's kart on the track (observed). Each swap leaves the old parts' entries behind in the shadow groups, which hold at most 20 each. Arguments and limits: [live-swaps.md](live-swaps.md#one-part-0x65e60) |
 | `0x731f0(kart index, bodywork index, paint id, model*)` | Finds a paint file and paints one model with it (engine call 158) |
 | `0x73570(block)` | Hides everything |
 | `0x735e0(block)` | Clears the hidden flag. The next pose shows the kart |
@@ -403,10 +413,9 @@ Five games with the [probe](../../crates/probe), alone, on the test track and on
 
 The number of models was read from the first `int` behind the pointer at `0x975990`.
 
-Not covered: the dash of an own block, sounds of an own block, replay, race and pit screens, sessions with other players, rain, VR, lost and damaged parts, wing and front brakes, `0x64df0` and `0x65e60`, mods, how smooth it looks in motion. The blurred rims at high wheel speed were posed, but made no difference that could be judged in the picture.
+Not covered: the dash of an own block, sounds of an own block, replay, race and pit screens, sessions with other players, rain, VR, lost and damaged parts, wing and front brakes, mods, how smooth it looks in motion. `0x65e60` was checked in [live-swaps.md](live-swaps.md#runtime-check), `0x64df0` only through it. The blurred rims at high wheel speed were posed, but made no difference that could be judged in the picture.
 
 ## Unknowns
 
-- What happens to a block that is still alive when the game goes back to the menu and starts another session.
 - Whether a script's preloaded parts get in the way of the game's own in an online session.
 - Whether the driver's hand meets the shift lever exactly.
