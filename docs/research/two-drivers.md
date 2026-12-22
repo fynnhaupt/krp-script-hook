@@ -41,7 +41,7 @@ What a script sees of another player's kart, and what the other player sees of a
 | He left | Race number and laps | Slot in the other games |
 | ------- | -------------------- | ----------------------- |
 | with a lap | his old number, and his laps are back | his old slot, with its models |
-| without a lap | a new random number, as his wished one was taken | a new slot; the old one stays in use, with `0x8590` `0` |
+| without a lap | a new random number, as his wished one was taken | a new slot; the old one stays in use at first, with `0x8590` `0`, and was free some minutes later |
 
 - **A kart in a new slot is invisible at first.** If the driver joins while the player is on the track, his kart is there and has its label, but no models, until the player has been in the pit once ([joining](two-clients.md#joining-and-leaving), seen here with real drivers).
 - Engine calls 843 (login data) and 856 (ping, away flag) work with the other's client id. For the player himself 856 takes `-1`; with the own client id it returned `1`.
@@ -100,7 +100,7 @@ With three drivers it was the same, in all three games. The gaps are to the lead
 | 0.2 s later the second does | `0`, `198`, `0` |
 | 3.3 s after that the third does | `0`, `198`, `3513` |
 
-In the second lap `RunSplit` gave the difference to the first lap at that split. A script that wants a live gap has to work it out itself.
+`RunSplit` gave the difference to the own best lap at that split. In a test session the gap is the difference of the best laps; a driver without a valid lap had the leader's best lap as a negative number there (`-47460`). A script that wants a live gap has to work it out itself.
 
 ## When the other driver leaves
 
@@ -131,7 +131,7 @@ In the game of the driver who left, `RunDeinit` came.
 
 ### When a driver is dropped
 
-A client that is silent for 100 s is dropped by the server. The game of one guest was put to sleep for 112 s, and the host and a third driver watched (observed, four times in all, once with a lap; the first time without the third driver):
+A client that is silent for 100 s is dropped by the server. The game of one guest was put to sleep for 112 s, and the host and a third driver watched (observed, seven times in all, twice with a lap; the first time without the third driver):
 
 | Time | In the other players' games |
 | ---- | --------------------------- |
@@ -153,14 +153,14 @@ A kart drove at 9.0 m/s into the back of a standing one. There were five such co
 
 - **Each game works out the contact for itself, and here they agreed.** The one that hit fell to about 3 m/s, the other got between 6 and 9 m/s. Around the contact the shown positions were up to 20 to 35 cm off.
 - **Both games have a [hit record](physics-worlds.md#hit-records)** in world 1: kind `6` for the own kart, kind `7` for the other. The closing speeds were −9.00 and −9.02 m/s.
-- **Each game writes one contact marker** (type `3`) into its [replay](replays.md), with the own race number, the other's, and a lead-in of 1,110 to 1,140 ms.
+- **Each game writes one contact marker** (type `3`) into its [replay](replays.md), with the own race number, the other's, and a lead-in of 1,100 to 1,170 ms (1,420 to 1,520 ms when one game or both had [collisions off](#switching-collisions-off)).
 
 ### Contact between two others
 
 A third driver stood next to the track while the same contact happened, six times at 9.0 m/s, some with [collisions off](#switching-collisions-off) in the other games:
 
 - **His game has a hit record too**: kind `7` on both sides, with the speed −9.00 m/s. It also writes a contact marker with the race numbers of the two, and not his own.
-- The two karts in his game are only pushed by the bodies there until the next network data. For about 0.1 to 0.2 s he saw a slightly different crash: the one that hit still at 9 m/s, the other one leaping off with 8 m/s instead of 6. After 0.3 s all three games agreed within 20 cm.
+- The two karts in his game are only pushed by the bodies there until the next network data. For about 0.1 to 0.2 s he saw a slightly different crash, not the same each time: for example the one that was hit leaping off with 7 or 8 m/s instead of 5 or 6. After 0.3 s all three games agreed within 20 cm.
 - So a script that counts contacts by hit records or markers has to compare the race numbers or the kind with the own kart (`6`).
 
 ### Contacts on the server
@@ -252,6 +252,7 @@ Method: the same with three games on one PC, one host and two guests, and room f
 - **The third driver saw the same as the second** in all of them: for example a kart floating at 2.6 m, the new tyres after 860, and after the block the kart gone 0.8 s after it began and back at 5.3 s.
 - **Shown pose.** A kart that sped up to 8.8 m/s and weaved was 3 cm (median) off in one game and 13 cm in another, at most 11 and 27 cm. With a small [budget](network.md#which-karts-the-server-sends) the first one became 3 cm, at most 21 cm, when the kart came every 3rd or 4th tick, and 12 cm, at most 24 cm, when it came every 4th tick only.
 - **New:** everything above that names a third driver.
+- **Checked again** by a separate check with its own three games, the roles of the guests swapped: slots and lists, private chat, contact and collision bits, 481, gravity, setup, damage, the 5 s block, three drops (one with a lap), joining again with and without a lap, the plate, leaving with a lap and the new start of the session, and two races over two laps. Same results; the shown pose was 1.5 and 7 cm off (median), at most 8 and 20 cm.
 
 Not repeated: the fields of a remote kart, repainting or hiding the own model, a spawned kart, away drivers.
 

@@ -276,10 +276,10 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 
 Once per tick the server (`0x307780`) makes one datagram of kart data per client:
 
-1. **Order.** It lists all karts on the track except the client's own, sorted by distance. The distance is measured from the kart the client watches, or from the reported camera position when he watches none (call 837).
-2. **Budget.** Each client has a number at `+0x48` of its record (`0x9A26A0`, 4,568 bytes each): kart states per second, in effect. `0` means no limit. It is the smaller of the server's `bandwidth` and the client's own setting, or the other one if one of them is `0`. The client in the server's own process always has `0`.
+1. **Order.** It lists all karts on the track except the client's own, sorted by distance. The distance is measured from the kart the client watches, or from the reported camera position when he watches none, or one that is not on the track (call 837).
+2. **Budget.** Each client has a number at `+0x48` of its record (`0x9A26A0`, 4,568 bytes each): kart states per second, in effect. `0` means no limit. It is the smaller of the server's `bandwidth` and the client's own setting, or the other one if one of them is `0`. The client in the server's own process always has `0`. **In the game itself the setting counts only when call 880 gives `2`** (logged in, inferred): else both the hosting screen (`0xDAA60`) and the joining client (`0x842D0`, `0x84550`) use `-1`, no limit (read). A dedicated server takes it from its ini file. In the test sessions, without a login, all budgets were `0` (observed).
 3. **Shares.** The budget is split into places that are filled in the order of distance: first some karts in every tick, then some in every 2nd, every 3rd and every 4th tick (table). **A kart beyond the last place is not sent at all.**
-4. **Size.** What is due goes into one datagram of at most 1,400 bytes. It ends at the first kart that does not fit; that one is still due in the next tick. An intact kart takes 64 bytes (54 packed), so about 21 fit; a damaged one took 79.
+4. **Size.** What is due goes into one datagram of at most 1,400 bytes. It ends at the first kart that does not fit; that one is still due in the next tick. An intact kart takes 64 to 66 bytes (10 more than its packed state), so about 21 fit; a damaged one took 79 or 80.
 
 | `bandwidth` | Budget (`0xDA9D0`) | Places in every tick | Every 2nd | Every 3rd | Every 4th | Karts in all |
 | ----------- | ------ | -- | -- | -- | -- | -- |
@@ -290,12 +290,12 @@ Once per tick the server (`0x307780`) makes one datagram of kart data per client
 | `3` high | 192 | 1 | 3 | 4 | 7 | 15 |
 | `4` very high | 384 | 3 | 5 | 8 | 13 | 29 |
 
-The places are worked out from the code. With three drivers, the host lowered the budget of one guest in its own memory, and the ticks between two samples were counted (observed; "near" was 12 m away, "far" 24 m):
+The places are worked out from the code. With three drivers, the host lowered the budget of one guest in its own memory, and the ticks between two samples were counted (observed, and again in a separate check with the other guest; "near" was 12 m away, "far" 24 or 36 m):
 
 | Budget | Near kart | Far kart |
 | ------ | --------- | -------- |
-| 0 | every tick | every tick |
-| 128 | every tick | every 2nd |
+| 0, 384 | every tick | every tick |
+| 192, 128 | every tick | every 2nd |
 | 64, 56, 40 | every 2nd | every 3rd |
 | 20 | every 3rd | every 4th |
 | 17 | every 3rd | **never** |
@@ -304,7 +304,7 @@ The places are worked out from the code. With three drivers, the host lowered th
 
 That is what the code gives for two karts. A kart that is not sent is gone in that client's game (slot `0x85B8` is `0`). When the guest's call 837 named a point next to the far kart, the two karts changed places at once, and with a budget of 10 or 17 the near kart was the one that vanished (observed).
 
-**For a script:** with the default `2` a client gets the 10 nearest karts only. A camera at another place of the track needs call 837 to name that place, else the karts there can be missing.
+**For a script:** on a server with the default `2` a client gets the 10 nearest karts only (read). A camera at another place of the track needs call 837 to name that place, else the karts there can be missing.
 
 ## Client calls
 
