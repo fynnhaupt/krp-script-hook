@@ -1,0 +1,291 @@
+use crate::data::codes;
+use crate::{
+    Conditions, Disqualification, DriverState, Lap, Offence, Pose, SessionKind, SessionState, Text,
+    Vec3, Weather,
+};
+
+/// The number the server knows a player by, from joining until leaving. The next player gets
+/// another one, so a script can keep it. Not the race number.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PlayerId(pub i32);
+
+/// Somebody who has joined the server, to drive or only to watch.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Player {
+    /// Names the player for [`Context::send_chat_to`](super::Context::send_chat_to) and
+    /// [`Context::kick`](super::Context::kick).
+    pub id: PlayerId,
+    /// The player's name.
+    pub name: Text<96>,
+    /// Names the player's licence, so it is the same on every visit. Written as in the server's
+    /// log and the live feed.
+    pub guid: Text<32>,
+    /// The race number, `0` for a spectator.
+    pub number: i32,
+    /// Watches and doesn't drive. Who joins during a race is a spectator at first, and can become
+    /// a driver later, which gives a [`number`](Self::number). No event tells of that.
+    pub is_spectator: bool,
+    /// The kart is on the track and not in the pit.
+    pub on_track: bool,
+    /// May be watching the track live, with the pit's button "Replay". Like for a kart on the
+    /// track, [`Context::restart_event`](super::Context::restart_event) would crash that game.
+    ///
+    /// The server only knows where a player looks from. A driver who isn't on the track either
+    /// looks at the own kart in the pit, or watches. A spectator sees the same in both cases, so
+    /// this is always `true` for one, as it is for everybody in the first moment after joining.
+    pub may_watch: bool,
+}
+
+/// A driver in the results. Those who left stay there while they have a lap.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Driver {
+    /// The race number.
+    pub number: i32,
+    /// The driver's name.
+    pub name: Text<128>,
+    /// As in [`Player::guid`].
+    pub guid: Text<32>,
+    /// The kart's name.
+    pub kart: Text<128>,
+    /// Has not left.
+    pub is_connected: bool,
+}
+
+/// A kart on the track.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Kart {
+    /// The race number.
+    pub number: i32,
+    /// Where it is, as in [`KartState::pose`](crate::KartState::pose).
+    pub pose: Pose,
+    /// Velocity in the world, in metres per second.
+    pub velocity: Vec3,
+    /// Speed in metres per second.
+    pub speed: f32,
+}
+
+/// A track that is installed on the server, or one layout of it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Track {
+    /// The folder's name.
+    pub id: Text<96>,
+    /// The layout's folder, empty for the main one.
+    pub layout: Text<96>,
+    /// The name.
+    pub name: Text<128>,
+}
+
+/// The weather that an event has from its start. Unlike [`Weather`] it has only what the settings
+/// of a server have.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EventWeather {
+    /// The sky.
+    pub conditions: Conditions,
+    /// Of the air in °C, -50 to 60.
+    pub temperature: i32,
+    /// In metres per second, 0 to 50.
+    pub wind_speed: i32,
+    /// In degrees: 0, 45, 90 and so on up to 315.
+    pub wind_direction: i32,
+    /// How wet the track is at the start, from `0` to `1`.
+    pub wetness: f32,
+}
+
+impl EventWeather {
+    /// A usual weather with this sky: 20 °C and dry, a bit colder with clouds, and 14 °C on a wet
+    /// track in rain; no wind.
+    pub fn new(conditions: Conditions) -> Self {
+        let weather = Weather::new(conditions);
+        Self {
+            conditions,
+            temperature: weather.air_temperature as i32,
+            wetness: weather.wetness,
+            ..Self::default()
+        }
+    }
+}
+
+/// What is different when the event starts again; see
+/// [`Context::restart_event`](super::Context::restart_event). What isn't given stays.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EventPlan {
+    /// The track. Its name doesn't count.
+    pub track: Option<Track>,
+    /// The weather.
+    pub weather: Option<EventWeather>,
+}
+
+impl EventPlan {
+    /// The same event once more.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Goes to another track, given by the names of its folder and of the layout's, which is empty
+    /// for the main one.
+    pub fn with_track(self, id: &str, layout: &str) -> Self {
+        let track = Track {
+            id: id.into(),
+            layout: layout.into(),
+            ..Track::default()
+        };
+        Self {
+            track: Some(track),
+            ..self
+        }
+    }
+
+    /// Changes the weather.
+    pub fn with_weather(self, weather: EventWeather) -> Self {
+        Self {
+            weather: Some(weather),
+            ..self
+        }
+    }
+}
+
+/// What a player wrote.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ChatMessage {
+    /// Who wrote it.
+    pub player: Player,
+    /// What it says.
+    pub text: Text<300>,
+}
+
+codes! {
+    /// Why a player isn't there any more.
+    LeaveReason {
+        /// Left.
+        LEFT = 0,
+        /// The connection broke.
+        TIMED_OUT = 1,
+        /// An error of the game.
+        ERROR = 2,
+        /// The player's track or karts differ from the server's.
+        DIFFERENT_DATA = 3,
+        /// Kicked by a script or an admin.
+        KICKED = 4,
+        /// Kicked by a poll.
+        KICKED_BY_POLL = 5,
+        /// Banned by an admin.
+        BANNED = 6,
+        /// Banned by a poll.
+        BANNED_BY_POLL = 7,
+        /// The ping was too high.
+        PING = 8,
+        /// A check of the player's data failed.
+        FAILED_CHECK = 9,
+        /// The event starts again. The player is still connected and joins once more, with the
+        /// same [`PlayerId`], after pressing "Start".
+        RESTART = 100,
+    }
+}
+
+/// Something that happened on the server; see [`Script::event`](super::Script::event).
+///
+/// `number` is the race number of the driver it is about.
+//
+// The C interface passes it as this tagged union. New ones go to the end.
+#[repr(C, u32)]
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "scripts get a reference, and a box can't cross the C interface"
+)]
+pub enum Event {
+    /// A player has finished loading and is there. Messages reach the player from now on.
+    PlayerJoined(Player),
+    /// A player isn't there any more. Comes exactly once after each
+    /// [`PlayerJoined`](Self::PlayerJoined); who leaves while loading is never told of.
+    PlayerLeft {
+        /// The player as last seen.
+        player: Player,
+        /// Why.
+        reason: LeaveReason,
+    },
+    /// The event has started again, maybe on another track or in other weather: a script, an admin
+    /// or the server's own settings did that. Nobody has joined yet, and the results are empty.
+    EventStarted,
+    /// Another session runs now, or the same one began again, which clears its laps. With
+    /// [`WAITING`](SessionKind::WAITING) the server waits, for example since the last player left.
+    SessionStarted {
+        /// Its kind.
+        kind: SessionKind,
+        /// Which one of several of its kind, from 0.
+        group: i32,
+    },
+    /// The session went on to another state. A session that is ended early skips some: a race
+    /// goes to [`COMPLETED`](SessionState::COMPLETED) without [`OVER`](SessionState::OVER).
+    SessionState(SessionState),
+    /// A driver completed a lap.
+    Lap(Lap),
+    /// A driver passed a split.
+    Split {
+        #[allow(missing_docs)]
+        number: i32,
+        /// Which lap, from 1.
+        lap: i32,
+        /// Which split, from 0.
+        split: i32,
+        /// Since the start of the lap, in milliseconds.
+        time: i32,
+    },
+    /// A driver is out of the race.
+    Out {
+        #[allow(missing_docs)]
+        number: i32,
+        /// How.
+        state: DriverState,
+        /// Why, if disqualified.
+        reason: Disqualification,
+    },
+    /// A driver got a penalty.
+    Penalty {
+        #[allow(missing_docs)]
+        number: i32,
+        /// In which lap, from 1.
+        lap: i32,
+        /// What for.
+        offence: Offence,
+        /// Added to the race time, in milliseconds; `0` if the driver was put to the last place
+        /// instead.
+        time: i32,
+    },
+    /// A player wrote to everybody. Messages of the server and its scripts don't come, nor what
+    /// one player writes to another.
+    ///
+    /// Text that starts with `!` never arrives, as the player's game takes it as a command for the
+    /// server. So let commands for a script start with something else, such as `/`. All others see
+    /// them too.
+    Chat(ChatMessage),
+}
+
+impl Event {
+    /// How many there are in this version of the interface.
+    pub(crate) const COUNT: u32 = 10;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_changes_only_what_is_given() {
+        let plan = EventPlan::new().with_track("essay", "");
+        assert_eq!(plan.track.unwrap().id, "essay");
+        assert!(plan.weather.is_none());
+        let rain = plan.with_weather(EventWeather::new(Conditions::RAIN));
+        assert_eq!(rain.track, plan.track);
+        let weather = rain.weather.unwrap();
+        assert_eq!((weather.temperature, weather.wetness), (14, 1.0));
+    }
+}

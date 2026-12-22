@@ -540,7 +540,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 773 | `0x309b70` | `(out error)` | Why the start failed, `0` if it did not (`0` observed) |
 | 774 | `0x309b90` | `(out state, out reason, out part, out code)` | The mirroring server's connection to the other: `0` none, `1` connecting, `2` connected, `3` in the session. The rest as for 828. **A normal server gives `3` too** (observed), so this doesn't tell whether a server mirrors another |
 | 771 | | – | Stops the server: game event 14 comes, the state `0x9954A4` goes from `3` to `0`, and a dedicated server's process runs on (observed) |
-| 772 | `0x309e90` | `(settings, size)` | Starts the event again with new settings and keeps the connections. The new conditions and temperature were used. The players leave the session (client state `5`) and load again after they confirmed their kart, which makes call 833 (observed, but for the last step, which is read) |
+| 772 | `0x309e90` | `(settings, size)` | Starts the event again with new settings and keeps the connections. The new conditions and temperature were used. The players leave the session (client state `5`) and load again after they confirmed their kart, which makes call 833 (observed). **Crashes the game of a player who is on track, and the server if the track is unknown**, see [server-scripting.md](server-scripting.md#starting-the-event-again) |
 | 811 | `0x303680` | – | Announces the server to the master server. A hook that drops the call [keeps the server private](dedicated-server.md#a-hook-through-a-launcher) (observed) |
 | 812 | `0x303690` | `(out text)` | The server's name (observed) |
 | 821 | `0x303620` | `(out clients, out most, out int)` | Number of clients, the limit, and whether a password is needed: `0x9A2228`, which the login checks before it compares the password (`0x304340`). `1`, `2`, `1` with one guest (observed) |
@@ -597,7 +597,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 792 | `0x303530` | `(data, size)` | Sends a lap or result to the master server. Returns `1` if the server is not announced (observed) |
 | 820 | `0x309dd0` | `(int, data, size)` | Sends results of a challenge to the mirrored server |
 | 799 | `0x309a40` | `(client, out command, out data)` | Reads a command (game event 17; observed). `client` is `-1` after a poll (observed) |
-| 802 | `0x309c00` | `(text, client)` | Sends a chat message from the server; `-1` for all. Raises game event 16 on the server as well. Returns `0` also for a client that isn't there (observed) |
+| 802 | `0x309c00` | `(text, client)` | Sends a chat message from the server, at most [99 bytes](server-scripting.md#when-a-message-arrives); `-1` for all. Raises game event 16 on the server as well. Returns `0` also for a client that isn't there (observed) |
 | 803 | `0x305ab0` | `(out from, out to, out text)` | Reads a chat message (game event 16; observed) |
 | 804, 805 | `0x305b00`, `0x305b40` | `(file)`; `(text)` | Opens the chat log; adds a line. 804 returns `1` if a chat log is open already (observed) |
 | 806 | `0x309ce0` | `(out client, out kind, out command, out size, out data)` | The poll that a client wants to start (game event 15), and later the last one (observed) |

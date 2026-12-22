@@ -7,13 +7,14 @@
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
+use krp_script_hook_host::bytes::{self, text};
+use krp_script_hook_host::results::{self, Current};
 use krp_script_hook_sdk::{
-    Conditions, Driver, DriverState, EventKind, Ground, Kart, KartLook, KartState, Lap, Player,
-    Pose, Segment, Session, SessionKind, SessionState, Standing, Surface, Text, TrackInfo,
-    TrackPosition, Vec3, Wheel,
+    Driver, EventKind, Ground, Kart, KartLook, KartState, Lap, Player, Pose, Segment, Session,
+    SessionKind, SessionState, Standing, Surface, Text, TrackInfo, TrackPosition, Vec3, Wheel,
 };
 
-use crate::{ansi, game, karts};
+use crate::{game, karts};
 
 const SCREEN_NAMES: usize = 0x3E98E0;
 const SCREEN_STACK: usize = 0x66E300;
@@ -41,7 +42,6 @@ const PLAYER_COUNT: usize = 100;
 /// The player at this computer.
 const ME: usize = 0x67ACE0;
 
-const EVENT: usize = 0x5BC1A0;
 const TRACK_ID: usize = 0x67B900;
 const TRACK_LAYOUT: usize = 0x67B920;
 /// The physics world of the player's kart.
@@ -94,13 +94,6 @@ pub fn is_open() -> bool {
 /// Whether an event runs that has sessions, which a replay file hasn't.
 pub fn has_sessions() -> bool {
     !matches!(open(), EventKind::NONE | EventKind::REPLAY)
-}
-
-/// A text with a fixed place, up to its zero.
-fn text<const N: usize>(bytes: &[u8]) -> Text<N> {
-    let end = bytes.iter().position(|byte| *byte == 0);
-    let bytes = &bytes[..end.unwrap_or(bytes.len())];
-    Text::from(ansi::decode(bytes).as_str())
 }
 
 /// # Safety
@@ -293,35 +286,20 @@ pub fn karts() -> Vec<Kart> {
 struct Block([u8; LIVE_BLOCK_SIZE]);
 
 impl Block {
-    fn bytes(&self, offset: usize) -> [u8; 4] {
-        self.0[offset..offset + 4].try_into().unwrap_or_default()
-    }
-
     fn int(&self, offset: usize) -> i32 {
-        i32::from_le_bytes(self.bytes(offset))
+        bytes::int(&self.0, offset)
     }
 
     fn float(&self, offset: usize) -> f32 {
-        f32::from_le_bytes(self.bytes(offset))
+        bytes::float(&self.0, offset)
     }
 
     fn vector(&self, offset: usize) -> Vec3 {
-        let [x, y, z] = [0, 4, 8].map(|part| self.float(offset + part));
-        Vec3::new(x, y, z)
+        bytes::vector(&self.0, offset)
     }
 
-    /// A matrix of three rows, 16 bytes each. Its columns are the axes and the position.
     fn pose(&self, offset: usize) -> Pose {
-        let column = |column: usize| {
-            let [x, y, z] = [0, 16, 32].map(|row| self.float(offset + row + 4 * column));
-            Vec3::new(x, y, z)
-        };
-        Pose {
-            right: column(0),
-            up: column(1),
-            forward: column(2),
-            position: column(3),
-        }
+        bytes::pose(&self.0, offset)
     }
 
     fn wheel(&self, index: usize) -> Wheel {
@@ -488,223 +466,61 @@ pub fn kart_state(race_number: i32) -> Option<KartState> {
     Block(unsafe { game::read(slot + LIVE_BLOCK) }).decode()
 }
 
-/// Calls one of the game's getters, which answer `0` if there is something to tell and write it
-/// through pointers.
-macro_rules! getter {
-    ($rva:literal, $($argument:expr => $kind:ty),*) => {{
-        // SAFETY: the function at this address takes these arguments and only reads the event,
-        // which is open. Callers make sure that the session exists.
-        unsafe {
-            let getter: unsafe extern "C" fn($($kind),*) -> c_int =
-                std::mem::transmute(game::base() + $rva);
-            getter($($argument),*) == 0
-        }
-    }};
-}
-
-/// The session as the game numbers it.
-#[derive(Clone, Copy)]
-struct Current {
-    session: i32,
-    group: i32,
-    state: i32,
-}
-
-/// The current session, if the event has a record of it: some getters crash without.
+/// The current session, if the event has filled a record of it.
 fn current() -> Option<Current> {
     if !has_sessions() {
         return None;
     }
-    let mut values = [0_i32; 8];
-    if !getter!(0x144370, values.as_mut_ptr() => *mut i32) {
-        return None;
-    }
-    let [session, group, _, _, state, ..] = values;
-    // SAFETY: the function finds the record of a session in the event, or null.
-    let record = unsafe {
-        let record: unsafe extern "C" fn(usize, i32, i32) -> *const i32 =
-            std::mem::transmute(game::base() + 0x149300);
-        record(game::base() + EVENT, session, group)
-    };
-    // SAFETY: a record starts with whether it is in use.
-    (!record.is_null() && unsafe { record.read() } != 0).then_some(Current {
-        session,
-        group,
-        state,
-    })
-}
-
-fn event_kind() -> EventKind {
-    // SAFETY: static data.
-    EventKind(unsafe { game::read(EVENT) })
-}
-
-/// The game numbers the sessions differently in each kind of event.
-fn session_kind(event: EventKind, session: i32) -> SessionKind {
-    match (event, session) {
-        (EventKind::TESTING, 1) => SessionKind::TESTING,
-        (EventKind::RACE, 1..=7) => SessionKind(session + 1),
-        (EventKind::CHALLENGE, 1) => SessionKind::PRACTICE,
-        (EventKind::CHALLENGE, 2) => SessionKind::FINAL,
-        _ => SessionKind::WAITING,
-    }
-}
-
-/// The game uses one number for the start lights and for the end of a timed session.
-fn session_state(kind: SessionKind, state: i32) -> SessionState {
-    match SessionState(state) {
-        SessionState::LIGHTS if !kind.is_race() => SessionState::OVER,
-        state => state,
-    }
+    // SAFETY: an event with sessions is open, so the game is hooked.
+    unsafe { results::CLIENT.current() }.filter(|now| now.is_in_use)
 }
 
 /// What tells one session from another, and how far it is.
 pub fn session_step() -> Option<(SessionKind, i32, SessionState)> {
-    let now = current()?;
-    let kind = session_kind(event_kind(), now.session);
-    Some((kind, now.group, session_state(kind, now.state)))
+    current().map(Current::step)
 }
 
 pub fn session() -> Option<Session> {
-    let now = current()?;
-    let (kind, group, state) = session_step()?;
-    let mut session = Session {
-        event: event_kind(),
-        kind,
-        group,
-        state,
-        ..Session::default()
-    };
-    let _ = getter!(0x1444D0, &mut session.time => *mut i32);
-    if !getter!(0x146D90, now.session => i32, now.group => i32, &mut session.minutes => *mut i32) {
-        session.minutes = 0;
-    }
-    if !getter!(0x146E80, now.session => i32, now.group => i32, &mut session.laps => *mut i32) {
-        session.laps = 0;
-    }
-    let mut conditions = 0;
-    let _ = getter!(0x1482F0, now.session => i32, now.group => i32, &mut conditions => *mut i32,
-        &mut session.air_temperature => *mut f32, &mut session.track_temperature => *mut f32,
-        &mut session.wind_speed => *mut f32, &mut session.wind_direction => *mut f32);
-    session.conditions = Conditions(conditions);
-    Some(session)
-}
-
-/// A lap as the game keeps it.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct LapRecord {
-    flags: i32,
-    splits: [f32; 2],
-    time: f32,
-    /// The time of the session when it ended
-    end: f32,
-    speed: f32,
-}
-
-fn milliseconds(seconds: f32) -> i32 {
-    (seconds * 1000.0) as i32
-}
-
-fn lap_count(now: Current, number: i32) -> i32 {
-    let mut laps = 0;
-    let _ = getter!(0x146810, number => i32, now.session => i32, now.group => i32, &mut laps => *mut i32);
-    laps
-}
-
-fn best_lap(now: Current, number: i32) -> (i32, i32) {
-    let mut lap = LapRecord::default();
-    let mut lap_number = 0;
-    if getter!(0x1450F0, number => i32, now.session => i32, now.group => i32,
-        &mut lap => *mut LapRecord, &mut lap_number => *mut i32)
-        && lap.time > 0.0
-    {
-        (milliseconds(lap.time), lap_number)
-    } else {
-        (0, 0)
-    }
+    current().map(Current::read)
 }
 
 pub fn standings() -> Vec<Standing> {
-    let Some(now) = current() else { return vec![] };
-    let is_race = session_kind(event_kind(), now.session).is_race();
-    let mut count = 0;
-    let _ = getter!(0x1441D0, now.session => i32, now.group => i32, &mut count => *mut i32);
-    let mut leader_best = 0;
-    let mut standings = vec![];
-    for position in 0..count.clamp(0, SLOT_COUNT as i32) {
-        let mut number = 0;
-        if !getter!(0x1473C0, now.session => i32, now.group => i32, position => i32,
-            &mut number => *mut i32)
-            || number <= 0
-        {
-            continue;
-        }
-        let (best_lap, best_lap_number) = best_lap(now, number);
-        let mut standing = Standing {
-            number,
-            position: position + 1,
-            laps: lap_count(now, number),
-            best_lap,
-            best_lap_number,
-            ..Standing::default()
-        };
-        if position == 0 {
-            leader_best = best_lap;
-        }
-        if is_race {
-            let (mut state, mut reason) = (0, 0);
-            let _ = getter!(0x141660, number => i32, now.session => i32, now.group => i32,
-                &mut state => *mut i32, &mut reason => *mut i32);
-            standing.state = DriverState(state);
-            let mut penalty = 0.0;
-            if getter!(0x141F30, number => i32, now.session => i32, now.group => i32,
-                &mut penalty => *mut f32)
-            {
-                standing.penalty = milliseconds(penalty);
-            }
-            let (mut gap, mut laps) = (0.0, 0);
-            if getter!(0x1458C0, number => i32, now.session => i32, now.group => i32, 0 => i32,
-                &mut gap => *mut f32, &mut laps => *mut i32)
-            {
-                standing.gap = milliseconds(gap);
-                standing.gap_laps = laps;
-            }
-        } else if best_lap > 0 && leader_best > 0 {
-            standing.gap = best_lap - leader_best;
-        }
-        let mut in_pit = 0;
-        let _ = getter!(0x148600, number => i32, &mut in_pit => *mut i32);
-        standing.in_pit = in_pit != 0;
-        standings.push(standing);
-    }
-    standings
+    current().map(Current::standings).unwrap_or_default()
 }
 
 pub fn drivers() -> Vec<Driver> {
     if !has_sessions() {
         return vec![];
     }
-    let mut count = 0;
-    let _ = getter!(0x144140, &mut count => *mut i32);
-    (0..count.clamp(0, SLOT_COUNT as i32))
-        .filter_map(|index| {
-            let mut number = 0;
-            let mut texts = [[0_u8; 256]; 4];
-            let [name, kart, short, categories] = &mut texts;
-            (getter!(0x144180, index => i32, &mut number => *mut i32)
-                && getter!(0x144290, number => i32, name.as_mut_ptr() => *mut u8,
-                    kart.as_mut_ptr() => *mut u8, short.as_mut_ptr() => *mut u8,
-                    categories.as_mut_ptr() => *mut u8))
-            .then(|| Driver {
-                number,
-                name: text(&texts[0]),
-                kart: text(&texts[1]),
-                kart_short: text(&texts[2]),
-                categories: text(&texts[3]),
+    type Count = unsafe extern "C" fn(*mut i32) -> c_int;
+    type Number = unsafe extern "C" fn(i32, *mut i32) -> c_int;
+    type Texts = unsafe extern "C" fn(i32, *mut u8, *mut u8, *mut u8, *mut u8) -> c_int;
+    // SAFETY: the functions at these addresses have these signatures, answer `0` if there is
+    // something to tell, and only read the event, which is open. The texts are shorter than this.
+    unsafe {
+        let count_drivers: Count = std::mem::transmute(game::base() + 0x144140);
+        let driver_number: Number = std::mem::transmute(game::base() + 0x144180);
+        let driver_texts: Texts = std::mem::transmute(game::base() + 0x144290);
+        let mut count = 0;
+        count_drivers(&mut count);
+        (0..count.clamp(0, SLOT_COUNT as i32))
+            .filter_map(|index| {
+                let mut number = 0;
+                let mut texts = [[0_u8; 256]; 4];
+                let [name, kart, short, categories] =
+                    texts.each_mut().map(|text| text.as_mut_ptr());
+                (driver_number(index, &mut number) == 0
+                    && driver_texts(number, name, kart, short, categories) == 0)
+                    .then(|| Driver {
+                        number,
+                        name: text(&texts[0]),
+                        kart: text(&texts[1]),
+                        kart_short: text(&texts[2]),
+                        categories: text(&texts[3]),
+                    })
             })
-        })
-        .collect()
+            .collect()
+    }
 }
 
 pub fn laps(number: i32) -> Vec<Lap> {
@@ -713,22 +529,7 @@ pub fn laps(number: i32) -> Vec<Lap> {
     if !drivers().iter().any(|driver| driver.number == number) {
         return vec![];
     }
-    (0..lap_count(now, number))
-        .filter_map(|index| {
-            let mut lap = LapRecord::default();
-            let mut best = [0_i32; 5];
-            getter!(0x146FA0, number => i32, now.session => i32, now.group => i32, index => i32,
-                &mut lap => *mut LapRecord, best.as_mut_ptr() => *mut i32)
-            .then(|| Lap {
-                number,
-                lap: index + 1,
-                is_valid: lap.flags & 1 == 0 && lap.time > 0.0,
-                time: milliseconds(lap.time),
-                splits: lap.splits.map(milliseconds),
-                speed: lap.speed,
-            })
-        })
-        .collect()
+    now.laps(number)
 }
 
 pub fn players() -> Vec<Player> {
@@ -785,7 +586,8 @@ pub fn track() -> Option<TrackInfo> {
         REPLAY_LINES.get()
     } else {
         // SAFETY: static data.
-        [0x394, 0x3B8, 0x3DC, 0x400].map(|line| unsafe { game::read::<f32>(EVENT + line) })
+        [0x394, 0x3B8, 0x3DC, 0x400]
+            .map(|line| unsafe { game::read::<f32>(results::CLIENT.event + line) })
     };
     Some(TrackInfo {
         // SAFETY: static data.
@@ -964,24 +766,6 @@ mod tests {
         assert_eq!(state.pose.heading(), 90.0);
         assert_eq!((state.rpm, state.gear), (6000.0, 3));
         assert_eq!(state.wheels.map(|wheel| wheel.surface.0), [0, 0, 0, 6]);
-    }
-
-    #[test]
-    fn sessions_have_one_number_in_all_kinds_of_events() {
-        assert_eq!(session_kind(EventKind::RACE, 7), SessionKind::FINAL);
-        assert_eq!(session_kind(EventKind::CHALLENGE, 2), SessionKind::FINAL);
-        assert_eq!(session_kind(EventKind::TESTING, 1), SessionKind::TESTING);
-        assert_eq!(session_kind(EventKind::RACE, 0), SessionKind::WAITING);
-    }
-
-    #[test]
-    fn a_timed_session_has_no_lights() {
-        assert_eq!(
-            session_state(SessionKind::QUALIFYING, 32),
-            SessionState::OVER
-        );
-        assert_eq!(session_state(SessionKind::FINAL, 32), SessionState::LIGHTS);
-        assert_eq!(session_state(SessionKind::FINAL, 16), SessionState::RUNNING);
     }
 
     #[test]

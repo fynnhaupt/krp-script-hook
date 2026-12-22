@@ -6,10 +6,13 @@
 
 use std::ffi::{c_char, c_void};
 
-pub use crate::abi::{Call, Frame, ScriptId, Status, Str, Version};
+use super::data::{Driver, EventWeather, Kart, Player, PlayerId, Track};
+use crate::{Lap, Session, SessionKind, Standing, TrackInfo};
+
+pub use crate::abi::{Ask, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 1 };
+pub const VERSION: Version = Version { major: 0, minor: 2 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -28,7 +31,7 @@ pub struct Descriptor {
     pub load:
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
-    /// [`Call::Unload`] and [`Call::Frame`].
+    /// [`Call::Unload`], [`Call::Frame`], and [`Call::Event`] with an [`Event`](super::Event).
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
@@ -44,6 +47,36 @@ pub struct Api {
     pub name: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
     /// Writes the script's folder into a buffer and returns the size it needs.
     pub folder: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// Writes the text of the script's last error into a buffer and returns the size it needs.
+    pub last_error: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// See [`Context::players`](super::Context::players).
+    pub players: List<Player>,
+    /// See [`Context::karts`](super::Context::karts).
+    pub karts: List<Kart>,
+    /// See [`Context::session`](super::Context::session).
+    pub session: Ask<Session>,
+    /// See [`Context::standings`](super::Context::standings).
+    pub standings: List<Standing>,
+    /// See [`Context::drivers`](super::Context::drivers).
+    pub drivers: List<Driver>,
+    /// See [`Context::laps`](super::Context::laps). Works like a [`List`].
+    pub laps: unsafe extern "C" fn(ScriptId, number: i32, out: *mut Lap, room: usize) -> usize,
+    /// See [`Context::track`](super::Context::track).
+    pub track: Ask<TrackInfo>,
+    /// See [`Context::tracks`](super::Context::tracks).
+    pub tracks: List<Track>,
+    /// See [`Context::send_chat`](super::Context::send_chat).
+    pub send_chat: unsafe extern "C" fn(ScriptId, text: Str) -> Status,
+    /// See [`Context::send_chat_to`](super::Context::send_chat_to).
+    pub send_chat_to: unsafe extern "C" fn(ScriptId, PlayerId, text: Str) -> Status,
+    /// See [`Context::kick`](super::Context::kick).
+    pub kick: unsafe extern "C" fn(ScriptId, PlayerId) -> Status,
+    /// See [`Context::disqualify`](super::Context::disqualify).
+    pub disqualify: unsafe extern "C" fn(ScriptId, number: i32) -> Status,
+    /// See [`Context::start_session`](super::Context::start_session).
+    pub start_session: unsafe extern "C" fn(ScriptId, SessionKind) -> Status,
+    /// See [`Context::restart_event`](super::Context::restart_event). What is null stays.
+    pub restart_event: unsafe extern "C" fn(ScriptId, *const Track, *const EventWeather) -> Status,
 }
 
 impl std::fmt::Debug for Api {

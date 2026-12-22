@@ -50,6 +50,14 @@ crate-type = ["cdylib"]
 name = "server_hello"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "server_greeter"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "server_track_rotation"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 
 use super::abi::{self, Api, Call, Descriptor, Frame, ScriptId, Status};
-use super::{Context, Script};
+use super::{Context, Event, Script};
 use crate::abi::{FAILED, OK};
 use crate::runtime::{guard, log_panics};
 
@@ -64,6 +64,15 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
             // SAFETY: this kind comes with a frame.
             context.elapsed = unsafe { &*data.cast::<Frame>() }.elapsed;
             script.frame(&mut context);
+        } else if kind == Call::Event as u32 {
+            // SAFETY: this kind comes with an event, which starts with its number. A newer hook may
+            // send some that this version doesn't know.
+            let event = unsafe {
+                (data.cast::<u32>().read() < Event::COUNT).then(|| &*data.cast::<Event>())
+            };
+            if let Some(event) = event {
+                script.event(&mut context, event);
+            }
         }
         OK
     })

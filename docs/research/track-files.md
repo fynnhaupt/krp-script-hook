@@ -45,7 +45,7 @@ A track is the folder `tracks\<id>\` in `tracks.pkz` (a zip), or `mods\tracks\<i
 | [`marshals.cfg`](#marshalscfg) | Where the marshals stand |
 | `.scr` | Moving objects: flags, turning things, animated textures, see [model-files.md](model-files.md#objects-on-a-track) |
 | `stall.edf` | Model drawn at every pit stall |
-| `line.tga` | Texture of the lines drawn along the start corridors |
+| `line.tga` | Texture of the lines drawn along the start corridors. Without it, players who come [from a track that has one](server-scripting.md#a-track-without-linetga) crash |
 | `.pnt`, `default.pnt` | Paint for the track model; which one depends on `[paint]` in the `.ini` |
 | `.lgh`, `glow.cfg` | Lights and their glow, see [effects-and-weather.md](effects-and-weather.md). No stock track has them |
 | `.ssc`, `.env` | [Looped sounds](game-sound.md#track-sounds-idssc) at fixed places and [reverb rooms](game-sound.md#reverb-idenv). No stock track has them |

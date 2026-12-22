@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::ffi::c_int;
 
+use krp_script_hook_host::results;
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Pose, SessionKind, SessionPlan, SessionState, Vec3};
 
@@ -11,8 +12,8 @@ use crate::vehicle::{self, Refusal};
 use crate::{game, state, time, weather};
 
 /// The event as the server and the client each have it.
-const SERVER: usize = 0x572410;
-const CLIENT: usize = 0x5BC1A0;
+const SERVER: usize = results::SERVER.event;
+const CLIENT: usize = results::CLIENT.event;
 /// Numbers in it: its kind and the lengths and rules of its sessions, with its name between them.
 const KIND: usize = 0x0;
 const RULES: usize = 0x68;
@@ -57,15 +58,7 @@ thread_local! {
 
 /// The game's number of a session, and the place of its length among the rules.
 fn place(kind: SessionKind) -> Option<(c_int, usize)> {
-    let (session, offset) = match kind {
-        SessionKind::PRACTICE => (1, 0x68),
-        SessionKind::QUALIFYING => (2, 0x6C),
-        SessionKind::WARMUP => (3, 0x70),
-        SessionKind::PREFINAL => (6, 0x7C),
-        SessionKind::FINAL => (7, 0x80),
-        _ => return None,
-    };
-    Some((session, (offset - RULES) / 4))
+    results::startable(kind).map(|(session, offset)| (session, (offset - RULES) / 4))
 }
 
 fn rules(plan: &SessionPlan, length: usize, before: &Rules) -> Rules {

@@ -7,6 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_void};
 
+use krp_script_hook_host::bytes::{float, int};
 use krp_script_hook_sdk::{
     Disqualification, DriverState, Event, EventKind, Lap, Offence, SessionKind, SessionState,
     Telemetry,
@@ -77,15 +78,6 @@ pub fn watch() {
     for line in chat::watch() {
         host::event(Event::Chat(line));
     }
-}
-
-fn int(data: &[u8], offset: usize) -> i32 {
-    let bytes = data[offset..offset + 4].try_into();
-    i32::from_le_bytes(bytes.unwrap_or_default())
-}
-
-fn float(data: &[u8], offset: usize) -> f32 {
-    f32::from_bits(int(data, offset) as u32)
 }
 
 fn lap(data: &[u8]) -> Event {

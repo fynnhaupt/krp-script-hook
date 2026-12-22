@@ -11,7 +11,12 @@
 //!
 //! How this was found: `docs/research/dedicated-server.md`.
 
+mod chat;
+mod event;
+mod events;
 pub mod host;
+mod players;
+mod sessions;
 pub mod start;
 
 use std::cell::Cell;
@@ -46,6 +51,9 @@ const SERVER_END: c_int = 48;
 const ANNOUNCE: u32 = 811;
 /// Whether it does
 const IS_ANNOUNCED: usize = 0x9A14D0;
+/// The engine call that sends a session message to all clients. Another one sends it to a single
+/// client, which only repeats what was before.
+const MESSAGE: u32 = 790;
 
 type TimeGetTime = unsafe extern "system" fn() -> u32;
 type GameEvent = unsafe extern "C" fn(c_int, c_int, c_int) -> c_int;
@@ -220,7 +228,7 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
         }),
         // Before the server closes, so scripts still find it whole
         SERVER_END => protect("the end of the scripts", host::stop_all),
-        _ => {}
+        _ => protect("an event", || events::before(id, a, b)),
     }
     // SAFETY: the detour stored the original before this could be called.
     let result = unsafe {
@@ -231,18 +239,31 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
         SERVER_START => check_private(),
         SERVER_FRAME => protect("the frame", frame),
         SERVER_END => log::info("closed"),
-        _ => {}
+        _ => protect("an event", || events::after(id, a, result)),
     }
     result
 }
 
 fn on_engine_call(call: &mut EngineCall) -> bool {
+    if call.id() == MESSAGE {
+        protect("a session message", || message(call));
+    }
     let drops = call.id() == ANNOUNCE && is_private();
     if drops {
         call.answer = 0;
         log::info("the server stays out of the public list");
     }
     drops
+}
+
+fn message(call: &EngineCall) {
+    let [kind, sub, data, size] = [0, 1, 2, 3].map(|index| call.argument(index));
+    if kind as i32 == events::NEWS && data != 0 {
+        let size = (size as i32).max(0) as usize;
+        // SAFETY: the game sends this many bytes from here.
+        let data = unsafe { std::slice::from_raw_parts(data as *const u8, size) };
+        events::message(sub as i32, data);
+    }
 }
 
 /// Makes sure of it: a private server that would announce itself ends. The first announcement
@@ -273,6 +294,7 @@ fn frame() {
 fn start_scripts() {
     if let Some(settings) = SETTINGS.get() {
         host::init(&settings.folder.join("scripts"));
+        events::start();
         host::start_all();
     }
     log::info("the server is ready");

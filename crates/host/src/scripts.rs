@@ -306,12 +306,20 @@ pub fn has_scripts() -> bool {
 /// a script made it happen, which it did in a call that is still running, this waits for the next
 /// frame: a script can't be called twice at a time.
 pub fn event<E: 'static>(event: E) {
-    let tell = move || call_all(Call::Event, &event);
     if is_calling() || with(|host| !host.events.is_empty()) {
-        with(|host| host.events.push(Box::new(tell)));
+        event_later(event);
     } else {
-        tell();
+        call_all(Call::Event, &event);
     }
+}
+
+/// Tells every script in the next frame, before its [`Call::Frame`]: for what happens where
+/// scripts must not run.
+pub fn event_later<E: 'static>(event: E) {
+    with(|host| {
+        host.events
+            .push(Box::new(move || call_all(Call::Event, &event)));
+    });
 }
 
 /// Whether a script is being called right now.

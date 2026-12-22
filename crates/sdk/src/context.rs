@@ -206,9 +206,8 @@ impl Context {
         self.ask(|out| unsafe { (self.api.track_pose)(self.script, position, out) })
     }
 
-    pub(crate) fn ask<T: Default>(&self, ask: impl FnOnce(*mut T) -> Status) -> Option<T> {
-        let mut out = T::default();
-        (ask(&mut out) == abi::OK).then_some(out)
+    pub(crate) fn ask<T: Default>(&self, question: impl FnOnce(*mut T) -> Status) -> Option<T> {
+        ask(question)
     }
 
     pub(crate) fn list<T: Clone + Default>(&self, list: abi::List<T>) -> Vec<T> {
@@ -217,13 +216,24 @@ impl Context {
     }
 
     pub(crate) fn check(&self, status: Status) -> Result<()> {
-        match status {
-            abi::OK => Ok(()),
-            abi::TAKEN => Err(Error::Taken {
-                by: text(self.script, self.api.last_error),
-            }),
-            _ => Err(Error::Failed(text(self.script, self.api.last_error))),
-        }
+        check(self.script, self.api.last_error, status)
+    }
+}
+
+/// Asks for something that may not be there.
+pub(crate) fn ask<T: Default>(question: impl FnOnce(*mut T) -> Status) -> Option<T> {
+    let mut out = T::default();
+    (question(&mut out) == abi::OK).then_some(out)
+}
+
+/// Makes a result of what a function of the hook returned. Only on the main thread.
+pub(crate) fn check(script: ScriptId, last_error: CopyText, status: Status) -> Result<()> {
+    match status {
+        abi::OK => Ok(()),
+        abi::TAKEN => Err(Error::Taken {
+            by: text(script, last_error),
+        }),
+        _ => Err(Error::Failed(text(script, last_error))),
     }
 }
 

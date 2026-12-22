@@ -541,7 +541,7 @@ The server has all settings of the event at `0x4101F0`, 536 bytes:
 | `0x190`, `0x194` | dynamic surface off, persistent | `0x1D4`, `0x1D8`, `0x1DC` | practice, qualify, warmup length |
 | `0x198`, `0x19C` | realistic weather, conditions | `0x1E0` | drivers per series |
 | `0x1A0` | track condition (`float`) | `0x1E4`, `0x1E8` | warmup lap, start |
-| `0x1A4` | temperature | `0x1EC`, `0x1F0`, `0x1F4` | heats, second chance, prefinal length |
+| `0x1A4` | temperature in °C (`int`, observed) | `0x1EC`, `0x1F0`, `0x1F4` | heats, second chance, prefinal length |
 | `0x1A8`, `0x1AC` | wind direction, speed | `0x1F8`, `0x1FC` | race length, in laps |
 | `0x1B0`, `0x1B4`, `0x1B8` | cockpit only, no aids, limited tyre sets | `0x200`, `0x204`, `0x208` | race-over length, force start, grid edit |
 | `0x1BC`, `0x1C0`, `0x1C4` | fixed setup, allowed changes (bits: fuel, tyres, final ratio), no tucking | `0x20C`, `0x210`, `0x214` | challenge type, tries, time |
