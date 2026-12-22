@@ -156,11 +156,13 @@ fn make_model(shape: &ObjectShape, folder: &Path) -> Result<c_int, Refusal> {
                 let path = path.read();
                 let own = folder.join(&path);
                 let file = if own.is_file() {
-                    own.to_string_lossy().into_owned()
+                    ansi::path(&own).ok_or_else(|| {
+                        Refusal::Failed(format!("the game can't use the path {}", own.display()))
+                    })?
                 } else {
-                    path.clone()
+                    // One of the game's, which may be in an archive
+                    ansi::encode(&path)
                 };
-                let file = ansi::encode(&file);
                 let no_paint: *const u8 = std::ptr::null();
                 let failed = call(LOAD, out, file.as_ptr(), no_paint, 0);
                 if failed != 0 || handle == 0 {

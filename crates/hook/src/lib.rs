@@ -14,10 +14,12 @@ mod input;
 mod karts;
 mod keyboard;
 pub mod log;
+mod looks;
 mod objects;
 mod overlay;
 mod paint;
 mod race;
+mod replay;
 mod scene;
 mod screen;
 mod setup;
@@ -101,7 +103,8 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     vehicle::change(call);
     camera::change(call);
     time::change(call);
-    if sounds::change(call) || weather::change(call) {
+    looks::change(call);
+    if sounds::change(call) || weather::change(call) || replay::change(call) {
         return true;
     }
     // SAFETY: the call is on its way to the engine.
@@ -155,9 +158,12 @@ fn frame() {
     karts::frame();
     host::frame(elapsed);
     camera::frame(elapsed);
+    looks::frame();
     sounds::frame();
     race::frame(elapsed);
     weather::frame(elapsed);
+    // Last, as another screen may have no kart and no weather
+    replay::frame();
 }
 
 fn on_swap(dc: HDC) {
@@ -261,6 +267,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
         log::error(format!("config.toml is not used: {error}"));
         Config::default()
     });
+    replay::init(user_data_folder);
     window::init(config.console_key()?, on_toggle);
 
     let game = std::env::current_exe().map_err(|error| error.to_string())?;

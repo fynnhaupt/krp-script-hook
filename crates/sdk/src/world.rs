@@ -347,34 +347,34 @@ pub struct RayHit {
 /// game knows them. Take one from a kart with [`Context::kart_look`] and change what you want.
 ///
 /// A bodywork or helmet that is empty or doesn't fit the kart is replaced by one that does. An empty
-/// paint leaves a part white.
+/// paint leaves a part white. The game has room for 31 characters in each name.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KartLook {
     /// The kart, such as `c_kf1`.
-    pub kart: Text<32>,
+    pub kart: Text<96>,
     /// The bodywork.
-    pub bodywork: Text<32>,
+    pub bodywork: Text<96>,
     /// The kart's paint; one that starts with `*` belongs to the bodywork.
-    pub paint: Text<32>,
+    pub paint: Text<96>,
     /// The intake silencer.
-    pub intake: Text<32>,
+    pub intake: Text<96>,
     /// Its paint.
-    pub intake_paint: Text<32>,
+    pub intake_paint: Text<96>,
     /// The helmet.
-    pub helmet: Text<32>,
+    pub helmet: Text<96>,
     /// Its paint.
-    pub helmet_paint: Text<32>,
+    pub helmet_paint: Text<96>,
     /// The suit's paint.
-    pub suit_paint: Text<32>,
+    pub suit_paint: Text<96>,
     /// The font of the name on the suit.
-    pub suit_font: Text<32>,
+    pub suit_font: Text<96>,
     /// The dash.
-    pub dash: Text<32>,
+    pub dash: Text<96>,
     /// Its paint.
-    pub dash_paint: Text<32>,
+    pub dash_paint: Text<96>,
     /// The name on the suit.
-    pub name: Text<32>,
+    pub name: Text<96>,
     /// The number on the plates.
     pub plate_number: i32,
     /// The plates have the colour of the kart's class instead of white.

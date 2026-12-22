@@ -470,11 +470,13 @@ fn remember(moved: Moved) {
     });
 }
 
+fn forget_moves(handle: i32) {
+    MOVED.with_borrow_mut(|all| all.retain(|moved| moved.vehicle.handle != handle));
+}
+
 /// Forgets a kart that is about to go for good, with what scripts hold of it.
-pub fn forget(kart: i32) {
-    if let Ok(vehicle) = find(kart) {
-        MOVED.with_borrow_mut(|all| all.retain(|moved| moved.vehicle != vehicle));
-    }
+pub fn forget(kart: i32, handle: i32) {
+    forget_moves(handle);
     HELD.with_borrow_mut(|held| {
         held.retain(|held| !matches!(held.what, What::Kart(own, _) if own == kart))
     });
@@ -536,6 +538,8 @@ pub fn place(kart: i32, position: Vec3, heading: f32, reset: bool) -> Result {
         game::engine()(call, vehicle.handle, x, z, yaw, y)
     };
     if failed == 0 {
+        // The same place gives the same matrix, for which what was done before would still count
+        forget_moves(vehicle.handle);
         Ok(())
     } else {
         Err("the game can't place the kart there".into())
@@ -1081,7 +1085,13 @@ pub fn release_world_value(script: ScriptId, value: WorldValue) {
 
 /// Keeps what the scripts hold, for a new vehicle too.
 pub fn frame() {
-    HELD.with_borrow_mut(|held| held.iter_mut().for_each(Held::apply));
+    HELD.with_borrow_mut(|held| {
+        if !held.is_empty() {
+            held.iter_mut().for_each(Held::apply);
+            // The player may have another kart by now
+            watch_ignition(held);
+        }
+    });
 }
 
 /// Notes whether the player's starter counts.

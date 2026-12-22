@@ -9,11 +9,12 @@ use std::ffi::{c_char, c_void};
 
 use crate::change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
 use crate::data::{
-    Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
-    TrackPosition, Vec3,
+    Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, Text,
+    TrackInfo, TrackPosition, Vec3,
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
+use crate::replay::{Replay, TimeSpan};
 use crate::session::{ChatLine, Light, SessionPlan, Weather};
 use crate::sound::{GameSound, Playback, SoundGroup};
 use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
@@ -29,7 +30,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 7 };
+pub const VERSION: Version = Version { major: 0, minor: 8 };
 
 /// In place of a kart's number: no kart in particular.
 pub const NO_KART: i32 = i32::MIN;
@@ -429,6 +430,37 @@ pub struct Api {
     pub show_chat: unsafe extern "C" fn(ScriptId, name: Str, text: Str, Color) -> Status,
     /// Sends a message or a command.
     pub send_chat: unsafe extern "C" fn(ScriptId, text: Str) -> Status,
+    /// What is recorded of the session.
+    pub recording: Ask<TimeSpan>,
+    /// Saves the recording as a file; without a part all of it.
+    pub save_replay: unsafe extern "C" fn(ScriptId, path: Str, part: *const TimeSpan) -> Status,
+    /// The open replay.
+    pub replay: Ask<Replay>,
+    /// Opens the replay of the running session.
+    pub open_replay: unsafe extern "C" fn(ScriptId) -> Status,
+    /// Opens a replay file.
+    pub open_replay_file: unsafe extern "C" fn(ScriptId, path: Str) -> Status,
+    /// Closes the replay.
+    pub close_replay: unsafe extern "C" fn(ScriptId) -> Status,
+    /// Shows another moment of the replay.
+    pub seek_replay: unsafe extern "C" fn(ScriptId, position: f32) -> Status,
+    /// Sets the speed of the replay.
+    pub set_replay_speed: unsafe extern "C" fn(ScriptId, speed: f32) -> Status,
+    /// Watches another kart in the replay.
+    pub watch_kart: unsafe extern "C" fn(ScriptId, kart: i32) -> Status,
+    /// The names of the replay's cameras.
+    pub replay_cameras: List<Text<128>>,
+    /// Chooses one of the replay's cameras.
+    pub set_replay_camera: unsafe extern "C" fn(ScriptId, index: i32) -> Status,
+    /// Holds the parts and paints of a kart.
+    pub hold_look: SetKart<*const KartLook>,
+    /// Gives a kart its own look back.
+    pub release_look: unsafe extern "C" fn(ScriptId, kart: i32),
+    /// Puts paint files on a kart.
+    pub hold_paints:
+        unsafe extern "C" fn(ScriptId, kart: i32, files: *const Str, count: usize) -> Status,
+    /// Takes the paint files off a kart.
+    pub release_paints: unsafe extern "C" fn(ScriptId, kart: i32),
 }
 
 impl std::fmt::Debug for Api {

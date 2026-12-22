@@ -342,6 +342,7 @@ Both are optional plugin exports with the calling convention of the other callba
 
 - An `Entry` is 104 bytes: race number (`int`), driver's name (100 bytes).
 - The camera names lie one behind the other, each ended by a zero. The first is `Auto`; they come in the game's language.
+- A script without exports can answer engine calls 950 and 951 itself, before the engine asks the plugins: write the index to the fourth argument and return `1` (observed for both, the camera with another index).
 - `current` and `*select` are indexes into the list; `current` is `-1` while no kart is watched. A camera index that is too large is lowered to the last one. The first plugin that returns `1` wins (`0x19b870`, `0x19b910`).
 
 ### Cameras

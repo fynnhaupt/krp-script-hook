@@ -55,6 +55,13 @@ impl<const N: usize> PartialEq<str> for Text<N> {
     }
 }
 
+/// Compares the texts, not what lies behind them.
+impl<const N: usize> PartialEq for Text<N> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
 impl<const N: usize> PartialEq<&str> for Text<N> {
     fn eq(&self, other: &&str) -> bool {
         **self == **other
@@ -228,21 +235,21 @@ pub struct Kart {
     /// It is on the track and has a [`KartState`].
     pub on_track: bool,
     /// The driver's name.
-    pub driver: Text<64>,
+    pub driver: Text<96>,
     /// The name on the driver's suit.
-    pub suit_name: Text<64>,
+    pub suit_name: Text<96>,
     /// The kart's folder name.
-    pub kart: Text<64>,
+    pub kart: Text<96>,
     /// The bodywork.
-    pub bodywork: Text<64>,
+    pub bodywork: Text<96>,
     /// The paint; one that starts with `*` belongs to the bodywork.
-    pub paint: Text<64>,
+    pub paint: Text<96>,
     /// The helmet.
-    pub helmet: Text<64>,
+    pub helmet: Text<96>,
     /// The helmet's paint.
-    pub helmet_paint: Text<64>,
+    pub helmet_paint: Text<96>,
     /// The suit's paint.
-    pub suit_paint: Text<64>,
+    pub suit_paint: Text<96>,
 }
 
 /// One wheel of a kart.
@@ -545,7 +552,7 @@ pub struct Player {
     /// The number the server knows the player by. Not the race number.
     pub id: i32,
     /// The player's name.
-    pub name: Text<64>,
+    pub name: Text<96>,
     /// It is the player at this computer.
     pub is_me: bool,
     /// Watches and doesn't drive.
@@ -559,9 +566,9 @@ pub struct Player {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TrackInfo {
     /// The folder's name.
-    pub id: Text<64>,
+    pub id: Text<96>,
     /// The layout's folder, empty for the main one.
-    pub layout: Text<64>,
+    pub layout: Text<96>,
     /// The name.
     pub name: Text<128>,
     /// The length of the centre line in metres.
@@ -763,6 +770,22 @@ mod tests {
         assert_eq!(Text::<8>::from("Zoë"), "Zoë");
         assert_eq!(Text::<4>::from("Zoë!"), "Zo");
         assert_eq!(Text::<4>::default(), "");
+    }
+
+    #[test]
+    fn the_longest_names_of_the_game_fit() {
+        // 31 characters of its code page, of which some take three bytes here
+        let name = "€".repeat(31);
+        let look = crate::KartLook {
+            paint: name.as_str().into(),
+            ..Default::default()
+        };
+        assert_eq!(look.paint, name.as_str());
+        let kart = Kart {
+            driver: name.as_str().into(),
+            ..Kart::default()
+        };
+        assert_eq!(kart.driver, name.as_str());
     }
 
     #[test]

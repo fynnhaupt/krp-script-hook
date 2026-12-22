@@ -39,7 +39,14 @@ impl Script for Hello {
 script!(Hello);
 ```
 
-Make a library crate with `crate-type = ["cdylib"]` that depends on `krp-script-hook-sdk`. If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
+Make a library crate with `crate-type = ["cdylib"]` that depends on `krp-script-hook-sdk`, and add this as `.cargo/config.toml`, or the script loads only on PCs that have the Visual C++ runtime:
+
+```toml
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+```
+
+If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
 
 ## Crates
 

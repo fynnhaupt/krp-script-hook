@@ -312,7 +312,11 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, `c_kf
 
 **With a real driver** a number plate swapped with `0x65E60` lasted when he changed his setup and went to the pit. It also lasted when he left and joined again, if he had done a lap and so got his old slot back; else he got a new slot with his own look (observed, see [two-drivers.md](two-drivers.md#changing-how-another-players-kart-looks)). Not tried: a driver who joins again with another kart or paint.
 
-Not covered: karts of a replay, multiplayer, a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
+**A kart in an open replay file** took a full load with flags `4` and paints through 158, with the replay going on; the file's kart had only the outside set (observed in a picture). So did the player's kart in the instant replay.
+
+**When the game loads a kart anew**, it makes engine call 82 (from files) or 156 (from a preloaded model) with the kart's chassis field, slot offset `0x198`, as the place for the handle. A hook on the engine dispatcher sees by that when a swapped look is gone (observed for 82 with `0x8290` set to `2`).
+
+Not covered: multiplayer, a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
 
 ## Unknowns
 

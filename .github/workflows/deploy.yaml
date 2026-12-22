@@ -36,7 +36,7 @@ jobs:
       - id: hook
         name: Check whether the hook version is released
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/hook/Cargo.toml)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/hook/Cargo.toml | head -n 1)
           if [ -n "$(git ls-remote --tags origin "refs/tags/krp-script-hook/v$version")" ]; then
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
@@ -90,7 +90,7 @@ jobs:
       - id: sdk
         name: Check whether the SDK version is on crates.io
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/sdk/Cargo.toml)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/sdk/Cargo.toml | head -n 1)
           if cargo info "krp-script-hook-sdk@$version" --registry crates-io > /dev/null 2>&1; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else

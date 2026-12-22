@@ -45,15 +45,15 @@ const FREE_PARTICLES: usize = 0x74C70;
 const FIT_HELMET: usize = 0x2D210;
 const FIT_BODYWORK: usize = 0x2AC70;
 
-const MODEL_SIZE: usize = 0x80F8;
+pub const MODEL_SIZE: usize = 0x80F8;
 const PARTICLES_SIZE: usize = 756;
 /// What the game knows of a vehicle at a moment, and poses a model with.
 const STATE_SIZE: usize = 5716;
 const SETUP_SIZE: usize = 204;
 
-const NO_SOUNDS: c_int = 1;
+pub const NO_SOUNDS: c_int = 1;
 /// The inside, which only the player's own kart needs.
-const NO_COCKPIT: c_int = 4;
+pub const NO_COCKPIT: c_int = 4;
 
 /// One of the game's lists of what is installed.
 struct List {
@@ -140,6 +140,7 @@ impl List {
 
 /// The nine files that describe a kart to the engine.
 fn files(look: &KartLook) -> Result<[CString; 9], Refusal> {
+    check_texts(look)?;
     let id = ansi::encode(&look.kart);
     let missing = || Refusal::Failed(format!("kart {} is not installed", look.kart));
     let index = KARTS.index(&id).ok_or_else(missing)?;
@@ -204,6 +205,118 @@ impl Memory {
     }
 }
 
+/// The game has room for 32 bytes, with the zero.
+fn check_texts(look: &KartLook) -> Result<(), Refusal> {
+    let texts = [
+        &look.kart,
+        &look.bodywork,
+        &look.paint,
+        &look.intake,
+        &look.intake_paint,
+        &look.helmet,
+        &look.helmet_paint,
+        &look.suit_paint,
+        &look.suit_font,
+        &look.dash,
+        &look.dash_paint,
+        &look.name,
+    ];
+    match texts
+        .into_iter()
+        .find(|text| ansi::encode(text).as_bytes().len() > 31)
+    {
+        Some(text) => Err(Refusal::Failed(format!(
+            "{text} is longer than 31 characters"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The places of a look's kart and bodywork in the game's lists, if they are installed.
+pub fn check(look: &KartLook) -> Result<(c_int, c_int), Refusal> {
+    check_texts(look)?;
+    let missing = |what: &str, id: &str| Refusal::Failed(format!("{what} {id} is not installed"));
+    let index = KARTS
+        .index(&ansi::encode(&look.kart))
+        .ok_or_else(|| missing("kart", &look.kart))?;
+    let bodywork = BODYWORKS
+        .index(&fitting_bodywork(index, look)?)
+        .ok_or_else(|| missing("bodywork", &look.bodywork))?;
+    Ok((index, bodywork))
+}
+
+/// Loads the models of a kart into one of the game's structs for it.
+///
+/// # Safety
+/// The memory must be such a struct, with nothing in it that has to be freed.
+pub unsafe fn load(model: *mut u8, look: &KartLook, flags: c_int) -> Result<(), Refusal> {
+    type Load = unsafe extern "C" fn(
+        *mut u8,
+        c_int,
+        c_int,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        c_int,
+        *const c_char,
+        *const c_char,
+        *const c_char,
+        c_int,
+    ) -> c_int;
+    let kart = ansi::encode(&look.kart);
+    let (index, bodywork) = check(look)?;
+    let (helmet, helmet_paint) = fitting_helmet(&kart, look);
+    let [
+        paint,
+        intake,
+        intake_paint,
+        suit_paint,
+        suit_font,
+        name,
+        dash,
+        dash_paint,
+    ] = [
+        &look.paint,
+        &look.intake,
+        &look.intake_paint,
+        &look.suit_paint,
+        &look.suit_font,
+        &look.name,
+        &look.dash,
+        &look.dash_paint,
+    ]
+    .map(|text| ansi::encode(text));
+    let number = ansi::encode(&look.plate_number.to_string());
+    // SAFETY: the function takes these arguments; the memory is guaranteed by the caller.
+    unsafe {
+        let load: Load = function(LOAD_MODEL);
+        load(
+            model,
+            index,
+            bodywork,
+            paint.as_ptr(),
+            intake.as_ptr(),
+            intake_paint.as_ptr(),
+            helmet.as_ptr(),
+            helmet_paint.as_ptr(),
+            suit_paint.as_ptr(),
+            suit_font.as_ptr(),
+            number.as_ptr(),
+            c_int::from(look.has_colored_plates),
+            name.as_ptr(),
+            dash.as_ptr(),
+            dash_paint.as_ptr(),
+            flags,
+        );
+    }
+    Ok(())
+}
+
 /// A function of the game that only takes one of its structs.
 type Simple = unsafe extern "C" fn(*mut u8) -> c_int;
 
@@ -216,78 +329,9 @@ struct Model {
 
 impl Model {
     fn load(look: &KartLook, flags: c_int) -> Result<Self, Refusal> {
-        type Load = unsafe extern "C" fn(
-            *mut u8,
-            c_int,
-            c_int,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            c_int,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            c_int,
-        ) -> c_int;
-        let kart = ansi::encode(&look.kart);
-        let missing =
-            |what: &str, id: &str| Refusal::Failed(format!("{what} {id} is not installed"));
-        let index = KARTS
-            .index(&kart)
-            .ok_or_else(|| missing("kart", &look.kart))?;
-        let bodywork = BODYWORKS
-            .index(&fitting_bodywork(index, look)?)
-            .ok_or_else(|| missing("bodywork", &look.bodywork))?;
-        let (helmet, helmet_paint) = fitting_helmet(&kart, look);
-        let [
-            paint,
-            intake,
-            intake_paint,
-            suit_paint,
-            suit_font,
-            name,
-            dash,
-            dash_paint,
-        ] = [
-            &look.paint,
-            &look.intake,
-            &look.intake_paint,
-            &look.suit_paint,
-            &look.suit_font,
-            &look.name,
-            &look.dash,
-            &look.dash_paint,
-        ]
-        .map(|text| ansi::encode(text));
-        let number = ansi::encode(&look.plate_number.to_string());
         let mut model = Memory::new(MODEL_SIZE);
-        // SAFETY: the function takes these arguments, and the memory has the size of the struct.
-        unsafe {
-            let load: Load = function(LOAD_MODEL);
-            load(
-                model.pointer(),
-                index,
-                bodywork,
-                paint.as_ptr(),
-                intake.as_ptr(),
-                intake_paint.as_ptr(),
-                helmet.as_ptr(),
-                helmet_paint.as_ptr(),
-                suit_paint.as_ptr(),
-                suit_font.as_ptr(),
-                number.as_ptr(),
-                c_int::from(look.has_colored_plates),
-                name.as_ptr(),
-                dash.as_ptr(),
-                dash_paint.as_ptr(),
-                flags,
-            );
-        }
+        // SAFETY: the memory has the size of the struct and nothing in it.
+        unsafe { load(model.pointer(), look, flags)? };
         let mut model = Self {
             model,
             state: Memory::new(STATE_SIZE),
@@ -857,7 +901,7 @@ pub fn frame() {
     let gone: Vec<_> = SPAWNED
         .with_borrow_mut(|karts| karts.extract_if(.., |kart| kart.script == NOBODY).collect());
     for kart in &gone {
-        vehicle::forget(kart_number(kart.number));
+        vehicle::forget(kart_number(kart.number), kart.vehicle);
     }
     drop(gone);
 }

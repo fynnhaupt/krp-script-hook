@@ -5,7 +5,7 @@ use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
     GhostPose, Hotkey, Image, KartControls, KartLook, KartValue, Key, Light, Playback,
     PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem, Sound,
-    SoundGroup, SpawnedKart, Telemetry, Vec3, Weather, WorldObject, WorldValue, script,
+    SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, Weather, WorldObject, WorldValue, script,
 };
 
 struct TestScript {
@@ -84,6 +84,77 @@ fn recurse(context: &mut Context) {
     let _ = context.register_command("deeper", "");
     recurse(context);
     std::hint::black_box(context);
+}
+
+/// Replays and looks: a word for the function, then its arguments.
+fn change_replay(context: &mut Context, arguments: &[String]) -> Option<String> {
+    let word = |index: usize| arguments.get(index + 1).map(String::as_str);
+    let number = |index: usize| word(index)?.parse::<f32>().ok();
+    let karts = context.karts();
+    let player = karts.iter().find(|kart| kart.is_player).or(karts.first());
+    let kart = player.map_or(-1, |kart| kart.number);
+    let result = match arguments.first()?.as_str() {
+        "recording" => return Some(format!("{:?}", context.recording())),
+        "save" => {
+            let part = number(1).zip(number(2));
+            let part = part.map(|(start, end)| TimeSpan { start, end });
+            context.save_replay(word(0)?, part)
+        }
+        "replay" => return Some(format!("{:?}", context.replay())),
+        "open" => context.open_replay(),
+        "file" => context.open_replay_file(word(0)?),
+        "close" => context.close_replay(),
+        "seek" => context.seek_replay(number(0)?),
+        "speed" => context.set_replay_speed(number(0)?),
+        "watch" => context.watch_kart(number(0)? as i32),
+        "cameras" => return Some(format!("{:?}", context.replay_cameras())),
+        "camera" => context.set_replay_camera(number(0)? as usize),
+        "kart" => return Some(format!("{:?}", context.kart_look(kart))),
+        "look" => {
+            let mut look = context.kart_look(kart)?;
+            for pair in arguments[1..].chunks(2) {
+                let [name, value] = pair else { return None };
+                let value = value.trim_matches('-').into();
+                match name.as_str() {
+                    "kart" => look.kart = value,
+                    "bodywork" => look.bodywork = value,
+                    "paint" => look.paint = value,
+                    "helmet" => look.helmet = value,
+                    "helmet_paint" => look.helmet_paint = value,
+                    "suit" => look.suit_paint = value,
+                    "dash" => look.dash = value,
+                    "number" => look.plate_number = value.parse().ok()?,
+                    _ => return None,
+                }
+            }
+            context.hold_look(kart, &look)
+        }
+        "unlook" => {
+            context.release_look(kart);
+            Ok(())
+        }
+        "paints" => context.hold_paints(kart, &arguments[1..]),
+        "unpaints" => {
+            context.release_paints(kart);
+            Ok(())
+        }
+        "ghost" => {
+            let look = context.kart_look(kart)?;
+            let state = context.kart_state(kart)?;
+            context.create_ghost(&look).map(|mut ghost| {
+                let mut pose = state.pose;
+                pose.position = pose.point(Vec3::new(2.0, 0.0, 0.0));
+                ghost.place(&GhostPose {
+                    pose,
+                    ..GhostPose::default()
+                });
+                // Until the event closes
+                std::mem::forget(ghost);
+            })
+        }
+        _ => return None,
+    };
+    Some(result.map_or_else(|error| format!("ERROR {error}"), |()| "ok".into()))
 }
 
 /// Weather, light, time, sessions and the chat: a word for the function, then its arguments.
@@ -575,7 +646,7 @@ impl Script for TestScript {
         let name = context.name();
         for command in [
             "say", "frames", "panic", "fault", "overflow", "recurse", "draw", "take", "release",
-            "hotkey", "keys", "kart", "world", "sound", "session",
+            "hotkey", "keys", "kart", "world", "sound", "replay", "session",
         ] {
             context.register_command(&format!("{name}-{command}"), "For the tests")?;
         }
@@ -689,6 +760,10 @@ impl Script for TestScript {
                 None => log.error("wrong arguments"),
             },
             Some("session") => match change_session(context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            Some("replay") => match change_replay(context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },

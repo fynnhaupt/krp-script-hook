@@ -20,7 +20,7 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 | Pause the session, only when alone | engine call 834 | [Client calls](#client-calls) |
 | React to joins, leaves, polls, session changes | game events 24–44 | [Client events](#client-events) |
 
-**Fair play.** The server takes the kart's pose from the player's own game and does not correct it. So a hook has to take care of fairness itself: it should offer overrides of controls, physics and pose only while the player is [alone](#alone-or-online).
+**Fair play.** The server takes the kart's pose from the player's own game and does not correct it. The hook [locks nothing](../decisions/0002-lock-nothing-online.md), so a script that wants to be fair changes controls, physics and pose only while the player is [alone](#alone-or-online).
 
 ## Alone or online
 

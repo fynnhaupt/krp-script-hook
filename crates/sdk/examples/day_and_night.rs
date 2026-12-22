@@ -91,7 +91,7 @@ impl Script for DayAndNight {
         if slows.was_pressed {
             // Works only alone; elsewhere the key does nothing
             let _ = context.hold_time(0.5);
-        } else if slows.was_released {
+        } else if !slows.is_down {
             context.release_time();
         }
     }
