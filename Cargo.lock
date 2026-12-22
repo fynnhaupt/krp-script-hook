@@ -109,6 +109,15 @@ name = "krp-script-hook-sdk"
 version = "0.1.0"
 
 [[package]]
+name = "krp-script-hook-server"
+version = "0.1.0-rc.0"
+dependencies = [
+ "krp-script-hook-host",
+ "krp-script-hook-sdk",
+ "windows-sys",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

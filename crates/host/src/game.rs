@@ -7,14 +7,17 @@ use std::ffi::{CStr, c_char, c_int};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_NT_HEADERS64,
+    FlushInstructionCache, IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_NT_HEADERS64,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
     GetModuleHandleW,
 };
-use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
+};
 use windows_sys::Win32::System::SystemServices::{IMAGE_DOS_HEADER, IMAGE_IMPORT_DESCRIPTOR};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 pub const VERSION: &str = "release14";
 /// The time stamp in the header of `release14`, which needs no address of the game's own.
@@ -104,11 +107,15 @@ pub struct Replaced {
     own: usize,
 }
 
+// SAFETY: the place is in the game's memory, which every thread can reach.
+unsafe impl Send for Replaced {}
+
 impl Replaced {
     /// Returns what the pointer held.
     ///
     /// # Safety
-    /// Must run on the main thread. `place` must hold a function that fits `own`.
+    /// Must run on the main thread, or before the game has run at all. `place` must hold a function
+    /// that fits `own`.
     pub unsafe fn new(place: *mut usize, own: usize) -> (Self, usize) {
         // SAFETY: guaranteed by the caller.
         let before = unsafe { place.read() };
@@ -143,6 +150,61 @@ pub fn stay_loaded() {
             stay_loaded as *const () as *const u16,
             &mut module,
         );
+    }
+}
+
+/// Leads a function of the game to one of the hook's, and returns the address at which the original
+/// can still be called. Fails, and changes nothing, if the function doesn't start with these
+/// bytes: then this is another version, or somebody else has changed it.
+///
+/// # Safety
+/// Must run on the main thread. The bytes must be at least 14, be whole instructions and work at
+/// any address, and `to` must fit the function.
+pub unsafe fn detour(function: usize, start: &[u8], to: usize) -> Result<usize, String> {
+    /// `jmp [rip]`, followed by the address
+    const JUMP: [u8; 6] = [0xFF, 0x25, 0, 0, 0, 0];
+    const NOP: u8 = 0x90;
+    let jump = |to: usize| [&JUMP[..], &to.to_le_bytes()[..]].concat();
+
+    let place = function as *mut u8;
+    // SAFETY: guaranteed by the caller.
+    let found = unsafe { std::slice::from_raw_parts(place, start.len()) };
+    if found != start {
+        return Err(format!(
+            "the function at {function:#x} starts with {found:02x?}"
+        ));
+    }
+    let original = [start, &jump(function + start.len())].concat();
+    let mut patch = jump(to);
+    patch.resize(start.len(), NOP);
+    let mut protection = 0;
+    // SAFETY: the new memory has room for the original's start and the jump, and the caller
+    // answers for the function, which nothing runs meanwhile.
+    unsafe {
+        let copy = VirtualAlloc(
+            std::ptr::null(),
+            original.len(),
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_EXECUTE_READWRITE,
+        )
+        .cast::<u8>();
+        if copy.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        copy.copy_from_nonoverlapping(original.as_ptr(), original.len());
+        if VirtualProtect(
+            place.cast(),
+            patch.len(),
+            PAGE_EXECUTE_READWRITE,
+            &mut protection,
+        ) == 0
+        {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        place.copy_from_nonoverlapping(patch.as_ptr(), patch.len());
+        VirtualProtect(place.cast(), patch.len(), protection, &mut protection);
+        FlushInstructionCache(GetCurrentProcess(), place.cast(), patch.len());
+        Ok(copy as usize)
     }
 }
 
@@ -330,4 +392,53 @@ pub unsafe fn read<T: Copy>(rva: usize) -> T {
 pub unsafe fn write<T: Copy>(rva: usize, value: T) {
     // SAFETY: guaranteed by the caller.
     unsafe { ((base() + rva) as *mut T).write_unaligned(value) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Add = unsafe extern "C" fn(u32) -> u32;
+
+    /// `lea eax, [rcx + 7]`, fourteen times `nop`, `ret`
+    fn add_seven() -> (usize, Vec<u8>) {
+        let start = [&[0x8D, 0x41, 7][..], &[0x90; 14]].concat();
+        let code = [&start[..], &[0xC3]].concat();
+        // SAFETY: the new memory has room for the code.
+        let place = unsafe {
+            let flags = MEM_COMMIT | MEM_RESERVE;
+            let place = VirtualAlloc(std::ptr::null(), 64, flags, PAGE_EXECUTE_READWRITE);
+            place.cast::<u8>().copy_from(code.as_ptr(), code.len());
+            place as usize
+        };
+        (place, start)
+    }
+
+    unsafe extern "C" fn own(value: u32) -> u32 {
+        value * 100
+    }
+
+    fn call(address: usize, value: u32) -> u32 {
+        // SAFETY: the tests pass addresses of such functions.
+        unsafe { std::mem::transmute::<usize, Add>(address)(value) }
+    }
+
+    #[test]
+    fn a_detour_leads_to_the_own_function_and_keeps_the_original() {
+        let (function, start) = add_seven();
+        // SAFETY: the start is that of the function, and `own` fits it.
+        let original = unsafe { detour(function, &start, own as *const () as usize) }.unwrap();
+        assert_eq!(call(function, 3), 300);
+        assert_eq!(call(original, 3), 10);
+    }
+
+    #[test]
+    fn a_detour_refuses_a_function_it_does_not_know() {
+        let (function, mut start) = add_seven();
+        start[2] = 8;
+        // SAFETY: as above, but for the start, which is checked.
+        let refused = unsafe { detour(function, &start, own as *const () as usize) };
+        assert!(refused.is_err());
+        assert_eq!(call(function, 3), 10);
+    }
 }

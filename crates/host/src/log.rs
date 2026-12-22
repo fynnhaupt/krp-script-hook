@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use krp_script_hook_sdk::abi::{Level, ScriptId};
+use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
 /// The name that the hook's own lines carry.
 pub const HOOK: &str = "hook";
@@ -28,9 +30,21 @@ fn lock() -> MutexGuard<'static, Log> {
 
 /// Starts a new log file.
 pub fn open(path: &Path) -> std::io::Result<()> {
-    let file = File::create(path)?;
-    lock().file = Some((file, Instant::now()));
+    start(File::create(path)?);
     Ok(())
+}
+
+/// Starts a new log file that no other process can write to meanwhile. Fails, and leaves the file
+/// as it is, while another process has it open this way.
+pub fn open_alone(path: &Path) -> std::io::Result<()> {
+    let mut options = File::options();
+    options.write(true).create(true).truncate(true);
+    start(options.share_mode(FILE_SHARE_READ).open(path)?);
+    Ok(())
+}
+
+fn start(file: File) {
+    lock().file = Some((file, Instant::now()));
 }
 
 /// Sets the name under which a script's lines appear.
