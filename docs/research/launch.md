@@ -78,7 +78,9 @@ There are no achievements, statistics, Workshop, cloud saves or rich presence: t
 
 ## Normal start
 
-Without an option, game event 0 (`0x11d400`) loads the profile and opens the group `ui` with the screen `splash`, or `home/main_menu` when the profile has `[misc] skip_intro=1`. The splash screen opens the main menu after 3 s, or earlier on a key (`0x10f150`; the key is inferred). Only after such a start does the end of the game write `lastprofile` to `global.ini`. Not tried at runtime.
+Without an option, game event 0 (`0x11d400`) loads the profile and opens the group `ui` with the screen `splash`, or `home/main_menu` when the profile has `[misc] skip_intro=1`. The splash screen opens the main menu after 3 s, or earlier on a key (`0x10f150`; the key is inferred). Only after such a start does the end of the game write `lastprofile` to `global.ini`.
+
+The start itself was not tried at runtime, but its screens were: `0x11ad70("ui", "splash", 0)` from the pit of a test session opened the splash screen, and the main menu followed 3.5 s later. From there, `0x11a5d0("home/settings", 0)` opened the options (observed). So a script can bring up the menu over a session; how to get back cleanly was not tried.
 
 ## Failed starts
 
@@ -220,7 +222,7 @@ Observed:
 
 The plugin is now [`crates/probe`](../../crates/probe/src/lib.rs). That version, with its script `probe.ps1`, passed the same round once: start, pit, track, driving, screenshot, pit, close.
 
-A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe.
+A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens.
 
 Not covered: replays, sessions with other players, a normal start, and starting with `-directconnect`, `-connect`, `-connect2`, `-dedicated` or the VR options.
 
