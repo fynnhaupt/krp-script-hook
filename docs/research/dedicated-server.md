@@ -111,7 +111,7 @@ Tried with a launcher and a DLL of our own, both in Rust (observed, unless marke
 **One detour is enough** (observed, in the server hook of this repository). Of the hooks above it needs only the game event entry `0x3beb0`, placed at the first `timeGetTime`:
 
 - At the entry of event 45 the dispatcher pointer is set, and 811 comes only at the end of that event. So the pointer can be replaced there, without a detour of `0x159620`.
-- Event 46 comes every turn of the loop, right after the network tick: 160 to 170 times per second with an empty server, 67 with a guest. It serves as the frame, without a detour of `0x2fb2b0`.
+- Event 46 comes every turn of the loop, right after the network tick: 64 per second in one run, about 170 in another, as under [What runs](#what-runs). It serves as the frame, without a detour of `0x2fb2b0`.
 - Event 48 comes before anything is closed, so scripts can still use the server.
 
 The version is known before the game has run: the time stamp in the header is readable while the code is still encrypted. SteamStub needs that header: with another time stamp in memory the server ended by itself (observed).
