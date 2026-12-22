@@ -16,6 +16,7 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 | Read where the other karts are and what they do | the state struct in each kart slot | [Karts of other players](#karts-of-other-players) |
 | Read a player's ping | engine call 856 | [Client calls](#client-calls) |
 | Send or receive chat | engine calls 822 and 841, game event 29 | [Chat and commands](#chat-and-commands) |
+| Send data between a server script and a client script | engine calls 790, 791 and 840 with a kind of your own | [Data of a script](#data-of-a-script) |
 | Know what the event forbids | cockpit only `0x67BA34`, no aids `0x67BA38`, no tucking `0x67BA48` | [Event settings](#event-settings) |
 | Pause the session, only when alone | engine call 834 | [Client calls](#client-calls) |
 | React to joins, leaves, polls, session changes | game events 24–44 | [Client events](#client-events) |
@@ -405,6 +406,30 @@ What the player types goes to `0x7dbf0` (see [engine-calls.md](engine-calls.md#c
 
 A poll lasts 15 s, and the next one can start 60 s after the last one started. Yes votes needed: 50 % for a session start and the track reset, 60 % for the others. Bans last until the server stops.
 
+## Data of a script
+
+The game's own connection carries data of a script in both directions (observed, [Runtime check](#runtime-check-data-of-a-script-2026-12-22-release14)). It needs no port and no login of its own, and a game or server without the hook ignores it.
+
+| | Server to client | Client to server |
+| --- | --- | --- |
+| Send | engine call 791 `(client id, kind, sub, data, size)`, or 790 `(kind, sub, data, size)` to all | engine call 840 `(kind, data, size, 0)` |
+| Packet | `0x33`, a [session message](#session-messages) | `0x1F`, handled by the server when the target is `0` |
+| Arrives with | game event 43 | game event 20, whose first argument is the client id |
+| Read | engine call 853 `(out kind, out sub, out data)`; the size is the `int` at `0x1239950` minus 8 | engine call 800 `(client id, out kind, out size, out data)` |
+| Kinds the game uses | 1 to 20 | 0 to 3 |
+| Any other kind | the game's handler (`0x91430`) does nothing (read; observed with 1000 to 1003) | the game's handler (`0xb2b30`) does nothing (read; observed with 1000, 1001 and 2001 to 2060) |
+| Largest data | 1,372 bytes (observed; the limit is derived) | 1,000 bytes (observed), see below |
+
+- **Read it in the event.** Both sides keep only the last message, and raise the event once for each (60 of 60 observed).
+- **The sender is certain.** The server takes the client id from the connection the packet came through, not from its content (read).
+- **It is reliable and in order**, like [chat](connection-quality.md#chat-and-other-reliable-messages): the same delivery, which shares its queue with laps, splits and session states. A lost packet holds up all of them (derived).
+- **How much.** Each side sends at most 50,000 bytes per second to the other (observed at `+0x4C` of the delivery struct: `0x9A3790` for the server's first client, `0xE06F88` in the client). What isn't used adds up without a limit (read), so 60 messages of 1,000 bytes, sent in one frame, arrived within about 5 ms. Whether the `bandwidth` of a dedicated server changes the value was not checked.
+- **How early.** The server's sending skips clients with a state below `3` (read). From game event 11 on it works: a message sent right after the first session message of a join was in the client about 25 ms after that one, before it had loaded (observed). So a server can tell the hook something before the player gets to the pit. When a client can first send was not checked.
+- **Not more than 1,372 bytes.** The packet buffers hold 1,400 bytes. With more, first the end mark of the delivery's packet is lost, and from 1,389 on the data itself, without an error (read, not tried).
+- **Not more than 1,000 bytes to the server.** The game's handler of event 20 copies the data into 1,008 bytes on its stack, also for an unknown kind, and the client's record has room for 1,112 (`+0xC98` to `+0x10F0`). Nothing checks the size (read). So a changed client could crash any server this way (derived). A server hook can look at the size at `+0xC94` before the game's handler runs, and skip that handler for its own kinds.
+
+**Between clients** there is packet `0x20`: 840 with another client id as target, read with 842 in game event 30. The server passes it on without looking at it, and the receiver ignores kinds other than `0` (read, not tried). For scripts the way through the server is better, since a server script can check it there.
+
 ## Dedicated server
 
 `-dedicated <port>` runs the game as a server without graphics; `0` keeps the default port 54410. Game event 45 (`0x37dd0`) reads the settings from `server.ini`, or from the file in `-set params <file>`.
@@ -495,7 +520,7 @@ A datagram has up to 1,400 bytes and is encrypted. A script should not read or b
 | `0x18`, `0x19`, `0x1A` | a kart appears, goes, changes its setup part | `0x34` | command |
 | `0x1B` | a client connects | `0x35`–`0x39` | polls and votes |
 | `0x1D`, `0x1E` | chat to and from the server | `0x3A`, `0x3B` | away flag |
-| `0x1F`, `0x20` | data for a client | `0x3001`, `0x3002` | reliable delivery, confirmation |
+| `0x1F`, `0x20` | [data](#data-of-a-script) from a client to the server or another client, the same passed on | `0x3001`, `0x3002` | reliable delivery, confirmation |
 
 ### Layouts of some packets
 
@@ -595,8 +620,21 @@ Observed:
 
 Not covered: two or three drivers at once (see [two-drivers.md](two-drivers.md)), the other admin commands. A poll was checked [on a dedicated server](engine-calls.md#runtime-check-server-and-client-calls). Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
+## Runtime check: data of a script (2026-12-22, `release14`)
+
+Two games as in [Repeating the setup](two-clients.md#repeating-the-setup), both without the hook, over UDP on `127.0.0.1`. The calls were made with the probe. The data was the game's own code from `0x300db0`, and what arrived was compared by its SHA-256.
+
+- **Server to client.** 791 with 22 bytes, 790 with 1,000 and 1,372 bytes: event 43 made call 853 once for each. Kind, sub kind, size and data were right.
+- **Client to server.** 840 with 22 and 1,000 bytes: event 20 made call 800 once for each, with the guest's client id 12. Kind, size and data were right.
+- **Many at once.** 60 messages of 1,000 bytes in one frame, in each direction: 60 events, the last message last.
+- **During a join.** The host sent a message of 777 bytes after its own session messages. A freshly started guest got to the pit as usual. The time of arrival is from a guest that left and connected again with `0x842d0`. That guest then stayed in client state `6`, but it did so without the messages too.
+- Both games ran on, and the guest's state stayed `4` in call 828.
+
+Not covered: a dedicated server, whose code for this is the same (derived), a real connection with losses, and sizes above the limits.
+
 ## Unknowns
 
+- For [data of a script](#data-of-a-script): when a joining client can first send, and whether `bandwidth` changes how much fits.
 - The fields of a remote kart marked as inferred. The smoothing was checked with a [simulated network](connection-quality.md), not over the internet.
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
