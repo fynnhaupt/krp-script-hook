@@ -83,6 +83,12 @@ To read the result: engine temperature, the one on the dash, is a `double` at `k
 
 Wetness lowers the grip in two steps (`0x1e3460`): on hard surfaces the friction goes from the surface's dry to its wet value between wetness 0 and 0.1, and drops further with more water.
 
+### Air density
+
+At 1.0 kg/m³ the idling KF1 stalled within 4 s without throttle (observed). Less air with the same fuel makes the [mixture](engine-and-drivetrain.md) too rich: 0.0723 against the best 0.0555, which leaves about half of the idle throttle. With the carburettor value at vehicle `0x23CD0` set to 0.0453, so that the mixture was 0.0555 again, the motor idled at 36.5 rps at the same density and the kart drove off. At 3.44 the mixture is far too lean instead (derived).
+
+**A script that changes the density should multiply `0x23CD0` by density / 1.225.**
+
 ### How the server makes the weather
 
 The settings are at `0x410388` (realistic), `0x41038C` (conditions), `0x410390` (track conditions, `float`), `0x410394` (temperature), `0x410398` (wind direction), `0x41039C` (wind speed) and `0x410380` (dynamic surface disabled). They come from the `[settings]` of a test session (see [launch.md](launch.md)) or the `[weather]` and `[dynamicsurface]` sections of a server's file (`0x37dd0`: `realistic`, `conditions`, `temperature`, `wind_direction`, `wind_speed`, `track_conditions`; `disable`, `persistent`).
@@ -293,13 +299,14 @@ Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is vi
 | 163 | `0x2a57e0` | `(viewport, view)` | Shows a view (176–179) in it |
 | 164 | `0x2a5720` | `(viewport, left, right, top, bottom, near, far)` | Its rectangle, `0`–`1`, and depth range |
 | 165 | `0x2a5810` | `(viewport, on)` | `+0xB4`: the main viewport, spread over side screens and preferred in VR |
-| 166, 168 | `0x2a5830`, `0x2a57b0` | `(viewport, …)` | Set `+0xBC` and the vector `+0x190`; meaning unknown, no caller |
+| 166 | `0x2a5830` | `(viewport, on)` | `+0xBC`: for a view whose matrix is mirrored. It turns the culling and the planes of the view volume round. With a normal camera the picture is black; with a camera whose right vector is negated it is the normal picture, left and right swapped (observed). The engine sets it itself for mirrors; no caller in the game |
+| 168 | `0x2a57b0` | `(viewport, no reflection, no 3D grass, no marbles)` | `+0x190`, `+0x194`, `+0x198`: the switches `0x9770D0`, `0x9770D4` and `0x9770D8` of [rendering.md](rendering.md) for one viewport (the first two observed); no caller |
 | 167 | `0x2a5850` | `(viewport, on)` | `+0xB8`: keeps it in the 4:3 part of the screen; no caller |
 | 169 | `0x2a5c40` | `(viewport, on)` | `+0x8`: hides it (observed: black screen); no caller |
 | 170 | `0x2a5ad0` | `(viewport)` | Frees it and its layers |
 | 171 | `0x2a5c60` | `(viewport, layer 0 or 1, file)` | Loads a visor layer |
 | 172, 173 | `0x2a6090`, `0x2a6340` | | Checksums of a layer's textures; no caller |
-| 174 | `0x2a63f0` | `(viewport, layer, float, drop count, drops, trail count, trails)` | Sets the drops: 24 bytes each with x, y, angle, size, picture `0`–`1`, strength (inferred). Trails are 48 bytes: both edges at the start (4 `float`s), both at the end (4), texture position at start and end, strength at start and end |
+| 174 | `0x2a63f0` | `(viewport, layer, float, drop count, drops, trail count, trails)` | Sets the drops: 24 bytes each with x, y, angle, size, picture `0`–`1`, strength (inferred). Trails are 48 bytes: both edges at the start (4 `float`s), both at the end (4), texture position at start and end, strength at start and end. The `float` is the opacity of the layer's own picture (`0x2b48a0`, read); rain has none and sends `0` |
 | 175 | `0x2a6620` | `(viewport, layer)` | Hides the layer |
 | 176–179 | | | Views, see [engine-calls.md](engine-calls.md#views-176179) |
 
@@ -314,7 +321,39 @@ Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is vi
 | 182 | `0x2a6ca0` | `(out, type)` | Creates one: `0` directional, `1` point, `2` spot |
 | 183 | `0x2a6d90` | `(light)` | Frees it |
 | 184 | `0x2a6dd0` | `(out, .lgh file, glow file or null)` | Loads a set of lights |
-| 185 | `0x2a7600` | `(set)` | Frees the set |
+| 185 | `0x2a7600` | `(set)` | Frees the list, but not its lights: remove them with 183 first, see [below](#lamps-at-night) |
+
+### Lamps at night
+
+184 loads a `.lgh` file, also one of a script's own; no stock track has one. The format (keys read, values observed unless marked):
+
+```ini
+num_lights = 1
+light0
+{
+	type = 1
+	color
+	{
+		red = 4.0
+		green = 3.6
+		blue = 2.8
+	}
+	position
+	{
+		x = 0
+		y = 4
+		z = 0
+	}
+	attenuationfactor = 40
+}
+```
+
+- `type`: `1` point, `2` spot. A spot also has the blocks `direction` (`x`, `y`, `z`) and `spot` (`innerangle`, `outerangle`, `falloff`), with the angles of the full cone in degrees.
+- `attenuationfactor` acts as a range in metres (inferred). Colours may be above 1.
+- Karts and models take the light at once, the track only after the next call 73.
+- A strip is lit as a whole by the lamps near it.
+- **185 frees the list but not the lights** (`0x2a7600`). After 185 and 73 all still shone (observed). Remove each light with 183 first, or its place among the 100 is lost. The set's record is at `0x96F440` + 24 · n: count at `+4`, pointer to the list at `+8`.
+- Bright enough to see where to drive, judged from pictures, not by driving: at night (71 and 181 almost black), a lamp 4 m up with the values above took the lower part of the picture from 4, 4, 6 to 77, 74, 70; daylight gives 93, 93, 92. Road and lines are clear around the lamp and dark beyond. Colour 1, 0.9, 0.7 with a range of 15 is weak.
 
 ### Text (186–190)
 
@@ -354,7 +393,7 @@ The racing line is the set in `0x8F1694`; `0x1b7c0(on)` shows and hides it with 
 | 204–209 | `0x2a0810`, `0x2a0960`, `0x2a09e0`, `0x2a0a90`, `0x2a08c0`, `0x2a0900` | create a set, add a label, set its text and place, remove it, show the set, free the set | Labels in the 3D scene (inferred: name tags) |
 | 210–213 | `0x29fa80`, `0x29fc10`, `0x29fc50`, `0x2956a0` | create, set, free, `(model, map)` | Live reflection map, and giving it to a model |
 | 214–216 | `0x29fe10`, `0x2a02b0`, `0x2956e0` | create from a cube of six pictures, free, `(model, map)` | Fixed reflection map; 214 and 215 have no caller |
-| 217 | `0x295720` | `(model, on, float, float, wetness)` | Wet look of the track. `0x19860` turns it on from a wetness of 0.01 and passes 0.35 and 0.45 for the other two |
+| 217 | `0x295720` | `(model, on, reflection, darkening, wetness)` | Wet look of the track. `0x19860` turns it on from a wetness of 0.01 and passes 0.35 and 0.45 every frame. Reflection: `0` none, `1` strong. Darkening: `0` keeps the bright dry road, `1` is almost black (observed) |
 | 218–222, 227 | `0x27f810`, `0x27fb60`, `0x27fbc0`, `0x27ff50`, `0x27ffd0`, `0x27feb0` | `(out, size)` create; `(set, model, file)`, `(set, model, file, name)`, `(set, model, loaded model)` add; `(set, model, visible)`; `(set)` free | Shadow sets: the meshes that cast a kart's shadow |
 | 223–226, 228 | `0x27f8d0`, `0x27fc30`, `0x27fc90`, `0x280030`, `0x27ff00` | the same without the visible call | The same for the soft shadow below the kart (`ambientshadow` in the `gfx.cfg` files) |
 | 229–232 | `0x2a0350`, `0x2a06e0`, `0x2a0780`, `0x2a0750` | create, set, free, one value | Glows around lights; no caller, 184 uses the functions itself |
@@ -445,7 +484,7 @@ A second set of runs in new sessions; speeds are after about 5 s on the straight
 | The same without the 5 m/s headwind | faster | 10.73 m/s |
 | 30 m/s from behind, from the front | faster, slower | 3.3 instead of 2.0 m/s²; pushed backwards, engine stopped |
 | Density 1.3 instead of 1.145 | faster | 13.9 instead of 10.8 m/s |
-| Density 0.4, 1.0, 3.44 | slower, slower, faster | the engine stops on full throttle in all three |
+| Density 0.4, 1.0, 3.44 | slower, slower, faster | the engine stops on full throttle in all three; the cause is the mixture (checked at 1.0, derived for the others), see [Air density](#air-density) |
 | Air at −20 °C | tyres cool from 30 °C | 27.3 °C |
 | Track at 90 °C, dry | tyres as before | 30.02 °C, the same as at 35 °C |
 | Track at 90 °C and 0 °C, wet | tyres warm, cool | 31.4 °C, 29.4 °C |
@@ -456,6 +495,18 @@ A second set of runs in new sessions; speeds are after about 5 s on the straight
 | Drive over the row of surfaces at 9–25 m/s | dust on surface 4, sand on 5, neither on 0 and 6 | yes: up to 262 dust, 4 sand |
 | Realistic weather, test session on `essay` | 20 °C if clear, density for sea level | clear, 20 °C, track 32.5 °C, 1.2222 kg/m³, no wind |
 
+Runtime check (2026-12-22, `release14`) of the wet look on `essay`, wetness 1 through 337, fixed camera, road colour as red, green, blue:
+
+| Tried | Observed |
+| ----- | -------- |
+| Values of the game | 99, 103, 103 |
+| 217 with reflection `0`, then `1` | 75, 74, 72; then 143, 156, 161 |
+| 217 with darkening `0`, then `1` | 149, 152, 151; then 38, 42, 45 |
+| 168 with no reflection | 136, 133, 130; 33.8 % of the picture changed. `0x9770D0` at `1` gives the same picture |
+| 168 with no 3D grass | 2.0 % of the picture changed, the same as with `0x9770D4` |
+| 168 with no marbles, and `0x9770D8` | No change: no marbles lay there |
+| 166 with a normal and with a mirrored camera | Black; the normal picture flipped, without a differing pixel |
+
 Not covered:
 
 - Cloudy and rainy realistic weather, race events, servers with other players, and replays.
@@ -465,6 +516,4 @@ Not covered:
 
 ## Unknowns
 
-- Why the engine stops at a density of 1.0 or 3.44 kg/m³; the mixture is a guess.
-- What engine calls 166 and 168 set, the first two `float`s of 217, and the `float` of 174 (stored at layer `+0x1C`; `0` for rain).
 - How spray and a wet track sound, and whether they follow a live change: someone has to listen.

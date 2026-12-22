@@ -413,7 +413,7 @@ The game sends these from `0x91b20`, most of them every frame, so a script that 
 | 516 | `0x1de260` | `autoshift` | `0x37B2C` | `0x66DE80` |
 | 517 | `0x1de290` | `brakehelp` | `0x37B30`; releases a locking wheel above 8 m/s | `0x66DE84` |
 | 518 | `0x1de2c0` | `tractionhelp` | `0x37B44`; above 8 m/s | `0x66DE88` |
-| 519 | `0x1de2f0` | – | `0x37B48`; no caller, and no reader found | – |
+| 519 | `0x1de2f0` | – | `0x37B48`; no caller. The field is only set at the start and by this call, and never read: no use for a script | – |
 | 520 | `0x1de320` | `autoclutch` | `0x37AFC` | `0x66DE94` |
 | 521 | `0x1de350` | `shifthelp`, or always 1 with `autoshift` | `0x37B08` | `0x66DE90` |
 | 522 | `0x1de380` | `autoidle` | `0x37AEC` | `0x66DE98` |
@@ -477,5 +477,4 @@ Not covered: remote karts, replays, karts on a server, an electric kart, a kart 
 
 ## Unknowns
 
-- What engine call 519 is for.
-- How the hand actions 4, 6 and 8 and the clutch hand look on the driver: their names come from the controls that start them. The others were seen or tried, see [kart-models.md](kart-models.md#driver).
+- How the clutch hand looks on the driver: no kart with a hand clutch was tried. The other actions are in [kart-models.md](kart-models.md#driver).

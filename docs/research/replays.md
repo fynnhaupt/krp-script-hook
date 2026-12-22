@@ -545,7 +545,6 @@ Runtime check (2026-12-22, `release14`; Steam's `kart.exe`), with the probe on t
 
 - What leaves a contact marker besides a kart touching a kart. Only the code was read; it needs two karts.
 - Whether the server really chooses the karts it sends by the spectator's camera.
-- To which side a positive offset in a `.tl` file points.
 - The parts of the 4,148-byte record marked as not traced or inferred.
 - Kart state fields 93–104 one by one.
 - Why closing a replay once took 24 s.

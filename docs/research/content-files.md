@@ -251,7 +251,7 @@ Settings that the player can change are a range and an index: `…Range = min, s
 | ---- | -------- |
 | A bodywork fits a kart if its `[data] type` equals the kart's `bodywork_type`. A bodywork that does not fit is replaced by the first that does | `0x2ac70` |
 | Helmets fit through `driver_type` in the same way | `0x2d210`, `0x2d350` |
-| Intakes fit through `type` and the kart's `intake_type` in the same way, when the profile is loaded and in the menus | `0x11b3c0`, `0xba590` |
+| Intakes fit through `type` and the kart's `intake_type` in the same way, when the profile is loaded and in the menus. A session doesn't check it: with `kart.intake=mini` in a test session, `c_kf1` (type `full`) started and kept `mini` (observed) | `0x11b3c0`, `0xba590` |
 | Chassis, engine, tyres and driver are fixed by the kart's own files | |
 | Dash, name font and suit fit every kart | |
 
@@ -357,6 +357,8 @@ These hold the physics. The engine reads them (call 479 for a drivable kart, 535
 | Bumper or sidepods `.geom` | `id` in the part's `.cfg` | Loads, but the part has no collision shapes |
 
 The kit's own `id` is not compared (observed), nor the ids of bumpers and sidepods with those in the kit. The preloader (`0x21d890`) is stricter and fails on a wrong chassis `.geom`.
+
+**A kart that names a missing part** (engine, chassis or tyres that are not installed) never reaches the pit: the game stays on the screen `connection`. With a missing engine the picture showed the dialog "Kart Mismatch" with a Cancel button; with the other two only the hanging was checked, for 25 s (all observed). A script that installs karts should check their parts first.
 
 `driver\<id>.cfg` is always taken from the game folder, so a mod cannot add a driver class; use `senior`, `junior` or `cadet`.
 
@@ -738,12 +740,13 @@ A second check, with a kart and an engine of its own (`krpxv_drive`, `krpxv_eng`
 | `name {` on one line, at the top level and in a block | Later keys lost, or one level higher | As expected |
 | Calls 41–43 and 49–60 | Files as described | As expected. `%d` in the text of call 50 and `%s` in a key of call 46 were not filled in |
 | Call 5, twice | `(2)` before the window title | As expected |
+| Three mod copies of `c_kf1`, each with one missing id: engine, chassis, tyres | The kart is refused | None reached the pit. A copy with nothing missing did |
+| `kart.intake=mini` for `c_kf1` | Refused or replaced | Accepted; the kart slot holds `mini` at `+0x94` |
 
 Not covered: tyres, seats, tracks and helmets as mods, own `folder` settings, the dash channels, the sounds, and everything about joining a server.
 
 ## Unknowns
 
-- Whether an intake of the wrong type is refused when it comes from a test session's parameter file or from another player.
+- Whether an intake of the wrong type is refused when it comes from another player.
 - What `registration.bin` holds. No stock archive contains one.
-- What happens to a kart that names a part that is not installed.
 - Physical units and effect of most physics keys: only their names, limits and defaults were read here.

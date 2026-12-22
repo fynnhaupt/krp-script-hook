@@ -232,11 +232,11 @@ The driver is one model with bones. Clips from `driver.anm` and its followers ar
 | ----------------- | ---- | ------- |
 | `1`, `2` | to the shift lever, shifting up or down | observed |
 | `3` | raises an arm | observed |
-| `4` | complains | read |
+| `4` | complains: raises the right arm with an open hand, then swings it down across the body | observed |
 | `5` | cheers | observed |
-| `6` | angry | read |
+| `6` | angry: raises an arm in front of the helmet, finger or fist up, then down | observed |
 | `7` | thumbs up | observed |
-| `8` | pulls a tear-off from the visor | read |
+| `8` | pulls a tear-off from the visor: hand to the visor and back to the wheel | observed |
 | `9` | front brake lever | tried on `b_kz1`, which has none: the hand stays at the wheel |
 | `10` | covers the intake silencer | observed |
 

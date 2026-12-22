@@ -164,8 +164,9 @@ Coordinates are in metres, with y up and a left-handed system: camera z points f
 | +48 | pointer | Its view |
 | +104 | `float` | Near distance as set by call 164 |
 | +112 | `float` | Far distance |
+| +188 | `int` | Mirrored picture (call 166), see [effects-and-weather.md](effects-and-weather.md) |
 | +196, +200 | `int`, `float` | Orthographic flag and size |
-| +400, +404, +408 | `int` | Off switches: ground reflection, 3D grass, marbles. In mirrors they come from `0x9770E0`–`0x9770E8` |
+| +400, +404, +408 | `int` | Off switches: ground reflection, 3D grass, marbles; set by call 168. In mirrors they come from `0x9770E0`–`0x9770E8` |
 | +416 | 2 × 728 bytes | Lens effect slots |
 
 **Views** (cameras): 12 × 228 bytes at `0x96E980`. Their handles (call 178) count from 1. Call 163 `(i viewport, i view)` connects the two.
@@ -247,7 +248,7 @@ Calling 66 a second time in a frame works (observed), and the game does so itsel
 | 181 `(i light, f r, f g, f b)` | | Its colour |
 | 182 `(out, i type)` / 183 `(i light)` | | Create / free a light: 0 directional, 1 point, 2 spot. Handles count from 0 |
 | 73 `()` | `0x26b760` | Work out the light on the track's static objects again: walls, fences, boards, trees beside the track. Ground, karts and background follow a change without it. Takes 15–21 ms on `essay` (observed) |
-| 184 `(out, p .lgh, p glow.cfg)` / 185 | | Load / free a track's lamps |
+| 184 `(out, p .lgh, p glow.cfg)` / 185 | | Load / free a track's lamps, see [Lamps at night](effects-and-weather.md#lamps-at-night) |
 
 Lights are 100 × 60 bytes at `0x96F540`: +0 in use, +4 type, +8 position, +20 1 ÷ `attenuationfactor` of the lamp's file, +24 direction, +36 colour, +48 and +52 cosines of the cone, +56 falloff. **The sun is light 0**; the game keeps its handle at `0x8F15A8`. The shadow maps are drawn from its direction, too.
 
@@ -409,14 +410,14 @@ Call 67 `(p options)` copies the options to `0x9770A0`. The renderer reads most 
 | `0x9770AC` | `anisotropic` | As `float`: 2 to the power of the setting |
 | `0x9770B0` | `detail_bias` | `float` |
 | `0x9770B4` | none | `float`, detail bias of the terrain |
-| `0x9770B8` | none | No mirrors |
+| `0x9770B8` | none | Mirrors keep their last picture (observed) |
 | `0x9770BC` | `screens_disable` | No pictures on track screens |
 | `0x9770C0` | `reflection_disable` | No reflections from cube maps |
 | `0x9770C4` | `shaders_disable` | Fixed-function drawing; no reflection cube maps either |
 | `0x9770C8` | `map_shadow_disable` | No baked track shadows, **and no shadow maps** |
 | `0x9770CC` | `shadow_disable` | No shadow maps |
-| `0x9770D0` | none | No ground reflection on a wet track |
-| `0x9770D4` | `3d_grass`, inverted | No 3D grass |
+| `0x9770D0` | none | No ground reflection on a wet track (observed) |
+| `0x9770D4` | `3d_grass`, inverted | No 3D grass (observed) |
 | `0x9770D8` | `marbles_disable` | No marbles |
 | `0x9770DC` | `hdr_enable` | HDR and bloom. Takes effect with the next call 61 |
 | `0x9770E0`, `0x9770E4`, `0x9770E8` | none | In mirrors: no ground reflection, no 3D grass, no marbles |
@@ -500,5 +501,5 @@ Read only, nothing checked.
 ## Unknowns
 
 - What call 66 leaves behind in VR.
-- How mirrors, video screens and the ground reflection look when switched: they were read, not seen. In the rain, two pictures with `0x9770D0` 0 and 1 did not differ visibly.
+- How track screens look with `0x9770BC` at `1`, and lying marbles with `0x9770D8`: they were read, not seen.
 - Whether the VR path works as read. Only a person with a headset can check it.

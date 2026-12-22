@@ -187,7 +187,7 @@ A `.tyre` file (`type = car`) is read by `0x1cd3a0` and `0x2224d0`. The pointer 
 | `0x1B8`–`0x1C0` | `q_sx1`–`3` | overturning moment | 0, 0, 0.05 |
 | `0x1AC`, `0x1B0` | `q_sy1`, `q_sy2` | rolling resistance | 0.01, 0 |
 | `0x1B4` | | rolling resistance scale, written every step | |
-| `0x1C4`, `0x1C8` | `g_Czphi1`, `g_Dzphi1` | read; no use found in the force function | 3, 0.15 |
+| `0x1C4`, `0x1C8` | `g_Czphi1`, `g_Dzphi1` | read; filled by the tyre loader (`0x2224d0`), and no code of the kart reads them: no effect | 3, 0.15 |
 | `0x234` + 32 · surface | `dry_grip` `+0x00`, `wet_grip` `+0x04`, `resistance_dry` `+0x10`, `resistance_wet` `+0x14` | per [surface](#surfaces) | |
 | `0x418` | `OptTemperature` | `double`, °C | 40–80 |
 | `0x420`, `0x428` | `BelowTempFactor`, `AboveTempFactor` | `double`, width of the temperature curve | 2–3, 0.9–1.8 |
@@ -423,4 +423,3 @@ Not covered: driving at the limit, online sessions, `soft` objects, changing tra
 
 - Whether changed physics is noticed or rejected in an online session.
 - How the forces of a changed kart feel to a driver: only a person can tell.
-- The use of `g_Czphi1` and `g_Dzphi1`.

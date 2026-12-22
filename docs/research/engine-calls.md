@@ -520,7 +520,7 @@ So a script that reads keys through 703 and 704 gets nothing while the player ty
 
 | Id | Engine function | Arguments | Gives |
 | -- | --------------- | --------- | ----- |
-| 74 | `0x273a50` | `(out width, out height, out or 0, out or 0)` | The current size (`0x976C00`, `0x976C04`), and the values at `0x976BE0` (inferred: colour depth) and `0x62496C` (meaning not known) |
+| 74 | `0x273a50` | `(out width, out height, out or 0, out or 0)` | The current size (`0x976C00`, `0x976C04`), and two values of the graphics setup (`0x27ef00`): `0x976BE0`, the multisampling, and `0x62496C`, `1` for full screen (both inferred). In a window: 1280, 720, 0, 0 (observed) |
 | 75 | `0x273a80` | `(out count)` | Number of different sizes |
 | 76 | `0x273b10` | `(out sizes, int most)` | The sizes, width and height as two `int`. The game asks for at most 50 |
 | 77 | `0x273bd0` | `(width, height, out count, out int[])` | Colour depths for a size |
@@ -567,7 +567,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 780 | `0x309870` | `(client, out data)` | The login data that came with the wish to drive, 464 bytes (game event 12) |
 | 781 | `0x3098c0` | `(client or 0, data, size)` | Sets the checksums that a client must match; `0` for all |
 | 782 | `0x309930` | `(client, int, list)` | Asks a client for a data check, at a random time within 30 s. Never called |
-| 809 | `0x303ee0` | `(client, out, out, out)` | Inferred: the result of that check. Never called |
+| 809 | `0x303ee0` | `(client, out reason, out, out)` | Why the server dropped the client (client `+0x11C8`, set by `0x303f40`). Reasons: 1 timeout, 2 internal, 3 a data block with a wrong checksum; the other two values depend on the reason, for 3 one is the block's number (inferred). Never called |
 | 783, 784 | `0x3057e0`, `0x305840` | `(client, out count)`; `(client, index, out data, out size)` | The client's own list of checksums (game event 9) |
 | 800 | `0x309ac0` | `(client, out kind, out size, out data)` | Data that a client sent (game event 20) |
 | 801 | `0x309b30` | `(client, out int)` | `1` while the player is away, as his client reports with 837 (inferred) |
@@ -629,7 +629,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 846 | `0x3005e0` | `(int count, up to 8 int)`, as one array | Inferred: the answer to a data check. Never called |
 | 870 | `0x2fe490` | – | Leaves because the game data differs: 828 then gives reason 7 |
 | 836 | `0x300090` | – | Ends the client: raises game event 44 and frees everything. The game then stops its own server with 771 |
-| 871 | `0x2fee70` | `(out reason, out int)` | The two values the server sent when it ejected the player (game event 38). Never called |
+| 871 | `0x2fee70` | `(out reason, out int)` | The two values the server sent when it ejected the player (game event 38). The second is the second `int` of that message (`0x31`); nothing else in the game uses it (read). Never called |
 | 854 | `0x2fee20` | `(out text)` | The server's welcome text, which the game shows in the chat |
 | 832 | `0x3009e0` | `(settings, 536)` | An admin sends new event settings to the server |
 | 840 | `0x2ffc10` | `(kind, data, size, client)` | Sends data to another client: kind `0` a setup (840 bytes). Kind `1` sends the wear of the tyre set in use to the server (32 bytes) |
@@ -730,6 +730,5 @@ Consequences (derived):
 - Whether the other clients get a chat message that a client sends with 822. It was checked only between one client and the server.
 - What the blocks 404–416 and 423–478 belong to. The game never calls them.
 - Whether a kart placed with 481 in a session with other players causes trouble there. The server's code has no correction, but it was not tried.
-- The values that 74 reads from `0x976BE0` and `0x62496C`.
-- The meaning of the second value of 871, and of the results of 809.
+- When a server sends which second value with an ejection (871).
 - Whether the calls marked as read, above all those of the server, the master server and the search in the local network, behave as described.

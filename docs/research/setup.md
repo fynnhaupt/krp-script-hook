@@ -115,7 +115,7 @@ Vehicle offsets are from the engine's vehicle object. Ballast isn't in the setup
 | `5804`, `5808` | gear ratios: count, up to 100 pairs of `int` tooth counts |
 | `6608`, `6612` | front sprockets: count, up to 100 `int` tooth counts |
 | `7012`, `7016` | rear sprockets, the same |
-| `7416`–`7435` | never written: they keep what the buffer held (observed) |
+| `7416`–`7435` | never written: they keep what the buffer held (observed). No code reads them |
 | `7436` (`0x1D0C`) | `int`: `1` with a movable wing |
 | `7440` (`0x1D10`) | `int`: number of gears, `0` without a gearbox |
 | `7444` (`0x1D14`) | `int`: `2` with a gearbox, else `1` with a clutch, else `0` (all three observed) |
@@ -131,7 +131,7 @@ Vehicle offsets are from the engine's vehicle object. Ballast isn't in the setup
 | `7500`, `7504` | `float`: front, rear track width without spacers |
 | `7508` (`0x1D54`) | `float`: the seat's reference distance to the frame |
 | `7512` (`0x1D58`) | `float`: spindle length |
-| `7516` | not seen written; `0` in every dump |
+| `7516` | no code writes or reads it; `0` in every dump |
 
 This settles the fields behind `EventInit` (see [plugin-data.md](plugin-data.md)):
 
@@ -414,6 +414,5 @@ Not covered: online play (remote setups, sharing, server rules), 515, saving thr
 
 ## Unknowns
 
-- Whether a server checks setups, or what it does with a kart whose setup a script changed without call 860. No check was seen, but the server's code wasn't searched in full.
-- Description bytes `7416`–`7435` and `7516`: nothing in the stock karts uses them.
+- Whether a server checks setups, or what it does with a kart whose setup a script changed without call 860. The code that receives a setup (client message 26, `0x30a200`, then `0xb2950` in the game) stores it and passes it on without comparing it with any rule; the rest of the server was not searched, and nothing was tried.
 - How each value changes the handling. This file covers what is stored and when it acts, not what it does to the lap time.
