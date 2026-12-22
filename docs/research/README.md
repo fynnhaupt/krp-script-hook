@@ -5,7 +5,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 - Game version: `release14` (string returned by `0x3be60`). Addresses are RVAs and hold for this version only.
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: the files in this folder; every statement links to its evidence.
-- **Observed** means seen in the running game, almost always alone in a test session; two drivers at once are in [two-drivers.md](two-drivers.md). **Read** means only read in the code.
+- **Observed** means seen in the running game, almost always alone in a test session; two and three drivers at once are in [two-drivers.md](two-drivers.md). **Read** means only read in the code.
 - Terms are in the [glossary](../GLOSSARY.md). An "engine call" is a call through the engine dispatcher, named by its id.
 
 **First steps for the hook:** load as a `.dlo` plugin, replace the engine dispatcher pointer, and run scripts on the main thread at engine calls 868 and 494: [suggested route](hook-points.md#suggested-route). Which moment of a frame suits which task: [frame order](frame-order.md#best-point-for-each-task).
@@ -78,7 +78,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [Exporting video](replays.md#what-a-script-can-do), and [replacing shaders](rendering.md#what-a-script-can-do) with files (both read).
 - 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel (read). Strips and objects are the way there.
 
-**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two drivers](two-drivers.md); open are [a real network and more karts](two-drivers.md#unknowns). One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
+**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two and three drivers](two-drivers.md); open are [a real network](two-drivers.md#unknowns) and more karts. One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 

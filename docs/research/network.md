@@ -522,7 +522,7 @@ Sizes and content of three messages of kind `9`:
 ### Delivery and log
 
 - Kart data, clock, ping, `0x00`–`0x07`, `0x15`, `0x2C` and `0x2E` are sent once. Everything else goes through the reliable delivery, which sends again after 800 ms.
-- A client that is silent for 100 s is dropped (observed), or 300 s while it loads (`0x306060`).
+- A client that is silent for 100 s is dropped (observed), or 300 s while it loads (`0x306060`). What the others and the dropped player see: [two-drivers.md](two-drivers.md#when-a-driver-is-dropped).
 - Closing the game window of a joined client sends no leave packet, so the server keeps the driver for those 100 s (observed). `0x2fe460` leaves properly: it sends the packet and closes the socket. Engine call 836 (`0x300090`) does this too, then raises event 44 and clears the client.
 - A `max_ping` limit is checked every 20 s. After three warnings the client is banned.
 
@@ -592,7 +592,7 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two drivers at once (see [two-drivers.md](two-drivers.md)), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two or three drivers at once (see [two-drivers.md](two-drivers.md)), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 

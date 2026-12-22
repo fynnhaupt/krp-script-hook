@@ -308,12 +308,13 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, `c_kf
 
 **On a remote kart** ([simulated](two-clients.md#simulating-other-drivers), later check): `0x737F0`, then `0x64380` with flag `4` gave it another helmet, and in a second try the whole look of `t_kz1`. Screenshots showed both. The slot's id strings stayed. The game stood still for about 1 s, and the kart was gone from the picture until new data came. Another suit paint made no visible difference.
 
+**With a real driver** a number plate swapped with `0x65E60` lasted when he changed his setup and went to the pit. It also lasted when he left and joined again, if he had done a lap and so got his old slot back; else he got a new slot with his own look (observed, see [two-drivers.md](two-drivers.md#changing-how-another-players-kart-looks)). Not tried: a driver who joins again with another kart or paint.
+
 Not covered: karts of a replay, multiplayer, sounds after a swap (nobody listened), a paint from a mod folder, `.dds` pictures, a kart with another `driver_type`, loose files in the game folder and joining a server.
 
 ## Unknowns
 
 - Whether engine, tyres and brakes sound right after a swap to another kart. Only a person can hear it.
 - What the shadow looks like once the groups are full. The pictures showed no difference.
-- Whether a swapped look on a remote kart lasts when that driver changes something or joins again.
 - Whether the cockpit camera and the wheels sit right on a kart whose size differs much from the loaded one: they come from the physics vehicle, not from the look. `t_kz1` on `c_kf1` looked right.
 - A loose file in the game folder overriding a packed one, and a server accepting it, at runtime.

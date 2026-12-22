@@ -365,8 +365,8 @@ A fourth check fed the client made-up drivers; the method is in [two-clients.md]
 - `RaceSplit` and `RaceLap` came for the other driver too.
 - `RaceRemoveEntry` came with the race number when the server's message `9`/`8` came. A driver who only leaves raises no callback; see [when the server sends it](two-clients.md#joining-and-leaving).
 
-Two drivers at once, also in a race, were checked in [two-drivers.md](two-drivers.md#plugin-callbacks). Not covered by any: sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
+Two and three drivers at once, also in a race, were checked in [two-drivers.md](two-drivers.md#plugin-callbacks). Not covered by any: sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
 
 ## Unknowns
 
-- The callbacks in a race with more than two drivers.
+- The callbacks in a race with more than three drivers. With [three](two-drivers.md#plugin-callbacks) they came as with two.

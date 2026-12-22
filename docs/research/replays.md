@@ -121,7 +121,7 @@ The four kinds of channel:
 | ---- | ------- | ---- | ---- |
 | `1` session (`0x1591b0`) | session starts | – | session, group, two heat values |
 | `2` lap (`0x159310`, `0x159360`) | at the start of the lap, finished at its end | session, group, entry index | lap number, lap time in ms |
-| `3` contact (`0x1594a0`) | a kart touches another kart (observed with [two drivers](two-drivers.md#contact-between-two-karts); or a loose object, inferred) | session, group | lead-in in ms: the jump goes this far before the contact (`0x159570`); race number; the other one's race number. `-1` for one that is not a kart |
+| `3` contact (`0x1594a0`) | a kart touches another kart (observed with [two drivers](two-drivers.md#contact-between-two-karts), and also in the game of a third who only watched; or a loose object, inferred) | session, group | lead-in in ms: the jump goes this far before the contact (`0x159570`); race number; the other one's race number. `-1` for one that is not a kart |
 
 Only finished markers inside the saved range are saved, so the lap in progress is missing.
 
