@@ -13,15 +13,16 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Driver, Event, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing,
-    Telemetry, TrackInfo, TrackPosition, Vec3,
+    Button, Control, Driver, Event, Focus, Font, Ground, Hotkey, ImageInfo, Kart, KartState, Key,
+    Lap, Mouse, Player, Pose, Segment, Session, Shape, Standing, Telemetry, TrackInfo,
+    TrackPosition, Vec3,
 };
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
     AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
 };
 
-use crate::{guard, log, state};
+use crate::{guard, input, log, screen, state};
 
 struct Script {
     name: String,
@@ -77,6 +78,20 @@ static API: Api = Api {
     ground: api_ground,
     track_position: api_track_position,
     track_pose: api_track_pose,
+    register_hotkey: api_register_hotkey,
+    release_hotkey: api_release_hotkey,
+    key: api_key,
+    control: api_control,
+    take_input: api_take_input,
+    release_input: api_release_input,
+    mouse: api_mouse,
+    typed_text: api_typed_text,
+    draw: api_draw,
+    screen_width: api_screen_width,
+    text_width: api_text_width,
+    load_image: api_load_image,
+    create_image: api_create_image,
+    free_image: api_free_image,
 };
 
 /// The hook's own commands, with their help.
@@ -302,6 +317,8 @@ pub fn restart(name: &str) -> Result<(), String> {
 /// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
 /// would crash the game otherwise.
 fn remove(id: ScriptId) -> String {
+    input::remove(id);
+    screen::remove(id);
     with(|host| {
         host.commands.retain(|_, command| command.script != id);
         host.scripts
@@ -371,6 +388,11 @@ pub fn event(event: Event) {
     if !waits {
         call_all(Call::Event, &event);
     }
+}
+
+/// A hotkey of a script was pressed.
+pub fn hotkey(script: ScriptId, hotkey: Hotkey) {
+    call(script, Call::Hotkey, (&raw const hotkey).cast());
 }
 
 pub fn telemetry(telemetry: &Telemetry) {
@@ -613,8 +635,7 @@ unsafe extern "C" fn api_register_command(id: ScriptId, name: Str, help: Str) ->
         if let Some(owner) = host.commands.get(&name).map(|command| command.script)
             && owner != id
         {
-            let owner = host.scripts.get(&owner).map(|script| script.name.clone());
-            return Err((abi::TAKEN, owner.unwrap_or_default()));
+            return Err(taken(host, owner));
         }
         host.commands.insert(name, Command { script: id, help });
         Ok(())
@@ -665,6 +686,125 @@ unsafe extern "C" fn api_is_paused(_id: ScriptId) -> bool {
 
 unsafe extern "C" fn api_is_alone(_id: ScriptId) -> bool {
     ask(false, state::is_alone)
+}
+
+/// The error for what another script has.
+fn taken(host: &Host, owner: ScriptId) -> (Status, String) {
+    let owner = host.scripts.get(&owner).map(|script| script.name.clone());
+    (abi::TAKEN, owner.unwrap_or_default())
+}
+
+unsafe extern "C" fn api_register_hotkey(id: ScriptId, hotkey: Hotkey) -> Status {
+    let status = answer(id, |host| {
+        input::register_hotkey(id, hotkey).map_err(|owner| taken(host, owner))
+    });
+    if status == abi::OK
+        && let Some(purpose) = ask(None, || input::used_by_game(hotkey))
+    {
+        let text = format!("{hotkey} is also used for {purpose}");
+        log::write_as(id, Level::Warning, &text);
+    }
+    status
+}
+
+unsafe extern "C" fn api_release_hotkey(id: ScriptId, hotkey: Hotkey) {
+    ask((), || input::release_hotkey(id, hotkey));
+}
+
+unsafe extern "C" fn api_key(id: ScriptId, key: Key) -> Button {
+    ask(Button::default(), || input::key(id, key))
+}
+
+unsafe extern "C" fn api_control(_id: ScriptId, control: Control) -> f32 {
+    ask(0.0, || input::control(control))
+}
+
+unsafe extern "C" fn api_take_input(id: ScriptId, focus: Focus) -> Status {
+    answer(id, |host| {
+        if !Focus::ALL.contains(&focus) {
+            return Err((abi::FAILED, format!("there is no {focus:?}")));
+        }
+        input::take(id, focus).map_err(|owner| taken(host, owner))
+    })
+}
+
+unsafe extern "C" fn api_release_input(id: ScriptId) {
+    ask((), || input::release(id));
+}
+
+unsafe extern "C" fn api_mouse(id: ScriptId, out: *mut Mouse) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || input::mouse(id)) }
+}
+
+unsafe extern "C" fn api_typed_text(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| input::typed(id)) }
+}
+
+unsafe extern "C" fn api_draw(id: ScriptId, shape: *const Shape) {
+    // SAFETY: the script passes a shape with a valid text.
+    ask((), || unsafe { screen::draw(id, &*shape) });
+}
+
+unsafe extern "C" fn api_screen_width(_id: ScriptId) -> f32 {
+    ask(0.0, screen::width)
+}
+
+unsafe extern "C" fn api_text_width(_id: ScriptId, font: Font, size: f32, text: Str) -> f32 {
+    ask(0.0, || {
+        // SAFETY: the script passes a valid text.
+        let text = unsafe { text.read() };
+        screen::text_width(font, size, &text)
+    })
+}
+
+/// Gives a script its new picture, or the error.
+///
+/// # Safety
+/// `out` must be a place for the answer.
+unsafe fn give_image(
+    id: ScriptId,
+    out: *mut ImageInfo,
+    make: impl FnOnce(&Script) -> Result<ImageInfo, String>,
+) -> Status {
+    answer(id, |host| {
+        let script = host.scripts.get(&id).ok_or((abi::FAILED, String::new()))?;
+        let image = make(script).map_err(|error| (abi::FAILED, error))?;
+        // SAFETY: guaranteed by the caller.
+        unsafe { out.write(image) };
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn api_load_image(id: ScriptId, path: Str, out: *mut ImageInfo) -> Status {
+    // SAFETY: the script passes a valid text and a place for the answer.
+    unsafe {
+        let path = path.read();
+        give_image(id, out, |script| {
+            screen::load_image(id, &script.folder.join(path))
+        })
+    }
+}
+
+unsafe extern "C" fn api_create_image(
+    id: ScriptId,
+    width: u32,
+    height: u32,
+    pixels: *const [u8; 4],
+    out: *mut ImageInfo,
+) -> Status {
+    // SAFETY: the script passes as many pixels as the size says, and a place for the answer.
+    unsafe {
+        give_image(id, out, |_| {
+            let pixels = std::slice::from_raw_parts(pixels, width as usize * height as usize);
+            screen::add_image(id, width, height, pixels.to_vec())
+        })
+    }
+}
+
+unsafe extern "C" fn api_free_image(id: ScriptId, image: u32) {
+    ask((), || screen::free_image(id, image));
 }
 
 /// Makes the functions that only pass a question on. In all of them the script passes a place for

@@ -11,6 +11,8 @@ use crate::data::{
     Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
     TrackPosition, Vec3,
 };
+use crate::draw::{Font, ImageInfo, Shape};
+use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
 
 /// The version of this interface, as a script and the hook each were built with it.
 #[repr(C)]
@@ -23,7 +25,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 2 };
+pub const VERSION: Version = Version { major: 0, minor: 3 };
 
 impl Version {
     /// Whether a hook with this version can run a script built with `script`.
@@ -119,6 +121,8 @@ pub enum Call {
     /// The player's kart was simulated for another 10 ms, with a
     /// [`Telemetry`](crate::Telemetry).
     Telemetry = 4,
+    /// A hotkey of the script was pressed, with a [`Hotkey`].
+    Hotkey = 5,
 }
 
 /// The data of [`Call::Frame`].
@@ -207,6 +211,49 @@ pub struct Api {
     /// The place in the world of a position along the track.
     pub track_pose:
         unsafe extern "C" fn(ScriptId, position: TrackPosition, out: *mut Pose) -> Status,
+    /// Registers a hotkey.
+    pub register_hotkey: unsafe extern "C" fn(ScriptId, Hotkey) -> Status,
+    /// Gives a hotkey back.
+    pub release_hotkey: unsafe extern "C" fn(ScriptId, Hotkey),
+    /// The state of a key.
+    pub key: unsafe extern "C" fn(ScriptId, Key) -> Button,
+    /// The value of a driving control.
+    pub control: unsafe extern "C" fn(ScriptId, Control) -> f32,
+    /// Takes the input from the game, or changes how much of it.
+    pub take_input: unsafe extern "C" fn(ScriptId, Focus) -> Status,
+    /// Gives the input back.
+    pub release_input: unsafe extern "C" fn(ScriptId),
+    /// The mouse, if the script has the input.
+    pub mouse: Ask<Mouse>,
+    /// Copies the text typed since the last frame, with `\r` for Enter, `\b` for Backspace and
+    /// `\t` for Tab, if the script has all input. As `last_error`.
+    pub typed_text: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// Draws a shape over this frame's picture. Copies the text in it.
+    pub draw: unsafe extern "C" fn(ScriptId, *const Shape),
+    /// The width of the screen, which is 1080 high.
+    pub screen_width: unsafe extern "C" fn(ScriptId) -> f32,
+    /// The width of a line of text of a height.
+    pub text_width: unsafe extern "C" fn(ScriptId, Font, size: f32, text: Str) -> f32,
+    /// Loads a picture; a relative path starts at the script's folder.
+    pub load_image: unsafe extern "C" fn(ScriptId, path: Str, out: *mut ImageInfo) -> Status,
+    /// Makes a picture from `width * height` pixels, each with red, green, blue and alpha.
+    pub create_image: unsafe extern "C" fn(
+        ScriptId,
+        width: u32,
+        height: u32,
+        pixels: *const [u8; 4],
+        out: *mut ImageInfo,
+    ) -> Status,
+    /// Frees a picture.
+    pub free_image: unsafe extern "C" fn(ScriptId, image: u32),
+}
+
+impl std::fmt::Debug for Api {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Api")
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
 }
 
 #[cfg(test)]

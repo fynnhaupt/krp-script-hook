@@ -7,7 +7,7 @@ use crate::data::{
     Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
     TrackPosition, Vec3,
 };
-use crate::{Error, Log, Result};
+use crate::{Button, Control, Error, Focus, Hotkey, Key, Log, Mouse, Result};
 
 /// The way to the hook and the game, passed to every function of a [`Script`](crate::Script).
 pub struct Context {
@@ -56,6 +56,69 @@ impl Context {
         let status =
             unsafe { (self.api.register_command)(self.script, Str::new(name), Str::new(help)) };
         self.check(status)
+    }
+
+    /// Asks to be called when a key is pressed, through
+    /// [`Script::hotkey`](crate::Script::hotkey).
+    ///
+    /// The first script keeps a hotkey; for the others this fails with [`Error::Taken`]. The
+    /// player may have bound the same key to a control of the game, which then happens as well:
+    /// the log says so. F1 and F6 are free by default. Hotkeys rest while the player types.
+    ///
+    /// If several fit, such as F6 and Ctrl+F6, only the one with the most keys counts.
+    pub fn register_hotkey(&mut self, hotkey: impl Into<Hotkey>) -> Result<()> {
+        // SAFETY: on the main thread.
+        let status = unsafe { (self.api.register_hotkey)(self.script, hotkey.into()) };
+        self.check(status)
+    }
+
+    /// Gives a hotkey back, so that other scripts can have it.
+    pub fn release_hotkey(&mut self, hotkey: impl Into<Hotkey>) {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.release_hotkey)(self.script, hotkey.into()) };
+    }
+
+    /// The state of a key. All keys are up while the player types into the console or a text field
+    /// of the game, and while another script has all input.
+    pub fn key(&self, key: Key) -> Button {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.key)(self.script, key) }
+    }
+
+    /// What the player does on a driving control, whatever device it is bound to. On the track
+    /// only.
+    pub fn control(&self, control: Control) -> f32 {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.control)(self.script, control) }
+    }
+
+    /// Takes the mouse or all input from the game until [`release_input`](Self::release_input),
+    /// and shows a pointer. A script that has it already can change how much it takes.
+    ///
+    /// One script has the input at a time; for others this fails with [`Error::Taken`]. The
+    /// console goes first: while it is open, nothing arrives here.
+    pub fn take_input(&mut self, focus: Focus) -> Result<()> {
+        // SAFETY: on the main thread.
+        let status = unsafe { (self.api.take_input)(self.script, focus) };
+        self.check(status)
+    }
+
+    /// Gives the input back to the game, if this script has it.
+    pub fn release_input(&mut self) {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.release_input)(self.script) };
+    }
+
+    /// The mouse, if this script has the input.
+    pub fn mouse(&self) -> Option<Mouse> {
+        // SAFETY: on the main thread, with a place for the answer.
+        self.ask(|out| unsafe { (self.api.mouse)(self.script, out) })
+    }
+
+    /// The text typed since the last frame, if this script has [everything](Focus::EVERYTHING). Enter is
+    /// `\r`, Backspace `\u{8}` and Tab `\t`.
+    pub fn typed_text(&self) -> String {
+        self.text(self.api.typed_text)
     }
 
     /// The path of the open screen, such as `pit/time_trial`; `mtrack` and `mtrackm` are the track,

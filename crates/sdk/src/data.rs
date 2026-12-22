@@ -70,10 +70,13 @@ macro_rules! codes {
 
         impl $name {
             $($(#[$value_meta])* pub const $value: Self = Self($number);)*
+
+            /// All that this version knows.
+            pub const ALL: &[Self] = &[$(Self::$value),*];
         }
 
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 match *self {
                     $(Self::$value => f.write_str(stringify!($value)),)*
                     Self(number) => write!(f, concat!(stringify!($name), "({})"), number),
@@ -82,6 +85,8 @@ macro_rules! codes {
         }
     };
 }
+
+pub(crate) use codes;
 
 /// A point or a direction in the world: metres, `y` is up. Heading 0° is `+z` and 90° is `+x`.
 #[repr(C)]

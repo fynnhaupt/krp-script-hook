@@ -4,13 +4,16 @@ mod ansi;
 pub mod config;
 pub mod console;
 pub mod events;
+mod fonts;
 mod game;
 pub mod guard;
 pub mod host;
+mod input;
 mod keyboard;
 pub mod log;
 mod overlay;
 mod paint;
+mod screen;
 mod state;
 mod window;
 
@@ -21,7 +24,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use config::Config;
 use console::Console;
@@ -69,7 +74,8 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     if call.id() == FRAME {
         protect("the frame", frame);
     }
-    false
+    // SAFETY: the call is on its way to the engine.
+    unsafe { input::answer(call) }
 }
 
 fn frame() {
@@ -93,6 +99,11 @@ fn frame() {
             });
         }
     }
+    // Nothing was shown since the last frame if the window is minimized
+    screen::clear();
+    for (script, hotkey) in input::frame() {
+        host::hotkey(script, hotkey);
+    }
     events::watch();
     host::frame(elapsed);
 }
@@ -101,7 +112,23 @@ fn on_swap(dc: HDC) {
     protect("the console", || {
         // SAFETY: the game is about to swap the buffers of its window, on its main thread.
         unsafe {
-            window::hook(WindowFromDC(dc));
+            let window = WindowFromDC(dc);
+            window::hook(window);
+            let mut area = RECT::default();
+            GetClientRect(window, &mut area);
+            screen::set_size(area.right as f32, area.bottom as f32);
+            let pointer = input::pointer().filter(|_| !window::is_open());
+            if screen::has_items() || pointer.is_some() {
+                HOOK.with_borrow_mut(|hook| {
+                    hook.painter.paint(dc, |canvas| {
+                        screen::paint(canvas);
+                        if let Some(place) = pointer {
+                            overlay::pointer(canvas, place);
+                        }
+                    });
+                });
+                screen::clear();
+            }
             if window::is_open() {
                 HOOK.with_borrow_mut(|hook| {
                     let (lines, seen) = log::since(hook.seen);

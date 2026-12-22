@@ -1,29 +1,30 @@
 //! What the hook itself shows over the picture: the console and a notice.
 
 use krp_script_hook_sdk::abi::Level;
+use krp_script_hook_sdk::{Color, Point, SCREEN_HEIGHT};
 
 use crate::console::Console;
 use crate::log::{HOOK, Line};
-use crate::paint::{Canvas, Color};
+use crate::paint::Canvas;
 
-const BACKGROUND: Color = Color(0.05, 0.05, 0.07, 0.88);
-const INPUT_BACKGROUND: Color = Color(0.12, 0.12, 0.16, 0.95);
-const NOTICE_BACKGROUND: Color = Color(0.45, 0.08, 0.08, 0.92);
-const TEXT: Color = Color(0.92, 0.92, 0.92, 1.0);
-const FAINT: Color = Color(0.55, 0.55, 0.6, 1.0);
-const WARNING: Color = Color(1.0, 0.8, 0.3, 1.0);
-const ERROR: Color = Color(1.0, 0.42, 0.38, 1.0);
-const HOOK_NAME: Color = Color(0.7, 0.7, 0.75, 1.0);
+const BACKGROUND: Color = Color::rgb(0.05, 0.05, 0.07).alpha(0.88);
+const INPUT_BACKGROUND: Color = Color::rgb(0.12, 0.12, 0.16).alpha(0.95);
+const NOTICE_BACKGROUND: Color = Color::rgb(0.45, 0.08, 0.08).alpha(0.92);
+const TEXT: Color = Color::rgb(0.92, 0.92, 0.92);
+const FAINT: Color = Color::rgb(0.55, 0.55, 0.6);
+const WARNING: Color = Color::rgb(1.0, 0.8, 0.3);
+const ERROR: Color = Color::rgb(1.0, 0.42, 0.38);
+const HOOK_NAME: Color = Color::rgb(0.7, 0.7, 0.75);
 /// The colours of the scripts' names
 const NAMES: [Color; 8] = [
-    Color(0.40, 0.76, 1.0, 1.0),
-    Color(0.55, 0.9, 0.5, 1.0),
-    Color(1.0, 0.62, 0.35, 1.0),
-    Color(0.85, 0.6, 1.0, 1.0),
-    Color(0.35, 0.9, 0.85, 1.0),
-    Color(1.0, 0.6, 0.78, 1.0),
-    Color(0.9, 0.88, 0.45, 1.0),
-    Color(0.65, 0.72, 1.0, 1.0),
+    Color::rgb(0.40, 0.76, 1.0),
+    Color::rgb(0.55, 0.9, 0.5),
+    Color::rgb(1.0, 0.62, 0.35),
+    Color::rgb(0.85, 0.6, 1.0),
+    Color::rgb(0.35, 0.9, 0.85),
+    Color::rgb(1.0, 0.6, 0.78),
+    Color::rgb(0.9, 0.88, 0.45),
+    Color::rgb(0.65, 0.72, 1.0),
 ];
 /// The part of the screen that the console covers
 const PART: f32 = 0.5;
@@ -124,4 +125,25 @@ pub fn notice(canvas: &Canvas, text: &str) {
     canvas.rectangle(0.0, 0.0, canvas.width, height * 2.0, NOTICE_BACKGROUND);
     let x = (canvas.width - text.chars().count() as f32 * width) / 2.0;
     canvas.text(x.max(width), height / 2.0, text, TEXT);
+}
+
+/// An arrow whose tip is at a place, in the scripts' units.
+pub fn pointer(canvas: &Canvas, (x, y): (f32, f32)) {
+    let scale = canvas.height / SCREEN_HEIGHT;
+    // Two halves, as each must be convex
+    let left = [(0.0, 0.0), (0.0, 26.0), (7.0, 20.0), (7.0, 7.0)];
+    let right = [(0.0, 0.0), (7.0, 7.0), (7.0, 20.0), (19.0, 19.0)];
+    let arrow = |shift_x: f32, shift_y: f32, color| {
+        for half in [left, right] {
+            let corner = |(dx, dy): (f32, f32)| Point {
+                x: (x + dx + shift_x) * scale,
+                y: (y + dy + shift_y) * scale,
+            };
+            canvas.quad(half.map(corner), color);
+        }
+    };
+    for (shift_x, shift_y) in [(-1.5, -1.5), (-1.5, 1.5), (1.5, -1.5), (1.5, 1.5)] {
+        arrow(shift_x, shift_y, Color::BLACK);
+    }
+    arrow(0.0, 0.0, Color::WHITE);
 }

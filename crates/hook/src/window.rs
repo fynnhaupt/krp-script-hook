@@ -9,8 +9,8 @@ use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::ansi;
 use crate::console::Key;
+use crate::{ansi, input};
 
 const CF_UNICODETEXT: u32 = 13;
 
@@ -62,6 +62,11 @@ pub unsafe fn unhook() {
             SetWindowLongPtrA(hooked.window, GWLP_WNDPROC, hooked.before);
         }
     }
+}
+
+/// The virtual key code of the console's key.
+pub fn console_key() -> u16 {
+    TOGGLE_KEY.get()
 }
 
 pub fn is_open() -> bool {
@@ -123,8 +128,9 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             _ => {}
         }
     }
-    if !OPEN.get() {
-        return false;
+    let is_mouse = (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&message);
+    if !OPEN.get() || (is_mouse && message != WM_MOUSEWHEEL) {
+        return input::message(message, wparam, lparam);
     }
     match message {
         WM_CHAR => {

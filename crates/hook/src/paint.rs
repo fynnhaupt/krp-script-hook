@@ -1,14 +1,19 @@
 //! Draws rectangles and text over the finished picture, with the game's own OpenGL context.
 //! The recipe and the state the game leaves: `docs/research/hook-points.md`.
 
-use std::ffi::{CStr, c_void};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::CStr;
 use std::mem::transmute;
 
+use krp_script_hook_sdk::{Color, Font, Point};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Graphics::OpenGL::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
-use windows_sys::core::w;
+
+use crate::fonts;
+use crate::screen::{self, Image};
 
 const GL_TEXTURE0: u32 = 0x84C0;
 const GL_ACTIVE_TEXTURE: u32 = 0x84E0;
@@ -17,12 +22,9 @@ const GL_FRAMEBUFFER: u32 = 0x8D40;
 const GL_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
 const GL_CLIENT_ALL_ATTRIB_BITS: u32 = 0xFFFF_FFFF;
 const GL_CLAMP_TO_EDGE: i32 = 0x812F;
+const GL_GENERATE_MIPMAP: u32 = 0x8191;
 /// Units the game may leave a texture on
 const TEXTURE_UNITS: u32 = 8;
-
-/// Red, green, blue and how much it covers, from 0 to 1.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Color(pub f32, pub f32, pub f32, pub f32);
 
 type SetOne = unsafe extern "system" fn(u32);
 type SetTwo = unsafe extern "system" fn(u32, u32);
@@ -52,132 +54,149 @@ impl Extensions {
     }
 }
 
-const FIRST: usize = 0x20;
-/// Latin-1; other characters show as a question mark
-const LAST: usize = 0xFF;
-const PER_ROW: usize = 16;
+/// The width and height of the texture that holds the characters.
+const ATLAS: i32 = 1024;
 
-/// A font whose characters all have the same width, as one texture.
-struct Font {
-    texture: u32,
-    /// The size of a character in pixels
+/// Where a character is in the atlas.
+#[derive(Clone, Copy)]
+struct Placed {
+    x: i32,
+    y: i32,
     width: i32,
     height: i32,
+    /// How much of the width is before the character's place, for parts that stick out
+    before: i32,
+    advance: i32,
 }
 
-impl Font {
-    /// Draws all characters with GDI and makes a texture of them.
-    ///
+/// All characters used so far, in all fonts and sizes, in one texture.
+struct Atlas {
+    texture: u32,
+    placed: HashMap<(Font, i32, char), Placed>,
+    /// The free place in the current row, and the row's top and height
+    x: i32,
+    y: i32,
+    row: i32,
+}
+
+/// Keeps characters from touching when they are drawn at uneven places.
+const SPACE: i32 = 1;
+
+impl Atlas {
     /// # Safety
     /// An OpenGL context must be current, with the state from [`Painter::paint`].
-    unsafe fn new(height: i32) -> Option<Self> {
-        // SAFETY: every handle is checked or accepted as null by the functions it goes to, and
-        // the bitmap's memory is only used while the bitmap lives.
-        unsafe {
-            let dc = CreateCompatibleDC(std::ptr::null_mut());
-            if dc.is_null() {
-                return None;
-            }
-            let font = CreateFontW(
-                height,
-                0,
-                0,
-                0,
-                FW_NORMAL as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32,
-                CLIP_DEFAULT_PRECIS as u32,
-                ANTIALIASED_QUALITY as u32,
-                (FIXED_PITCH | FF_MODERN) as u32,
-                w!("Consolas"),
-            );
-            let old_font = SelectObject(dc, font);
-            let mut metrics: TEXTMETRICW = std::mem::zeroed();
-            GetTextMetricsW(dc, &mut metrics);
-            let (width, height) = (metrics.tmAveCharWidth.max(1), metrics.tmHeight.max(1));
+    unsafe fn new() -> Self {
+        let empty = vec![0_u8; (ATLAS * ATLAS) as usize];
+        // SAFETY: guaranteed by the caller; the pixels are as many as the size says.
+        let texture = unsafe { new_texture(ATLAS, ATLAS, GL_ALPHA8, GL_ALPHA, empty.as_ptr()) };
+        Self {
+            texture,
+            placed: HashMap::new(),
+            x: 0,
+            y: 0,
+            row: 0,
+        }
+    }
 
-            let rows = (LAST + 1 - FIRST).div_ceil(PER_ROW) as i32;
-            let (columns, rows) = (PER_ROW as i32 * width, rows * height);
-            let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: columns,
-                // Negative: the first row is the top one
-                biHeight: -rows,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..std::mem::zeroed()
-            };
-            let mut bits: *mut c_void = std::ptr::null_mut();
-            let bitmap = CreateDIBSection(
-                dc,
-                &info,
-                DIB_RGB_COLORS,
-                &mut bits,
-                std::ptr::null_mut(),
-                0,
-            );
-            let mut texture = 0;
-            if !bitmap.is_null() {
-                let old_bitmap = SelectObject(dc, bitmap);
-                SetTextColor(dc, 0x00FF_FFFF);
-                SetBkColor(dc, 0);
-                for (index, code) in (FIRST..=LAST).enumerate() {
-                    let x = (index % PER_ROW) as i32 * width;
-                    let y = (index / PER_ROW) as i32 * height;
-                    TextOutW(dc, x, y, &(code as u16), 1);
-                }
-                GdiFlush();
-                // White on black: every colour of a pixel says how much of it is covered
-                let pixels =
-                    std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), (columns * rows) as usize);
-                let cover: Vec<u8> = pixels.iter().map(|pixel| pixel[1]).collect();
-                SelectObject(dc, old_bitmap);
-                DeleteObject(bitmap);
-
-                glGenTextures(1, &mut texture);
-                glBindTexture(GL_TEXTURE_2D, texture);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                for name in [
-                    GL_UNPACK_ROW_LENGTH,
-                    GL_UNPACK_SKIP_ROWS,
-                    GL_UNPACK_SKIP_PIXELS,
-                ] {
-                    glPixelStorei(name, 0);
-                }
-                glTexImage2D(
+    /// Finds a character, and draws it into the texture the first time.
+    ///
+    /// # Safety
+    /// As for [`new`](Self::new), and outside `glBegin`.
+    unsafe fn place(&mut self, font: Font, size: i32, c: char) -> Placed {
+        if let Some(placed) = self.placed.get(&(font, size, c)) {
+            return *placed;
+        }
+        let glyph = fonts::glyph(font, size, c);
+        let (width, height) = (glyph.width + SPACE, glyph.height + SPACE);
+        if self.x + width > ATLAS {
+            (self.x, self.y, self.row) = (0, self.y + self.row, 0);
+        }
+        if self.y + height > ATLAS {
+            // Full: start again with what is in use now. Texts of this frame that are already
+            // drawn stay as they are
+            self.placed.clear();
+            (self.x, self.y, self.row) = (0, 0, 0);
+        }
+        let placed = Placed {
+            x: self.x,
+            y: self.y,
+            width: glyph.width.min(ATLAS),
+            height: glyph.height.min(ATLAS),
+            before: glyph.before,
+            advance: glyph.advance,
+        };
+        // With the space, or what was there before would show at the edges
+        let mut cover = vec![0_u8; (width * height) as usize];
+        for (row, pixels) in glyph.cover.chunks_exact(glyph.width as usize).enumerate() {
+            let start = row * width as usize;
+            cover[start..start + pixels.len()].copy_from_slice(pixels);
+        }
+        if width <= ATLAS && height <= ATLAS {
+            // SAFETY: guaranteed by the caller; the area lies inside the texture.
+            unsafe {
+                glBindTexture(GL_TEXTURE_2D, self.texture);
+                glTexSubImage2D(
                     GL_TEXTURE_2D,
                     0,
-                    GL_ALPHA8 as i32,
-                    columns,
-                    rows,
-                    0,
+                    placed.x,
+                    placed.y,
+                    width,
+                    height,
                     GL_ALPHA,
                     GL_UNSIGNED_BYTE,
                     cover.as_ptr().cast(),
                 );
-                for (name, value) in [
-                    (GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32),
-                    (GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32),
-                    (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
-                    (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
-                ] {
-                    glTexParameteri(GL_TEXTURE_2D, name, value);
-                }
             }
-            SelectObject(dc, old_font);
-            DeleteObject(font);
-            DeleteDC(dc);
-            (texture != 0).then_some(Self {
-                texture,
-                width,
-                height,
-            })
         }
+        self.x += width;
+        self.row = self.row.max(height);
+        self.placed.insert((font, size, c), placed);
+        placed
     }
+}
+
+/// # Safety
+/// An OpenGL context must be current, with the state from [`Painter::paint`], and `pixels` must
+/// lead to as many as the size and the format say.
+unsafe fn new_texture(
+    width: i32,
+    height: i32,
+    kept_as: u32,
+    format: u32,
+    pixels: *const u8,
+) -> u32 {
+    let mut texture = 0;
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        glGenTextures(1, &mut texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        for (name, value) in [
+            (GL_TEXTURE_MIN_FILTER, GL_LINEAR as i32),
+            (GL_TEXTURE_MAG_FILTER, GL_LINEAR as i32),
+            (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
+            (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
+        ] {
+            glTexParameteri(GL_TEXTURE_2D, name, value);
+        }
+        if format == GL_RGBA {
+            // Pictures are often drawn much smaller than they are
+            glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, 1);
+            let filter = GL_LINEAR_MIPMAP_LINEAR as i32;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+        }
+        glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            kept_as as i32,
+            width,
+            height,
+            0,
+            format,
+            GL_UNSIGNED_BYTE,
+            pixels.cast(),
+        );
+    }
+    texture
 }
 
 /// What belongs to one OpenGL context. A change of the display mode makes a new one, and the old
@@ -185,8 +204,9 @@ impl Font {
 struct Resources {
     context: HGLRC,
     extensions: Extensions,
-    font: Option<Font>,
-    font_size: i32,
+    atlas: Option<Atlas>,
+    /// The textures of the scripts' pictures, by the pictures' numbers
+    images: HashMap<u32, u32>,
 }
 
 #[derive(Default)]
@@ -196,65 +216,113 @@ pub struct Painter {
 
 /// The picture to draw on. Lengths are in pixels, from the top left.
 pub struct Canvas<'a> {
-    font: &'a Font,
+    atlas: RefCell<&'a mut Atlas>,
+    images: RefCell<&'a mut HashMap<u32, u32>>,
+    /// The console's font size
+    size: i32,
     pub width: f32,
     pub height: f32,
 }
 
 impl Canvas<'_> {
+    /// The width of a character of the console's font.
     pub fn character_width(&self) -> f32 {
-        self.font.width as f32
+        fonts::advance(Font::MONO, self.size, '0') as f32
     }
 
     pub fn character_height(&self) -> f32 {
-        self.font.height as f32
+        self.size as f32
     }
 
     pub fn rectangle(&self, x: f32, y: f32, width: f32, height: f32, color: Color) {
+        let (right, bottom) = (x + width, y + height);
+        let corners = [(x, y), (x, bottom), (right, bottom), (right, y)].map(Point::from);
+        self.quad(corners, color);
+    }
+
+    pub fn quad(&self, corners: [Point; 4], color: Color) {
         // SAFETY: a canvas exists only inside `Painter::paint`, with a context.
         unsafe {
             glDisable(GL_TEXTURE_2D);
-            glColor4f(color.0, color.1, color.2, color.3);
+            set_color(color);
             glBegin(GL_QUADS);
-            glVertex2f(x, y);
-            glVertex2f(x, y + height);
-            glVertex2f(x + width, y + height);
-            glVertex2f(x + width, y);
-            glEnd();
-        }
-    }
-
-    pub fn text(&self, x: f32, y: f32, text: &str, color: Color) {
-        let (width, height) = (self.character_width(), self.character_height());
-        let rows = (LAST + 1 - FIRST).div_ceil(PER_ROW) as f32;
-        // SAFETY: as above.
-        unsafe {
-            glEnable(GL_TEXTURE_2D);
-            glBindTexture(GL_TEXTURE_2D, self.font.texture);
-            glColor4f(color.0, color.1, color.2, color.3);
-            glBegin(GL_QUADS);
-            for (index, c) in text.chars().enumerate() {
-                let code = match c as usize {
-                    code @ FIRST..=LAST => code,
-                    _ => '?' as usize,
-                } - FIRST;
-                let left = (code % PER_ROW) as f32 / PER_ROW as f32;
-                let right = left + 1.0 / PER_ROW as f32;
-                let top = (code / PER_ROW) as f32 / rows;
-                let bottom = top + 1.0 / rows;
-                let x = x + index as f32 * width;
-                glTexCoord2f(left, top);
-                glVertex2f(x, y);
-                glTexCoord2f(left, bottom);
-                glVertex2f(x, y + height);
-                glTexCoord2f(right, bottom);
-                glVertex2f(x + width, y + height);
-                glTexCoord2f(right, top);
-                glVertex2f(x + width, y);
+            for corner in corners {
+                glVertex2f(corner.x, corner.y);
             }
             glEnd();
         }
     }
+
+    /// Draws a picture. `places` are the parts of it at the corners, from 0 to 1.
+    pub fn image(&self, image: &Image, corners: [Point; 4], places: [Point; 4], color: Color) {
+        // SAFETY: as above, and an image has as many pixels as its size says.
+        unsafe {
+            let texture = *self
+                .images
+                .borrow_mut()
+                .entry(image.number)
+                .or_insert_with(|| {
+                    let (width, height) = (image.width as i32, image.height as i32);
+                    let pixels = image.pixels.as_ptr().cast();
+                    new_texture(width, height, GL_RGBA8, GL_RGBA, pixels)
+                });
+            glEnable(GL_TEXTURE_2D);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            set_color(color);
+            glBegin(GL_QUADS);
+            for (corner, place) in corners.iter().zip(places) {
+                glTexCoord2f(place.x, place.y);
+                glVertex2f(corner.x, corner.y);
+            }
+            glEnd();
+        }
+    }
+
+    /// Text in the console's font.
+    pub fn text(&self, x: f32, y: f32, text: &str, color: Color) {
+        self.text_in(Font::MONO, self.size, x, y, text, color);
+    }
+
+    pub fn text_in(&self, font: Font, size: i32, x: f32, y: f32, text: &str, color: Color) {
+        let mut atlas = self.atlas.borrow_mut();
+        // On whole pixels, or the characters blur
+        let (mut x, y) = (x.round(), y.round());
+        for c in text.chars() {
+            // SAFETY: as above. Each character is drawn at once, because the next one may be the
+            // one that empties the atlas.
+            unsafe {
+                let placed = atlas.place(font, size, c);
+                let part = |pixel: i32| pixel as f32 / ATLAS as f32;
+                let (left, top) = (part(placed.x), part(placed.y));
+                let right = part(placed.x + placed.width);
+                let bottom = part(placed.y + placed.height);
+                let start = x - placed.before as f32;
+                let (end, below) = (start + placed.width as f32, y + placed.height as f32);
+                glEnable(GL_TEXTURE_2D);
+                glBindTexture(GL_TEXTURE_2D, atlas.texture);
+                set_color(color);
+                glBegin(GL_QUADS);
+                for (u, v, x, y) in [
+                    (left, top, start, y),
+                    (left, bottom, start, below),
+                    (right, bottom, end, below),
+                    (right, top, end, y),
+                ] {
+                    glTexCoord2f(u, v);
+                    glVertex2f(x, y);
+                }
+                glEnd();
+                x += placed.advance as f32;
+            }
+        }
+    }
+}
+
+/// # Safety
+/// An OpenGL context must be current.
+unsafe fn set_color(color: Color) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { glColor4f(color.red, color.green, color.blue, color.alpha) };
 }
 
 impl Painter {
@@ -282,8 +350,8 @@ impl Painter {
             self.resources = unsafe { Extensions::load() }.map(|extensions| Resources {
                 context,
                 extensions,
-                font: None,
-                font_size: 0,
+                atlas: None,
+                images: HashMap::new(),
             });
         }
         let Some(resources) = &mut self.resources else {
@@ -340,21 +408,26 @@ impl Painter {
             glOrtho(0.0, width.into(), height.into(), 0.0, -1.0, 1.0);
             glMatrixMode(GL_MODELVIEW);
 
-            let font_size = (height / 55).clamp(14, 32);
-            if resources.font.is_none() || resources.font_size != font_size {
-                if let Some(font) = resources.font.take() {
-                    glDeleteTextures(1, &font.texture);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            for name in [
+                GL_UNPACK_ROW_LENGTH,
+                GL_UNPACK_SKIP_ROWS,
+                GL_UNPACK_SKIP_PIXELS,
+            ] {
+                glPixelStorei(name, 0);
+            }
+            for image in screen::take_freed() {
+                if let Some(texture) = resources.images.remove(&image) {
+                    glDeleteTextures(1, &texture);
                 }
-                resources.font = Font::new(font_size);
-                resources.font_size = font_size;
             }
-            if let Some(font) = &resources.font {
-                draw(&Canvas {
-                    font,
-                    width: width as f32,
-                    height: height as f32,
-                });
-            }
+            draw(&Canvas {
+                atlas: RefCell::new(resources.atlas.get_or_insert_with(|| Atlas::new())),
+                images: RefCell::new(&mut resources.images),
+                size: (height / 55).clamp(14, 32),
+                width: width as f32,
+                height: height as f32,
+            });
 
             for mode in [GL_TEXTURE, GL_PROJECTION, GL_MODELVIEW] {
                 glMatrixMode(mode);
