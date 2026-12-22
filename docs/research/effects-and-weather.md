@@ -14,7 +14,9 @@ World 1 is the game client's physics world, world 2 the server's. A test session
 | ---- | --- | ------- |
 | Read the weather | `0x410120` (first record of the client's [weather block](#the-weather-record)) or world 1 at `0x95D438` | observed |
 | Change temperature, air density or wind for the physics | engine call 369 `(world, record)`, or write the [world's fields](#where-it-is-kept). World 1 is what the player's own kart drives in | observed, with the [effect on driving](#what-the-physics-does-with-it) |
-| Change the sky, sun and fog | `0x1a1b0(track index, conditions)`, then `0x19cb0()`; the index comes from `0x13aa0(out, 0x67B900, 0x67B920)` | observed |
+| Change the sky, sun and fog | `0x1a1b0(track index, conditions)`; the index comes from `0x13aa0(out, 0x67B900, 0x67B920)` | observed |
+| Change the wind on the flags | `0x19cb0(wind speed, wind direction)`, two `float`s | read only |
+| Switch the whole weather during a session | the steps in [live-conditions.md](live-conditions.md#the-complete-weather-switch) | observed |
 | Set the wetness of the whole track | engine call 337 `(2, wetness 0–1)` on the server's world; the client has it within about 2 s | observed |
 | Read the wetness | `float` at `0x95AEBC` (whole track), kart `+0x25B88` (under wheel 0) | observed |
 | Turn rain or drying on or off | the conditions field of world 2's record (engine call 369) | observed |
@@ -29,7 +31,7 @@ What does not work, or not alone:
 - Setting the wetness in world 1 only holds until the server's next change, at most about 10 s while it rains or dries (observed).
 - The visor's drops follow the session record, not the worlds: with both worlds set to clear they kept coming (observed).
 - Writing the weather block at `0x410120` changes nothing in the physics by itself: the game copies it to world 1 at session start (`0x85550`).
-- The weather does not change during a session; only the wetness does. There is no time of day: the sun's position is one fixed vector per track (`sun_position` in the `.amb`).
+- The weather does not change by itself during a session; only the wetness does. A script can [switch it](live-conditions.md#the-complete-weather-switch). There is no time of day: the sun's position is one fixed vector per track (`sun_position` in the `.amb`). A script can [move the sun](live-conditions.md#time-of-day).
 - On someone else's server there is no world 2 in the process (inferred), so a script can't set the weather there. World 1 would only change the player's own physics.
 
 ## The weather record
@@ -114,9 +116,13 @@ Later sessions of a race event start from an earlier one:
 
 ### Sky and light
 
-`0x1a1b0(track index, conditions)` reads the block `clear`, `cloudy` or `rainy` of the track's `.amb` and applies it: `ambient`, `sun_color`, `fog` (`density` and colour), `sky`, `sky2`, `sky3` (each with `_rot` and `_height`) and `sky_color`. It does nothing if `0x8F15B4`, the conditions of the scene, already has that value. The game calls it at session start and, in replays, on every frame. `0x8F15B0` holds the number that picks the sky.
+`0x1a1b0(track index, conditions)` reads the block `clear`, `cloudy` or `rainy` of the track's `.amb` and applies it: `ambient`, `sun_color`, `fog` (`density` and colour), `sky`, `sky2`, `sky3` (each with `_rot` and `_height`) and `sky_color`. It ends with engine call 73, which works out the light on the track's static objects again. It leaves the sun's direction alone: one set with engine call 180 stays (observed).
 
-`0x19cb0` follows each call; it is engine call 149 on the track model (inferred: refreshes what depends on the light).
+It does nothing if `0x8F15B4`, the conditions of the scene, already has that value. Write `-1` there first to force it, for example to get the track's own light back (observed). The game calls it at session start and, in replays, on every frame. `0x8F15B0` holds the number that picks the sky.
+
+At session start (`0x85550`) `0x19cb0(wind speed, wind direction)` follows, with the two `float`s at `+0x10` and `+0x14` of the weather record. It makes engine call 149 on the track model, which sets the wind that moves the flags. It has nothing to do with the light.
+
+How to switch or fade the weather while somebody drives, and what does not follow by itself, such as the tyres, is in [live-conditions.md](live-conditions.md).
 
 ## Wetness, rubber, marbles and deformation
 
@@ -271,7 +277,7 @@ A new segment starts every 0.4 m. A segment is 88 bytes: `+0x0` joined to the on
 - **Dirt** (`effects\visor\dirt.cfg`): up to 50 spots, one more for every 3,000 of the `float` at `0x139C` in the 512 struct.
 - **Rain** (`rain.cfg`, `rain_params.cfg`): only with conditions `2`, taken from the session record. Drops per second = `genrate_base` + `genrate_speed` × speed; at most 50 drops of 488 bytes at `0x408FB0`. `genrate_base` is at `0x408F88`, `genrate_speed` at `0x408F8C`, and both can be changed live (`genrate_base` observed).
 
-There is no falling rain in the calls read here: rain is the visor, the sky, the wet track and the spray.
+There is no falling rain in the calls read here: rain is the visor, the sky, the wet track and the spray. The game has no rain sound file either, only wet versions of the tyre sounds (`*_wet.wav` in `effects.pkz`).
 
 ## Engine calls 162–247: drawing
 
@@ -283,7 +289,7 @@ Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is vi
 
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
-| 162 | `0x2a5630` | `(out)` | Creates a viewport, `0`–`9` |
+| 162 | `0x2a5630` | `(out)` | Creates a viewport, `0`–`9`. Make calls 164 and 163 for it in the same frame: 162 alone crashed the game in the next one (observed, see [lifetimes.md](lifetimes.md#all-resources)) |
 | 163 | `0x2a57e0` | `(viewport, view)` | Shows a view (176–179) in it |
 | 164 | `0x2a5720` | `(viewport, left, right, top, bottom, near, far)` | Its rectangle, `0`–`1`, and depth range |
 | 165 | `0x2a5810` | `(viewport, on)` | `+0xB4`: the main viewport, spread over side screens and preferred in VR |
@@ -322,6 +328,8 @@ Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is vi
 
 ### Particles and strips (191–203)
 
+How to draw with strips, and the layout of a segment, is in [world-drawing.md](world-drawing.md#strips-198203). How many places the game itself uses in this and the other fixed arrays is in [lifetimes.md](lifetimes.md#runtime-check-2026-12-22-release14).
+
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
 | 191 | `0x2a2ce0` | `(out, max)` | Creates a particle drawer |
@@ -330,14 +338,14 @@ Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is vi
 | 194 | `0x2a3d20` | `(drawer, scale)` | Motion streaks |
 | 195 | `0x2a3f70` | `(drawer)` | Frees it |
 | 196, 197 | `0x2a4010`, `0x2a4140` | | Checksums; no caller |
-| 198 | `0x2a1620` | `(out, max, texture, distance, min corner, max corner, cell size, flag)` | Creates a strip set, at most 10: skid marks, the grid's lines, the racing line. Distance is `100` (inferred: how far it is drawn) |
+| 198 | `0x2a1620` | `(out, max, texture, texture length, min corner, max corner, cell size, flag)` | Creates a strip set, at most 10: skid marks, the grid's lines, the racing line. Texture length is the metres of strip per repeat of the texture. The corners may be null: no bounds, and no cells. Flag `1` leaves the set out of the track's video screens. If the texture can't be read, it returns `1` and gives no handle, but keeps the place at `0x975600`; 199 with that place + 1 frees it (observed) |
 | 199 | `0x2a2810` | `(set)` | Frees it |
 | 200 | `0x2a1e70` | `(set, index, segment or null)` | Sets or clears one segment of 88 bytes |
 | 201 | `0x2a1f70` | `(set, count, segments)` | Replaces all |
 | 202 | `0x2a2a00` | `(set, visible)` | Shows or hides it |
-| 203 | `0x2a2a40` | `(set, colour)` | One colour for all |
+| 203 | `0x2a2a40` | `(set, colour)` | One colour for all; only works on sets without bounds (observed) |
 
-The racing line is the set in `0x8F1694`; `0x1b7c0(on)` shows and hides it. The start grid's lines are in `0x8F1684`.
+The racing line is the set in `0x8F1694`; `0x1b7c0(on)` shows and hides it with 202. While the line is on, the game makes 202 and 203 for it in every frame. 203 has no effect there, as the set has bounds. To hide the line, a script must send 202 with `0` in every frame, between 176 and 66 (observed). The start grid's lines are in `0x8F1684`.
 
 ### Labels, reflections, shadows, glows (204–232)
 
@@ -452,12 +460,11 @@ Not covered:
 
 - Cloudy and rainy realistic weather, race events, servers with other players, and replays.
 - Marbles, deformation, the surface files, and a session without the dynamic surface.
-- The wet look: the test track showed no clear difference in the screenshots.
+- The wet look: the test track showed no clear difference in the screenshots. On `essay` the wet road mirrors trees and boards (observed, see [live-conditions.md](live-conditions.md#weather-and-light)).
 - Sparks as particles; only the table of pairs was read in memory.
 
 ## Unknowns
 
 - Why the engine stops at a density of 1.0 or 3.44 kg/m³; the mixture is a guess.
 - What engine calls 166 and 168 set, the first two `float`s of 217, and the `float` of 174 (stored at layer `+0x1C`; `0` for rain).
-- Whether changing conditions in the middle of a session upsets anything that was set up at its start, such as the choice of tyres.
-- How rain, spray and a wet track sound, and whether they follow a live change: someone has to listen.
+- How spray and a wet track sound, and whether they follow a live change: someone has to listen.
