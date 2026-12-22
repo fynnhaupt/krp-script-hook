@@ -508,7 +508,7 @@ The file grows in real time and can be read meanwhile. A change of the display m
 
 ## Runtime check of the recorded mix (2026-12-22, `release14`)
 
-Method: a game started by the probe with the variables above, master volume 1 unless noted, `c_kf1` on the test track. Parts of about 1 s were measured: level as root mean square (RMS, left / right) and the strongest frequencies. This shows what OpenAL puts out; nobody listened, and a sound card and speakers add their own.
+Method: a game started by the probe with the variables above, master volume 1 unless noted, `c_kf1` on the test track. Parts of about 1 s were measured: level as root mean square (RMS, left / right) and the strongest frequencies. A second check with scripts of its own, in new games, repeated all rows but the brakes; there the wind did not stand out from the test tones on the tyres. Compare levels only within a row: they depend on where the kart stands and which way the driver looks (the same idle gave 0.148 / 0.056 and 0.247 / 0.042). A sound to one side is in that channel only, so measure both. This shows what OpenAL puts out; nobody listened, and a sound card and speakers add their own.
 
 | Check | Measured |
 | ----- | -------- |
@@ -516,9 +516,9 @@ Method: a game started by the probe with the variables above, master volume 1 un
 | Kart's volume 1, 0.5, 0 at throttle 1 | 0.240, 0.127, 0.000 left |
 | Own 1 kHz sample on all 10 engine sources, idle at 35.69 rps | peaks at 839.8 and 647.3 Hz, the pitches 0.8398 and 0.6473 calculated for the two layers. Nothing else was left of the engine |
 | Limiter (`0x23C20`) at 100, 150, 200 rps, clutch torque 0 | the engine stayed at that speed within 2 rps, and the strongest tone was 927, 1005 and 1203 Hz |
-| Motor, water and cylinder at 50 and 100 °C | same start tone; from idle to 150 rps in 0.21 and 1.40 s, so a hot engine is heard as a slower run-up |
+| Motor, water and cylinder at 50 and 100 °C | from idle to 150 rps in 0.21 and 1.40 s, so a hot engine is heard as a slower run-up |
 | Own sound with buffer flags 0 to 3, a tone of 0.1 s, no reverb | same level, silent 50 ms after the end |
-| The same with an `.env` of one's own | flags 0 and 1: tail of 0.034 and 0.017 at 50 ms, 0.008 at 1 s. Flags 2 and 3: no tail of their own. After 680: none |
+| The same with an `.env` of one's own | flags 0 and 1: the same tail, 0.039 at 50 ms and 0.009 at 1 s. Flags 2 and 3: no tail of their own. After 680: none |
 | Place around the listener | in front both sides equal; 1 m to the side only that side; behind both equal, weaker than in front (0.029 against 0.042). 1, 2, 10, 50 m in front: 0.0420, 0.0210, 0.0042, 0.0008. With flag bit 0 always the same |
 | Source velocity 20 m/s away, towards | 1 kHz becomes 945 and 1062 Hz: the Doppler effect at about 343 m/s |
 | 40 loops of one's own, each with its own tone and a falling gain | exactly the 32 loudest are in the mix. When the first 20 stopped, the other 20 were |
@@ -526,7 +526,7 @@ Method: a game started by the probe with the variables above, master volume 1 un
 | Tyres at 11 m/s, 1 kHz sample in the dry asphalt group, 3 kHz in the wet one | dry: only 1 kHz × 0.91. About 2 s after 337 with 1: only 3 kHz × 0.91. After 337 with 0: 1 kHz again |
 | Wind 0, 0.5, 1 at 11 m/s, with the tyres | 0.059, 0.075, 0.108 |
 | Brakes, 3 kHz sample, extra brake volume 1, 0.5, 0 | 0.122, 0.061, 0 |
-| A hit at 12.5 m/s on concrete, armco, wire fence | peaks 0.41, 0.40, 0.40; with `0x6B0CFC` = 0 silence |
+| A hit at 12.5 m/s on concrete, armco, wire fence | peaks 0.41, 0.40, 0.40, all to one side 0.69, 0.68, 0.67; with `0x6B0CFC` = 0 silence |
 | UI sound, 252 with 1, 0.5, 0 | peaks 0.147, 0.074, 0 |
 | Ogg file, 684 with 1 and 0.5 | 0.503 and 0.252; silence after 686 |
 

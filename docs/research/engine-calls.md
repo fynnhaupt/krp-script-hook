@@ -509,7 +509,7 @@ So a script that reads keys through 703 and 704 gets nothing while the player ty
 | 62 | `0x26bb60` | `(int option)` | Aspect of the screen, with the user interface's and the mouse's |
 | 63 | in the case | – | Returns the VR system: `0` none, `1` Oculus, `2` OpenVR |
 | 64 | `0x26bb70` | `(int on)` | VR: `1` stereo with the interface on a panel, `0` one flat picture (observed), see [rendering.md](rendering.md#vr) |
-| 65 | in the case | – | VR: passes a reset to the headset's library; 719 sets the zero of the pose (observed) |
+| 65 | in the case | – | VR: passes a reset to the headset's library; 719 sets the zero of yaw and place (observed) |
 | 66 | `0x2b4f40` | `(int time in ms)` | Draws the world, see [rendering.md](rendering.md#the-world-pass-call-66) |
 | 67 | `0x26b7d0` | `(options)` | Sets the [render options](rendering.md#render-options) |
 | 68 | `0x2b8860` | `(folder)` | Opens the texture cache in a folder. The game does it once at the start, with `textures\` in its cache folder |

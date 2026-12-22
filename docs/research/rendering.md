@@ -499,7 +499,7 @@ Checked with a [simulated headset](#runtime-check-of-vr-2026-12-22-release14) on
 - After call 66 the UI's own texture is bound (in stereo). 2D goes there, and it is shown as a panel in the world (`0x2b71d0`), placed by call 80. So a script that draws 3D after call 66 draws into the **UI panel** in VR, not into the eyes.
 - For 3D in both eyes use objects, strips and world text, which call 66 draws itself (observed for all three). For OpenGL of your own see [below](#own-opengl-in-both-eyes).
 - **Call 80** takes the panel's pose (matrix, layout as in 177) and its **width in metres**; the height is 3/4 of it. The game sends 1.4 m, straight in front of the driver's normal view at 1.4 m distance, and the panel does not turn with the head. A script can replace both arguments (observed).
-- The panel is drawn over everything, also over things nearer than itself (read: it is drawn last, with the depth test off).
+- The panel is drawn over everything, also over things nearer than itself (observed: a filled panel hid a ball at half its distance).
 - Leaving the track without the game's own button skips call 64: the pit was then drawn in stereo and its menu was **not visible** in the eyes. `64 0` and `720 1` put it right (observed).
 
 ### The eyes
@@ -507,7 +507,7 @@ Checked with a [simulated headset](#runtime-check-of-vr-2026-12-22-release14) on
 | RVA | Type | Content |
 | --- | ---- | ------- |
 | `0x975E50`, `0x975E54` | `int` | Mode, number of eyes |
-| `0x975E58` | 2 × 32 bytes | Per eye: `0x0` half of the picture (0 left, 1 right); `0x4`, `0x8`, `0xC`, `0x10` tangents up, down, left, right, all positive; `0x14` the eye's place beside the camera, 3 `float`: right, up, forward (up and forward read) |
+| `0x975E58` | 2 × 32 bytes | Per eye: `0x0` half of the picture (0 left, 1 right); `0x4`, `0x8`, `0xC`, `0x10` tangents up, down, left, right, all positive; `0x14` how far the eye is to the right of the camera; `0x18` and `0x1C` are up and forward in the library, but the game **ignores** them (read and observed: 0.2 and 0.3 m there changed nothing) |
 | `0x975A00`, `0x975A04` | `int` | Width and height of the whole picture |
 | `0x975A2C`, `0x975A30` | `int` | Its framebuffer and its texture |
 | `0x976CF0` | 3 `int` | The panel's target: kind, framebuffer, texture. It has the UI's 4:3 shape |
@@ -526,7 +526,7 @@ Right after call 66, in stereo (observed: boxes drawn so lay within 0.5 pixels o
 3. With a clear visor, call 66 leaves the matrices of the **right** eye. For the left one add (offset right − offset left) to `[12]` of the modelview matrix. With dirt on the visor both matrices are identity, as [without VR](#after-call-66): build your own.
 4. Bind the old framebuffer and set the old viewport, or the interface goes to the wrong place.
 
-**Only the right eye has a depth buffer then**: a box below the ground was hidden there and showed in the left eye (observed). So this suits things that nothing hides. For the rest use objects and strips.
+**Only the right eye's depth is there then**: a box below the ground was hidden there and showed in the left eye (observed). So this suits things that nothing hides. For the rest use objects and strips.
 
 ### The headset library
 
@@ -547,7 +547,7 @@ Windows gives the game a library of this name that is already in the process. So
 
 ### Runtime check of VR (2026-12-22, `release14`)
 
-Method: the game started with `-vrs` from a launcher that first loaded a simulated `openvr.dll`: 800 × 900 pixels per eye, the eyes 64 mm apart, tangents 1.1 up, 1.3 down, 1.2 outwards, 0.9 inwards, and head poses set by the check. The picture handed to it was saved and read. This shows what the game sends to a headset, not how it looks or feels in one.
+Method: the game started with `-vrs` from a launcher that first loaded a simulated `openvr.dll`: 800 × 900 pixels per eye, the eyes 64 mm apart, tangents 1.1 up, 1.3 down, 1.2 outwards, 0.9 inwards, and head poses set by the check. The picture handed to it was saved and read. This shows what the game sends to a headset, not how it looks or feels in one. A second check with another library of its own (700 × 800 pixels per eye, 70 mm, tangents 1.0, 1.4, 1.3, 0.8) repeated every row but the dash in the chase camera, and gave the same.
 
 | Check | Observed |
 | ----- | -------- |
@@ -558,7 +558,7 @@ Method: the game started with `-vrs` from a launcher that first loaded a simulat
 | Dirt on the visor | drawn in both eyes; both matrices identity after 66 |
 | A square drawn after 66 without changing the target | only in the panel's texture |
 | 241 from 0 to 1 after 66 | on the panel, 1.4 m wide, 1.4 m in front; in height only the middle three quarters of the panel, the part a 16:9 window shows |
-| 80 replaced: place, then width 1 | the panel moved, and shrank to 0.71 of its width |
+| 80 replaced: place, then width 1 | the panel moved, and shrank to 0.71 of its width. The second check replaced only the width, 0.7 for 1.4: half as wide and high |
 | Chase camera | the kart's dash of the interface was on the panel |
 | Pit with 64 at `0` | one flat picture of 1600 × 900 with the menu in it, framebuffer of the eyes' picture bound after 66 |
 | Back on the track | stereo again |

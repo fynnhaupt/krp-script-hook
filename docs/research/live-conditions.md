@@ -223,7 +223,7 @@ The engine sounds go on at normal pitch, because the engine's speed is a value o
 
 To lower the pitch, replace the pointer to `alSourcef` at `0x978258` and multiply the value when the second argument is `0x1003` (`AL_PITCH`). With factor 0.5 two sources went from 0.84 to 0.49 and from 0.65 to 0.38, and back to 0.98 and 0.75 afterwards (observed; the kart's speed changed a little meanwhile). A sound whose pitch the game never sends again keeps its old one.
 
-Measured in the [recorded mix](game-sound.md#record-the-mix), with a 1 kHz sample on the sources: the idling engine gave the same tones and level at scale 1, 0.5 and 0, so **at scale 0 it goes on as a steady tone**. Rolling at 11.1 m/s gave 912 Hz at scale 1 and 0.5. With pitch factor 0.5 both dropped to exactly half, at the same level.
+Measured in the [recorded mix](game-sound.md#record-the-mix), with a 1 kHz sample on the sources: the idling engine gave the same tones and level at scale 1, 0.5 and 0, so **at scale 0 it goes on as a steady tone**. Rolling at 11.1 m/s gave 912 Hz at scale 1 and 0.5. With pitch factor 0.5 both dropped to exactly half, at the same level. A second check with the [physics-only recipe](#recipe-scale-only-the-players-physics) gave the same idle tones at 1, 0.5 and 0.
 
 ## Runtime check (2026-12-22, `release14`)
 
