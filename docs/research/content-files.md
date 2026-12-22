@@ -12,12 +12,12 @@ How the game finds its files, how its text files are read, and what a kart, body
 - **Read the content lists in memory**: every installed kart, bodywork, engine, dash and paint with its name, category, folder and checksums. See [Lists in memory](#lists-in-memory).
 - **Ship content**: a kart, dash or paint placed in the mods folder before the game starts shows up in the menus. The lists are built once, at game start. See [Adding content](#adding-content).
 - **Tell whether a kart is modded**: its entry holds the base folder it came from, empty for stock.
-- **Predict a mismatch** when joining a server: compare the checksums in the lists. See [Matching between players](#matching-between-players).
+- **Explain a mismatch** when joining a server: compare the checksums in the lists. See [Matching between players](#matching-between-players).
 
 Three traps:
 
 - A script must close every parameter file it opens (call 48). Only 10 can be open at once in the whole game (observed); if they leak, the game itself can no longer open any.
-- A missing key reads as `0` in a parameter file, but leaves the output untouched in an INI file (observed for the INI case).
+- A missing key reads as `0` in a parameter file, but leaves the output untouched in an INI file (both observed).
 - Engine calls belong on the game's main thread; the readers use fixed global tables without a lock.
 
 ## Where files come from
@@ -96,7 +96,7 @@ All of these return `0` on success and `1` on failure, unless noted. Call them t
 | 763 | `0x1bd4c0` | `(out int handle, folder, ext, out entry)` | First entry. `ext` without a dot (`cfg`), or `/` for folders. `1` if there is none (observed) |
 | 764 | `0x1bdb30` | `(handle, out entry)` | Next entry, `1` at the end (observed) |
 | 765 | `0x1bdba0` | `(handle)` | Closes the listing. Needed after every successful 763 |
-| 762 | `0x1bdc20` | `(names, int checksums[])` | Limits which archives may be used to a list with checksums. The game module never calls it, so nothing is limited in Kart Racing Pro. The command line option `-restrictlog <file>` names a file for a dump of that list |
+| 762 | `0x1bdc20` | `(names, int checksums[])` | Limits which archives may be used to a list with checksums. The game module never calls it. `-restrictlog <file>` dumps that list |
 | 766 | `0x1bdef0` | `(16-byte user id, int)` | Sets the user id for protected files |
 
 A listing entry is 264 bytes: the name (`char[260]`), then an `int` time at `0x104`. Bytes after the name's end are leftovers, not zeros (observed).
@@ -112,26 +112,28 @@ A listing entry is 264 bytes: the name (`char[260]`), then an `int` time at `0x1
 | 42 | `0x2e8770` | `(file, section, key, int)` |
 | 43 | `0x2e87f0` | `(file, section, key, double)` |
 
-41–43 rewrite the whole file, and only a loose one. They add a missing section or key, drop lines that are only a comment, and move comments behind a value to column 60.
+41–43 rewrite the whole file, and only a loose one. They add a missing section or key, drop lines that are only a comment, and move comments behind a value to column 60 (observed).
 
 ### Parameter files
 
 | Id | Engine function | Arguments |
 | -- | --------------- | --------- |
 | 44 | `0x1bb2d0` | `(out int handle, file)`; handles are `1`–`10` |
-| 45 | `0x1bb790` | `(handle, out text, key format, …)`; no size, so pass a large buffer (lines go up to 1,023 characters) |
-| 46 | `0x1bb940` | `(handle, out int, key format, …)` |
-| 47 | `0x1bbb90` | `(handle, out float, key format, …)` |
+| 45 | `0x1bb790` | `(handle, out text, key)`; no size, so pass a large buffer (lines go up to 1,023 characters) |
+| 46 | `0x1bb940` | `(handle, out int, key)` |
+| 47 | `0x1bbb90` | `(handle, out float, key)` |
 | 48 | `0x1bbc80` | `(handle)`: closes the file |
 
-The key is a `printf` format, so a `%` in it needs doubling. The engine also reads comma lists of `int` (`0x1bb9c0`) and `float` (`0x1bbc10`), but no engine call reaches those; read the text with 45 and split it.
+Pass the finished key: the engine functions take a `printf` format, but the dispatcher hands the key over as the argument of a `%s`, so formats are not filled in (observed). The key, and a value read with 46 or 47, must stay under 112 characters: they are copied into buffers of that size without a check.
+
+The engine also reads comma lists of `int` (`0x1bb9c0`) and `float` (`0x1bbc10`), but no engine call reaches those; read the text with 45 and split it.
 
 ### Report writers
 
 | Id | Engine function | Arguments | Does |
 | -- | --------------- | --------- | ---- |
 | 49 | `0x16d2b0` | `(out int report, file, title)` | Starts an HTML page; up to 10 at once |
-| 50 | `0x16ca60` | `(report, int font size %, int flags, format, …)` | Paragraph; flag bit 0 is bold |
+| 50 | `0x16ca60` | `(report, int font size %, int flags, text)` | Paragraph; flag bit 0 is bold. No formatting, as with the keys above |
 | 51 | `0x16cb10` | `(report)` | Line break |
 | 52 | `0x16cb70` | `(out int table, report, int columns, int widths[], int aligns[], int head size %, int body size %, int border)` | Table. Align `0` left, `1` center, `2` right. Border `0` none, `1` top and bottom, `2` top, `3` bottom, `4` all around |
 | 53 | `0x16ce30` | `(report, table, int row, int column, int bold, text)` | Sets a cell; row `-1` is the heading |
@@ -143,7 +145,7 @@ The key is a `printf` format, so a `%` in it needs doubling. The engine also rea
 | 59 | `0x1abe40` | `(tag, attribute, pairs)` | Writes a tag with one child per pair in `name,value,name,value`. An empty `tag` writes only the children |
 | 60 | `0x1abf70` | `()` | Ends the file |
 
-A name or value with a comma in it goes in double quotes (`0x1abb20`).
+49–60 were called and wrote the pages described (observed). A name or value with a comma in it goes in double quotes (`0x1abb20`). Keep paragraphs, titles and captions under 100 characters and tables to 20 columns; the engine does not check.
 
 ### Other calls from 0 to 61
 
@@ -151,25 +153,25 @@ A name or value with a comma in it goes in double quotes (`0x1abb20`).
 | -- | --------------- | --------- | ---- |
 | 3 | `0x1a8be0` | `(name, out text)` | Value of a `-set <name> <value>` option, `1` if it was not given (observed). At most 5 names |
 | 4 | `0x1a8730` | `(out text)` | Address or URL given with `-directconnect`, `-connect` or `-connect2` |
-| 5 | `0x1a8c70` | `()` | Adds 1 to a counter (`0x62209C`); its reader was not looked up |
-| 6 | `0x1a7d90` | `(out text)` | Copies the text at `0x66BE80`; meaning not known |
+| 5 | `0x1a8c70` | `()` | Adds 1 to the number shown as `(n)` before the window title while the window is in the background (observed); it goes back to 0 when the window is active (`0x1ab6e0`). The game does this for messages |
+| 6 | `0x1a7d90` | `(out text)` | The last line typed into the dedicated server's window (`0x1a7dc0`), such as `!restart` or a chat message (`0x3ba90`) |
 | 9 | `0x1a38f0` | `(out 9 bytes)` | Steam user id in 8 bytes, then `0xFF` (inferred) |
 | 10 | `0x1a3ee0` | `(out text)` | Steam nickname (inferred: the game uses it as the default nickname) |
 | 11 | `0x1a3a90` | `(out data, out int size)` | Asks Steam for a block of data and blocks until it arrives (inferred: a ticket) |
-| 12 | `0x1a7ae0` | `(text)` | Line in the dedicated server's window (inferred) |
-| 13 | `0x1a7cb0` | `(file)` | Opens a text file for writing in place of the current one; `""` only closes it (inferred: the server's log) |
-| 16 | `0x1a9e70` | `(int on, int lag, int quality, font file)` | Netcode debugging, from `[debug] netcode`, `netlag`, `netquality` in `global.ini` |
+| 12 | `0x1a7ae0` | `(text)` | Line in the dedicated server's window, and in the file of call 13 |
+| 13 | `0x1a7cb0` | `(file)` | Opens the server's log file in place of the current one; `""` only closes it |
+| 16 | `0x1a9e70` | `(int on, int lag, int quality, font file)` | Netcode debugging, from `[debug] netcode`, `netlag`, `netquality` in `global.ini`; `-1` turns it on, not `1` |
 | 17, 18 | `0x2ca1f0`, `0x2ca1b0` | | Random `double` 0…1, random `int` |
 | 19 | `0x1a9670` | `(font file)` | Loads a font for the engine's own text; the game passes `misc\misc.fnt` |
-| 20, 21, 22 | `0x1a9d70`, `0x1a9db0`, `0x1a9df0` | `(int on, int)` | Three switches with a value each; meaning not known |
+| 20, 21, 22 | `0x1a9d70`, `0x1a9db0`, `0x1a9df0` | `(int on, int corner)` | Show the frame rate, the version, and render statistics (triangles, batches, textures) on the screen (`0x1a9830`). The game toggles them with Ctrl+F, Ctrl+V and, if switched on under `[debug]`, Ctrl+R. It passes the corners `1`, `3` and `0` |
 | 29, 30 | `0x1a8c90`, `0x1a7860` | `(folder)` | Screenshot, high resolution screenshot |
 | 31 | `0x1a7a20` | `(text)` | Copies text to the clipboard |
 | 32–34 | `0x1ab210`, `0x1ab260`, `0x1ab340` | | Current time, and date and clock from it |
 | 35 | `0x1a7ac0` | `()` | Quits |
-| 36 | `0x197eb0` | `(out text, ?, out int)` | Gives an empty text and `0` |
+| 36 | `0x197eb0` | `(out text, int, out int)` | Gives an empty text and `0` (observed) |
 | 61 | `0x1ab070` | 7 `int`s | Window settings from the profile (`0x66DDF4`–`0x66DE0C`) |
 
-7, 8 and 15 have no wrapper in the game module. 14 and 37 were not read.
+7, 8, 15 and 37 are stubs that return `0`; 14 is not handled at all.
 
 ### Controller bindings (734–761)
 
@@ -212,7 +214,7 @@ Two formats are in use, told apart by the reader and not by the extension: `.ini
 
 Numbers are read with `atoi` and `atof`: a dot as the decimal point, and text that is no number gives `0`.
 
-A `{` on the same line as the name does not open a block: the keys below it then count as keys of the level above, without an error (observed).
+**A `{` on the same line as the name does not open a block, and breaks the rest of the file** (observed). The keys below it count as keys of the level above, and the `}` then closes one level too many: in a block, the keys after it count as one level higher; at the top level, no key after it can be read any more. There is no error.
 
 Settings that the player can change are a range and an index: `…Range = min, step, max` and `…Setting = n`. The number of steps is `(max − min) / step` (`0x1e9490`).
 
@@ -220,11 +222,11 @@ Settings that the player can change are a range and an index: `…Range = min, s
 
 ### How a list is built
 
-`0x11d400` builds one list per kind at game start; the dedicated server does it in `0x37dd0` for tracks and physics parts only. Each list is built in two passes, first from the game folder, then from the mods folder. **An item from the mods folder with the id of a stock item replaces the stock entry** (read, not checked at runtime).
+`0x11d400` builds one list per kind at game start; the dedicated server does it in `0x37dd0` for tracks and physics parts only. Each list is built in two passes, first from the game folder, then from the mods folder. **An item from the mods folder with the id of a stock item replaces the stock entry** (observed for karts and dashes, by running the pass on another folder). Paints are the exception: the mod's paint becomes a second entry (observed), and the loaders take the first match, so the stock paint wins (`0x64380`, `0x5cf60`).
 
-- The id is the folder name, or for paints the file name without `.pnt`. It must be shorter than 32 characters; longer ones are skipped. Ids ignore case.
+- The id is the folder name, or for paints the file name without `.pnt`. Ids ignore case. Longer ids than 31 characters are skipped, except for the kinds without a file (chassis, engines, tyres, seats, fuel tanks, bodywork parts): there they are listed, but can not be found by their id (observed for a chassis).
 - An item whose `.ini` lacks a required key is skipped without a message (observed for karts). The columns below list these keys.
-- Lists are sorted by the displayed name (observed for karts).
+- Karts, tracks and categories are sorted by the displayed name (observed for karts). The other lists keep the order found: stock first, then mods.
 
 | Kind | Folder | File | Required | Optional |
 | ---- | ------ | ---- | -------- | -------- |
@@ -234,12 +236,12 @@ Settings that the player can change are a range and an index: `…Range = min, s
 | Helmet | `driver\helmets\<id>` | `<id>.ini` | `[data]` `driver_type`, `code`; `[info]` `name` | |
 | Name font | `driver\fonts\<id>` | `<id>.ini` | `[data]` `code`; `[info]` `name` | |
 | Dash | `dashes\<id>` | `<id>.ini` | `[data]` `code`; `[info]` `name` | |
-| Track | `tracks\<id>` or `tracks\<group>\<id>` | `<id>.ini` | `[info]` `name`, `short_name`, `length`; `[ui]` `pic` | `[info]` `altitude`; `[ui]` `pic_info`, `author`, `location`; `[paint]` `testing`, `race` |
-| Track layout | `<track>\<layout>` | `<layout>.ini` | `name`, `short_name`, `length` | `pic` |
+| Track | `tracks\<id>`; a folder that is no track itself is searched one level deeper, as a group | `<id>.ini` | `[info]` `name`, `short_name`, `length`; `[ui]` `pic` | `[info]` `altitude`; `[ui]` `pic_info`, `author`, `location`; `[paint]` `testing`, `race`; `[data]` `code` (unused) |
+| Track layout | `<track>\<layout>` | `<layout>.ini` | `name`, `short_name`, `length` | `pic` (default: the one of the track) |
 | Chassis, engine, tyres, fuel tank, seat | `chassis`, `engines`, `tyres`, `fueltanks`, `seats` | none | Every folder is listed | |
 | Bodywork parts | `bodyworks\frontbumpers`, `sidepods`, `rearbumpers` | none | Every folder is listed | |
 
-`code` must be there, but no use of its value was found (stock files have `0` or `1`).
+`code` is only used for karts: if the kart saved in the profile is not installed, the first kart in the list with `code = 0` is selected (`0x11b3c0`). Among the stock karts only `c_kf1` has it, so give a mod kart `1`.
 
 ### What fits together
 
@@ -270,7 +272,10 @@ A server allows a kart (`0x153e0`) if one of its categories or its id is in the 
 
 - The mods folder is searched for every listed item, so a paint for a stock kart is one file: `mods\karts\c_kf1\paints\mypaint.pnt`.
 - Kart paints and paints of the bodywork share one list. Ids of the latter start with `*`, as in `default=*Official`.
-- The displayed name is stored inside the `.pnt` (engine call 152). It is cached with the file time in `cache\paints\…\<id>.ini`. An unreadable file is named `!corrupted_file`. Equal names get ` (2)`, ` (3)`.
+- The displayed name is stored inside the `.pnt` (engine call 152). It is cached with the file time in `cache\paints\…\<id>.ini`.
+- Equal names get a number: ` (2)`, ` (3)` for intake, helmet, suit and dash paints. For kart and bodywork paints this happens only in the menu's own list (`0x2baf0`), and every further one gets ` (2)` (observed).
+- An unreadable `.pnt` is left out of the lists (observed). It goes into a list of its own at `0x951068` (count `0x6F7B80`, 560 bytes): kind at `0x0` (`0` kart, `1` bodywork, `2` intake, `3` helmet, `4` suit, `5` dash), id of the owner at `0x4`, id of the paint at `0x24`, base folder at `0x128`.
+- Keep the id of a bodywork paint to 30 characters: the `*` in front makes a longer one overwrite the name field.
 - A paint id that is not installed is no error: the model keeps its own textures (`0x5cf60`, `0x64380`).
 
 ### Lists in memory
@@ -288,6 +293,9 @@ Each list is an array of fixed-size entries starting with the id. The pointer mo
 | Chassis | `0x8F6460` | 4,032 | `0x950168` | `0x2f6c0` |
 | Engines | `0x8FD0E0` | 4,372 | `0x8F6448` | `0x303e0` |
 | Tyres | `0x8F6868` | 1,500 | `0x95018C` | `0x30730` |
+| Front bumpers | `0x8F1570` | 5,356 | `0x6F7BB4` | `0x30ae0` |
+| Sidepods | `0x8F6450` | 5,356 | `0x8F6470` | `0x30e90` |
+| Rear bumpers | `0x8FD030` | 5,356 | `0x6F7CC8` | `0x31240` |
 | Fuel tanks | `0x6F7CC0` | 304 | `0x6F7BA8` | `0x2fa30` |
 | Seats | `0x8FD0C0` | 304 | `0x6F7BAC` | `0x2fda0` |
 | Tracks | `0x950158` | 1,204 | `0x8F1554` | `0x13aa0(out index, id, layout)` |
@@ -297,7 +305,7 @@ Each list is an array of fixed-size entries starting with the id. The pointer mo
 | Suit paints | `0x8E8BB8` | 396 | `0x6F7B88` | |
 | Dash paints | `0x8F6440` | 396 | `0x8F1564` | |
 
-The lookups return `0` when found. A paint entry holds the index of its owner (`int`, `0x0`), the id (`0x4`), the name (`0x24`) and the base folder (`0x88`).
+The lookups take `(out index, id)` and return `0` when found. A paint entry holds the index of its owner (`int`, `0x0`; not set for suits), the id (`0x4`), the name (`0x24`) and the base folder (`0x88`).
 
 Kart entry. The fields were observed with the expected values, except those marked "read":
 
@@ -323,23 +331,28 @@ Kart entry. The fields were observed with the expected values, except those mark
 | `0x580` | `int[6]` | checksums: total, own part, chassis, engine, tyres, driver |
 | `0x598` | `int` | race length |
 | `0x59C` | text | base folder: empty for stock, the mods folder for a mod |
-| `0x6A0` | `int` | `code` |
+| `0x6A0` | `int` | [`code`](#how-a-list-is-built) |
 | `0x840` | `int` | use count (read) |
 
 ## Definition files
 
 These hold the physics. The engine reads them (call 479 for a drivable kart, 535–547 for preloading), and the checksums cover them. A missing key is `0` unless noted.
 
-**The `id` inside every file must equal the id by which it is named**, or the kart does not load (`0x1cd900` and the part loaders below):
+**Keep the ids inside the files equal to the names of the files.** What happens otherwise depends on the file (`0x1ce460`, `0x1cd900` and the part loaders below; all observed but tyres and driver):
 
-| File | Must match |
-| ---- | ---------- |
-| `chassis\<id>\<id>.cfg` and its `.geom` | `chassis/id` of the kart |
-| `engines\<id>\<id>.cfg` (`engine/id`) and its curves file | `engine/id` of the kart |
-| `tyres\<id>\<id>.cfg` | `tyres/id` of the kart |
-| `bodyworks\kits\<id>\<id>.cfg` (`type`) | `bodywork/type` of the kart |
-| `driver\<id>.cfg` | `driver/id` of the kart |
-| Front bumper, sidepods, rear bumper `.cfg` and `.geom` | the id in the bodywork's `.cfg` |
+| File | Must match | If not |
+| ---- | ---------- | ------ |
+| `karts\<id>\<id>.cfg` | The id of the kart | The kart is not created: the session runs without it, and no error is shown |
+| `chassis\<id>\<id>.cfg` | `chassis/id` of the kart | The kart is not created |
+| `engines\<id>\<id>.cfg` (`engine/id`) | `engine/id` of the kart | The same |
+| `tyres\<id>\<id>.cfg` | `tyres/id` of the kart | The same |
+| `driver\<id>.cfg` | `driver/id` of the kart | The same |
+| `bodyworks\kits\<id>\<id>.cfg` (`type`) | `bodywork/type` of the kart | The same |
+| Chassis `.geom` | `id` in the chassis `.cfg` | Loads, but the values of the `.cfg` stay `0` |
+| Curves file | `engine/id` in the engine `.cfg` | Loads, but without curves and with most of the engine at `0` |
+| Bumper or sidepods `.geom` | `id` in the part's `.cfg` | Loads, but the part has no collision shapes |
+
+The kit's own `id` is not compared (observed), nor the ids of bumpers and sidepods with those in the kit. The preloader (`0x21d890`) is stricter and fails on a wrong chassis `.geom`.
 
 `driver\<id>.cfg` is always taken from the game folder, so a mod cannot add a driver class; use `senior`, `junior` or `cadet`.
 
@@ -355,6 +368,7 @@ These hold the physics. The engine reads them (call 479 for a drivable kart, 535
 | `[info]` | `version` | `0` | `major * 256 + minor` |
 | `[ui]` | `garage_pic`, `logo`, `manufacturer` | empty | |
 | `[paint]` | `default` | empty | Paint id, `*` in front for one of the bodywork |
+| `[showroom]` | `stand` | `default` | Stand under the kart in the menus (`0x116c60`; inferred) |
 | `[cockpit]` | `ff_scale` | `1` | Factor on the force feedback in the cockpit (inferred from the name; read by `0x250c0`) |
 
 `<id>.cfg` (`0x1cd900`):
@@ -362,7 +376,7 @@ These hold the physics. The engine reads them (call 479 for a drivable kart, 535
 | Key | |
 | --- | - |
 | `type` | Must be `kart` |
-| `id` | |
+| `id` | Must be the id of the kart |
 | `minimummass` | |
 | `chassis/id`, `engine/id`, `tyres/id`, `driver/id`, `bodywork/type` | The parts |
 | `chassis/ballast/` `density`, `height`, `ratio`, `pos` | |
@@ -388,7 +402,7 @@ These hold the physics. The engine reads them (call 479 for a drivable kart, 535
 
 `sfx.cfg`: `engine` (id whose sounds are used), `tyres` (file in `effects\sounds\sets\`), `brakes/` `scl` (file in `effects\sounds\`), `min_distance`, `max_rps`, `rear_pos/x`, `y`, `z`, `front` (`1`: front brakes sound as well).
 
-`cameras.cfg`: `center/x`, `y`, `z`, `size/x`, `y`, `z`, and `cameraN/` `name`, `position` (3 numbers), `rotation` (2 numbers), `fov`.
+`cameras.cfg` (`0x16b160`): `center/x`, `y`, `z`, `size/x`, `y`, `z`, and up to 10 `cameraN/` `name`, `position` (3 numbers), `rotation` (2 numbers), `fov`, `part`, `gyro` (the last two in no stock file). A helmet can have a `cameras.cfg` too, with the same `cameraN/` keys but the last two (`0x16b3d0`).
 
 ### Chassis
 
@@ -419,7 +433,7 @@ No stock chassis uses `Wing`, `MidBar`, `Aero/Rot` or `seat/stays`: the engine s
 
 `.geom` (`0x1cb260`): `type` (must be `kart`), `id`, and positions: `chassisfront_mass`, `chassiscentral_mass`, `chassisrear_mass`, `chassisfront_joint`, `chassisrear_joint`, `steercolumn`, `steercolumn_angle`, `engine_mass`, `fuel`, `pressure_center`, `pressure_center2`, `bottom_front`, `bottom_rear`, `driver_mass`, `driver`, `driver_eyes`, `stand_link`, `tyre0`–`3` `/pos`, `wing`, `wing2`. Collision shapes are under `coll/chassis/`: `numspheres`, `sphereN/` `pos`, `radius`; `numboxes`, `boxN/` `pos`, `size`, `pitch`, `yaw`.
 
-`gfx.cfg` (`0x5fc30`). The file describes two models: the outside one, and with the same keys under `cockpit/` the one seen from the cockpit.
+`gfx.cfg` (`0x5fc30`). The file describes two models: the outside one, and with the same keys under `cockpit/` the one seen from the cockpit. Here and in the other `gfx.cfg` files the loaders also know a third set, `temporary/file` and `temporary/name` in place of `model/…`; no stock file has it. It is for the stand-in of a kart that is still loading (inferred).
 
 | Key | |
 | --- | - |
@@ -477,7 +491,7 @@ A sound layer file (`.scl`, `0x500d0`) has `layerN/numsamples` and `layerN/sampl
 
 `<id>.cfg` (`0x1cd3a0`): `id`, `tyresettype0`–`5` `/` `id`, `tyre0`–`19` `/` `id`, `params` (a `.tyre` file); `wheel0`–`3` `/tyre`. Only compounds that the kart's `.cfg` names are loaded.
 
-A `.tyre` file (`0x2224d0`) holds the tyre model of one compound: size and load, the coefficients of a Magic Formula model (`p_…`, `r_…`, `q_…`, `s_…`), and `compound/` with `name`, `OptTemperature`, heating and wear factors and the grip per surface (`compound/<surface>/` `dry_grip`, `wet_grip`, `resistance_dry`, `resistance_wet`). Its 116 keys are not listed here.
+A `.tyre` file (`0x2224d0`) holds the tyre model of one compound: size and load, `pressure/range` and `Setting`, the coefficients of a Magic Formula model (`p_…`, `r_…`, `q_…`, `s_…`), and `Compound/` with `Name`, `OptTemperature`, `BelowTempFactor`, `AboveTempFactor`, `HeatingFactorLong`, `HeatingFactorLat`, `HeatingFactorRoll`, `WearRate`, `NumKeys`, `KeyN` (2 numbers) and the grip per surface: `<surface>/` `dry_grip`, `wet_grip`, `resistance_dry`, `resistance_wet`. The surfaces are `asphalt1`–`3`, `concrete`, `grass`, `gravel`, `kerb`, `paint`, `rock`, `sand` and `soil`. The coefficients are not listed here.
 
 `gfx.cfg`, for each of `lf_wheel`, `rf_wheel`, `lr_wheel`, `rr_wheel` (and under `cockpit/`): `model/file`, `model/name`, `side_texture`, `side_frame/compound0`–`9`, `tyre_texture`, `tyre_frame/compound0`–`9` (frame of the texture for each compound), `shadow/` and `ambientshadow/` `file`, `name`.
 
@@ -623,9 +637,11 @@ The total of a kart is the sum of its parts (observed). **Not covered: `.ini`, `
 
 When a client joins:
 
-1. It sends the values of the track, the totals of its own kart and bodywork, and those of every installed kart that the event allows, with the bodyworks that fit (calls 845, 847).
-2. The server (`0xa39d0`) checks **every** allowed kart and fitting bodywork it has itself. The client needs all of them with equal totals, not only the one it drives. Content that only the client has is ignored.
-3. On a difference the server refuses, and sends its part checksums (calls 848, 849). The client compares them (`0x87260`) and lists the differences on the screen `data_mismatch`.
+1. The server sends one record per item (built by `0xa8de0`, read with calls 848 and 849): the values of the track, and the part checksums of every kart that the event allows and every bodywork that fits one of them.
+2. **The client compares first** (`0x87260`). It needs all of these items with equal checksums, not only the kart it drives. On a difference it lists what is wrong, leaves by itself (call 870), and shows the screen `data_mismatch`. Content that only the client has does not matter.
+3. If all is equal, the client sends its totals (calls 845 and 847). The server checks them again (`0xa39d0`), and refuses with codes 2–5 on a difference.
+
+This was read, not checked at runtime.
 
 | Code | Mismatch | Code | Mismatch |
 | ---- | -------- | ---- | -------- |
@@ -636,13 +652,15 @@ When a client joins:
 | 5 | Bodywork missing | 11 | Sidepods |
 | 6 | Chassis | 12 | Rear bumper |
 
-The list is at `0x67ACC0` (count `0x67ACD0`), 40 bytes per entry: the code (`int`), the id, and at `0x24` the version. `[info] version` is only shown, not compared. A script can read this list to tell the player what to install.
+The list is at `0x67ACC0` (count `0x67ACD0`), 40 bytes per entry: the code (`int`), the id, and at `0x24` the version. `[info] version` is only shown, not compared.
+
+**The list can name the wrong item for codes 3 and 5.** When the client finds something missing, it does not store the id it received, but the id of its own kart or bodywork at the same position in the list (`0x8831b`, `0x88946`). The code itself is right. Codes 3 and 5 that come from the server carry the right id.
 
 Consequences for mods:
 
 - Changing one character in a `.cfg`, even in a comment, changes the checksum. Ship identical files.
 - A changed look (models, `gfx.cfg`) of a stock kart does not stop a player from joining.
-- A server that offers a mod kart needs a category or kart filter, or every player without that mod is refused.
+- A mod kart on the server is required from every player, unless the event's category or kart filter leaves it out.
 - Paints, helmets, dashes and intakes are sent as ids. If one is missing, the receiver shows the model's own textures, or the first helmet that fits.
 - A remote player whose kart or bodywork is not installed is not created at all (`0x7fc00`).
 
@@ -658,11 +676,11 @@ All paths are below the mods folder. A folder `<id>` can also be an archive `<id
 2. Set `ID` in `<id>.cfg` to the new id, and new names in `<id>.ini`.
 3. Set `cat` to an existing category, or to a new one.
 
-This was loaded and driven (observed). The stock kart's `plate.tga` was left out.
+This was loaded and driven (observed), without the stock kart's `plate.tga`. Step 2 matters: with the old id the session starts, but without a kart.
 
-**A new physics part** (chassis, engine, tyres) needs its own folder with new ids inside its files, and a kart that names it in its `.cfg` and `gfx.cfg`. Its model files are looked up relative to that folder. A part folder alone changes nothing: a stock kart keeps its parts.
+**A new physics part** (chassis, engine, tyres) needs its own folder with new ids inside its files, and a kart that names it in its `.cfg`. `gfx.cfg` and `sfx.cfg` can go on naming a stock part, so text files are enough: an engine of two files (`<id>.cfg`, `<id>.engn`) with `Limiter0 = 7000` held a kart at 7,000 rpm (observed). For a new model, name the part in `gfx.cfg` as well. A part folder alone changes nothing: a stock kart keeps its parts.
 
-**Changing a stock kart** works by a mod with the same id (read, not checked). The whole item is then taken from the mods folder: files that are missing there are not taken from stock.
+**Changing a stock kart** works by a mod with the same id. The whole item is then taken from the mods folder: files that are missing there are not taken from stock.
 
 **A dash** needs `<id>.ini`, `display.cfg`, both `gfx_` files, the `hud` folder, and its model and images.
 
@@ -670,7 +688,7 @@ To test a kart without the menus, use `kart_id` in the test session's parameter 
 
 ## Runtime check (2026-12-22, `release14`)
 
-Method: eight small mods, text files only and made from the stock kart `c_kf1`, were placed in `mods\karts\` under names starting with `krpx`. The probe then started a test session on the test track with one of them (`-Kart krpx_loose`). The lists were dumped from memory and engine calls made with the probe's `engine` command. The mods were removed afterwards.
+Method of the first check: eight small mods, text files only and made from the stock kart `c_kf1`, were placed in `mods\karts\` under names starting with `krpx`. The probe then started a test session on the test track with one of them (`-Kart krpx_loose`). The lists were dumped from memory and engine calls made with the probe's `engine` command. The mods were removed afterwards.
 
 | Mod | Expected | Observed |
 | --- | -------- | -------- |
@@ -691,12 +709,26 @@ Further results:
 - Ten parameter files opened, the eleventh failed; all worked again after closing.
 - Checksums of the mods: chassis, engine, tyres and driver equal to `c_kf1`, own part different (one changed value and the id in the `.cfg`), total equal to the sum.
 
-Not covered: replacing a stock item by a mod with the same id, any other kind than karts, new paints, own `folder` settings, writing INI files, the report writers, the dash channels, and everything about joining a server.
+A second check, with a kart and an engine of its own (`krpxv_drive`, `krpxv_eng`) in the mods folder. For the rest, the game's own functions were called on files in a temporary folder:
+
+| Check | Expected | Observed |
+| ----- | -------- | -------- |
+| Kart whose `.cfg` has the id of the stock kart | Loads | Listed, but no kart on the track |
+| The same with the right id, own engine limited to 7,000 rpm | Drives, 7,000 rpm at most | 14.7 m/s, engine at 116.7 turns per second (7,000 rpm) |
+| List pass (`0x13c50`, `0x2e660`) on a folder with a stock id | Same count, new name and base folder | As expected for `t_kz1` and `unipro` |
+| The same with a new dash | One more entry | As expected |
+| Chassis folder with a long name (`0x2f3f0`) | Listed, but not found by its id | As expected |
+| Paints (`0x2aed0`, with the cache path moved): new, with a stock id, unreadable | Added; second entry; list of unreadable ones | As expected |
+| Vehicle loader (`0x1cd900`) with one wrong id at a time | See [Definition files](#definition-files) | Refused: chassis, engine, kit type. Loaded: kit id, and, with values missing, `.geom`, curves, bumper |
+| `name {` on one line, at the top level and in a block | Later keys lost, or one level higher | As expected |
+| Calls 41–43 and 49–60 | Files as described | As expected. `%d` in the text of call 50 and `%s` in a key of call 46 were not filled in |
+| Call 5, twice | `(2)` before the window title | As expected |
+
+Not covered: tyres, seats, tracks and helmets as mods, own `folder` settings, the dash channels, the sounds, and everything about joining a server.
 
 ## Unknowns
 
-- What `code` is for.
 - Whether an intake of the wrong type is refused when it comes from a test session's parameter file or from another player.
 - What `registration.bin` holds. No stock archive contains one.
-- What the second numbers in calls 20–22 do, the text of call 6, and calls 14 and 37.
+- What happens to a kart that names a part that is not installed.
 - Physical units and effect of most physics keys: only their names, limits and defaults were read here.
