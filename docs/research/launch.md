@@ -17,7 +17,7 @@ How to start the game, get on track, and close it again without a player. Terms 
 | `-connect <url>` | Start mode `3`: join through a `krp://` URL |
 | `-connect2 <url>` | Start mode `4`: the same for a challenge server |
 | `-dedicated <port>` | [Dedicated server](network.md#dedicated-server) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811) |
-| `-clientport <port>` | The client's own UDP port (`0x66B9FC`, used by engine call 823); `0` means 54410 |
+| `-clientport <port>` | The client's own UDP port (`0x66B9FC`, used by engine call 823; observed with `-directconnect`); `0` means 54410. Take one below 49152, see [two-clients.md](two-clients.md#repeating-the-setup) |
 | `-set <name> <value>` | Sets a named value, up to five; read with engine call 3 |
 | `-vr` | Looks for an Oculus headset (`Oculus.dll`, `0x2bca90`), then for one through SteamVR (`OpenVR.dll`, `0x2bc4d0`) |
 | `-vro`, `-vrs` | Only Oculus, only SteamVR. Without a headset, all three go on in 2D |
@@ -39,9 +39,9 @@ With a start mode other than `0`, the shutdown (`0x11f300`) does not write `last
 
 ### Joining a server
 
-Read from the code. The URL parser alone was tried at runtime; no server was joined.
+Read from the code unless marked "observed". `-directconnect` was used to join a second game on the same PC; of `-connect` only the URL parser was tried.
 
-- **`-directconnect`** takes `a.b.c.d:port` or `[IPv6]:port`; without a port it is 54410. Host names do not work (`0x2e72f0`). There is no way to give a password. With an invalid address the game closes at once.
+- **`-directconnect`** takes `a.b.c.d:port` or `[IPv6]:port`; without a port it is 54410. Host names do not work (`0x2e72f0`). There is no way to give a password. With an invalid address the game closes at once. The kart is the profile's `[info] kartid` (observed), because the parameter file is read in start mode `1` only.
 - **`-connect`** takes a URL, parsed by `0x11cfd0`:
 
   ```text
@@ -216,13 +216,15 @@ Runtime check (2026-12-22, `release14`): two games ran at once in test sessions.
 - While one game runs, `steam.exe -applaunch` does not start another, and neither does `kart.exe` alone, which hands itself back to Steam. `kart.exe` with `SteamAppId` set does start a second one.
 - `kart.exe` imports nothing commonly used to keep a second instance out: no mutex, no window search.
 - Both drove at the same time on different tracks, each with its own profile and parameter file, and gained speed alike. Closing one left the other running.
-- Only the first game held UDP port 54410. The test session's own server opens it (`0x302a60`), but its client reaches that server through memory (`0x2fe4c0`), so the second game ran its session without the port. See [network.md](network.md#ports). Whether two games can meet on one server was not tried.
+- Only the first game held UDP port 54410. The test session's own server opens it (`0x302a60`), but its client reaches that server through memory (`0x2fe4c0`), so the second game ran its session without the port. See [network.md](network.md#ports).
+- A second game can join the first one's session with `-directconnect 127.0.0.1:<port> -clientport <other port>` (observed), after a few steps in the first game. Only one driver per license can be connected, so the first game's own driver has to leave before. How to do it: [two-clients.md](two-clients.md#repeating-the-setup).
 
 `probe.ps1 -Name` runs games this way.
 
 ## Screenshots
 
-- F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1aac80`, `0x1a7610`), as `screenNNN.jpg` in the window's size. Any folder works. While the window is minimized, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
+- F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1aac80`, `0x1a7610`), as `screenNNN.jpg` in the window's size. Any folder works. If the window was shown at the start and minimized later, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
+- **Don't send engine call 29 in a game that was started minimized**: it ends the game at once, without `Shutdown` for the plugins (observed). The picture size at `0x66B9C8` is `0` then and stays so after the window is restored (observed), so check it first. See [frame-order.md](frame-order.md#minimised-and-in-the-background).
 - F10 (`0x44`) sends engine call 30 (`0x1a7860`) with `hrsshots`: a TGA in the size from `[hrs]` in `core.ini`, rendered at once.
 
 ## Runtime check
@@ -246,11 +248,11 @@ Observed:
 
 The plugin is now [`crates/probe`](../../crates/probe/src/lib.rs). That version, with its script `probe.ps1`, passed the same round once: start, pit, track, driving, screenshot, pit, close.
 
-A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens. The later checks marked "observed" above, on the weather keys, the ways out of the track and the pit, trainers and mods, come from the research on the topics linked there.
+A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens. The later checks marked "observed" above, on the weather keys, the ways out of the track and the pit, trainers, mods, joining with `-directconnect` and screenshots of a minimized game, come from the research on the topics linked there.
 
-Not covered: sessions with other players, a normal start, and starting with `-directconnect`, `-connect`, `-connect2`, `-dedicated` or the VR options.
+Not covered: sessions with several drivers at once, a normal start, and starting with `-connect`, `-connect2`, `-dedicated` or the VR options.
 
 ## Unknowns
 
-- Whether two clients on the same PC can join one server, and whether a dedicated server can run next to the game. `-clientport` and `-dedicated <port>` give each its own port, but a dedicated server is always announced to the master server.
+- Whether a dedicated server can run next to the game. `-dedicated <port>` gives it a port of its own, but it is always announced to the master server, so it was not tried.
 - What the password in the menu's dialog does with `-connect2`: the code that starts the challenge passes on the URL's password part instead (derived).

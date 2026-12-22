@@ -49,6 +49,7 @@ The name others see online is the nickname, else the Steam name, else the profil
 | `setups\<…>\<…>\default.ini` | `profiles\<profile>` | loading setups | `0xccba0`: `[setup]` with `testing`, `qualify`, `race`, `wet_testing`, `wet_qualify`, `wet_race` |
 | `usage.ini` | cache | at the start | at the end, see [usage.ini](#usageini) |
 | `exports\*.csv` | user data | never | at the end of a race weekend's sessions, with `[export] auto` |
+| `exports\*.html` | user data | never | by the game's export dialog (`0x41b00`), see [result-exports.md](result-exports.md#html-writers) |
 | `server.ini` | game | dedicated server only | never |
 
 There is no file with driving statistics or career progress. Only the best laps are kept, in `records.ini` and as trainers.
@@ -112,7 +113,7 @@ The race screen (`mtrackm`) and the test session (`mtrack`) have callbacks of th
 | `[dash_paint] <dash>` | string | | `0x66DDD4` | |
 | `[category] <category>` | string | | | the last kart picked in a category (`0xbaf10`, `0xbb860`) |
 
-The key of most of these is the id of the part they belong to, so the file remembers a choice per kart. The globals hold only the current kart's. They are read when a session starts and when the player joins a server (`0x842d0`), so a change does not show on a kart that is already loaded. The kart selection screens write the file.
+The key of most of these is the id of the part they belong to, so the file remembers a choice per kart. The globals hold only the current kart's. They are read when a session starts and when the player joins a server (`0x842d0`), so a change does not show on a kart that is already loaded; [live-swaps.md](live-swaps.md) shows how a script swaps the parts of a loaded kart. The kart selection screens write the file.
 
 ### `[input]`
 
@@ -242,7 +243,7 @@ Live: yes. The camera function `0x1c300` reads them every frame, the HUD callbac
 | `[export] auto` | int | `0` | `0x66E0A0` | yes | writes each finished session's results |
 
 - The three multipliers are file only and limited to 0–20 on load. A write reaches the engine in the next frame, at `0x95B360`, `0x95B364` and `0x95B580` (observed). They scale how much the tyres change the track: rubber and marbles, water pushed away, and deformation (read, not tried); see [effects-and-weather.md](effects-and-weather.md#engine-calls).
-- `[export] auto` is file only. `0x857d0` writes `exports\<YYYYMMDD-HHMMSS>-<track>-<session>.csv` in the user data folder when a practice, qualify, warmup, heat, second chance, prefinal or final ends. A test session writes none (observed).
+- `[export] auto` is file only. `0x857d0` writes `exports\<YYYYMMDD-HHMMSS>-<track>-<session>.csv` in the user data folder when a practice, qualify, warmup, heat, second chance, prefinal or final ends. A test session writes none (observed). A script can write the same CSV at any time, also in a test session, with `0x48230(session, group, path)` (observed); see [result-exports.md](result-exports.md#csv).
 
 ### `[ui]` and `[guide]`
 
@@ -385,7 +386,7 @@ Read only by the dedicated server (`0x37dd0`, game event 45). `-set params` name
 | `[log]` | `file` |
 | `[replay]` | `save` (`0`), `directory` (`replays`), `prefix` |
 | `[export]` | `results` (`html`, `xml`, `both`), `directory` (`exports`), `prefix`, `incremental`, `units`, `contacts` (`0`) |
-| `[live]` | `enable` (`0`); `1`: `port`, `password`; `2`: `file`, `track_position`, `contacts` |
+| `[live]` | `enable` (`0`); `1`: `port`, `password`; `2`: `file`, `track_position`, `contacts` (`0`; `1` between karts, `3` also with walls; `2` gives none). See [result-exports.md](result-exports.md#live-feed) |
 | `[remote_admin]` | `enable` (`0`), `port`, `password` |
 
 The whitelist and blacklist are ini files too: `[booking] enable`, and `[entry<n>]` with `guid`, `steamid`, `race_number`, `name`, `name_prefix`, `kart_id`, `spectator`, `extra` (`0x37530`, `0x37910`).
@@ -415,4 +416,3 @@ Not covered: how changed volumes sound (nobody listened), how the aids and input
 
 - What each volume and aid does while driving; a person has to hear or feel it.
 - What `[display] setup` in `core.ini` accepts.
-- Whether a changed `[info]` part (kart, helmet, paint) can be shown without starting a new session.
