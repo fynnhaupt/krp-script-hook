@@ -224,7 +224,7 @@ Runtime check (2026-12-22, `release14`): two games ran at once in test sessions.
 ## Screenshots
 
 - F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1aac80`, `0x1a7610`), as `screenNNN.jpg` in the window's size. Any folder works. If the window was shown at the start and minimized later, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
-- **Don't send engine call 29 in a game that was started minimized**: it ends the game at once, without `Shutdown` for the plugins (observed). The picture size at `0x66B9C8` is `0` then and stays so after the window is restored (observed), so check it first. See [frame-order.md](frame-order.md#minimised-and-in-the-background).
+- **Don't send engine call 29 in a game that was started minimized**: it ends the game at once, without `Shutdown` for the plugins (observed). The picture size at `0x66B9C8` is `0` then and stays so after the window is restored (observed), so check it first. The picture stays black then too; how to repair both: [frame-order.md](frame-order.md#minimised-and-in-the-background).
 - F10 (`0x44`) sends engine call 30 (`0x1a7860`) with `hrsshots`: a TGA in the size from `[hrs]` in `core.ini`, rendered at once.
 
 ## Runtime check
