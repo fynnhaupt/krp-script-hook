@@ -14,14 +14,15 @@ All offsets are into the vehicle object of the local kart, which `0x1e90b0(handl
 | ---- | --- | --------------- |
 | Read engine speed, gear, temperatures, fuel, damage | Read the [state fields](#state-fields), or engine call 512 with reader `3` (see [Telemetry struct](#telemetry-struct-512)) | yes |
 | Rev limiter, pit limiter, launch control | Write `0x23C20` (`float`, **revolutions per second**), with `0x23C1C` (`int`) at least `1` | yes: `100` held the KF1 at 100 rps. Adding a limiter to a motor without one was not tried |
-| Kill the motor and keep it off | Write `-1` to `0x23DE0`; write `0` there to release it | yes |
+| Kill the motor and keep it off | Write `-1` to `0x23DE0`; write `0` there to release it | yes, on motors with and without a starter |
 | Start or restart the motor | Write an engine speed above the stall speed to `0x23BE0`, e.g. `60` | yes, on the KF1, without using its starter; also after a refuel |
 | Change power | Write points of the torque curve through the pointer at `0x23C48`, or the carburettor value `0x23CD0` | yes |
 | Refuel, empty the tank | Write `0x23958` (`double`) | yes |
-| Repair or break the motor | Write `0x23DC8` (`double`, percent) and `0x23DD0` (`int`); both `0` repairs it | breaking yes; repair by hand not tried |
+| Repair or break the motor | Write `0x23DC8` (`double`, percent) and `0x23DD0` (`int`); both `0` repairs it, then start the motor as above | yes |
 | Heat or cool the motor | Write `0x23CF8`, `0x23D20`, `0x23D40` (`double`, °C) together: they pull each other | yes |
-| Turn the clutch off, so the motor revs freely | Write `0` to `0x23C90` | yes; it stays `0` after a pit visit |
+| Let the motor rev freely | Write `0` to `0x23C90`, the clutch's torque | yes; it stays `0` after a pit visit |
 | Shift | Send engine call 499 or 500 once | yes |
+| Change the setup on track | Send engine call 488 with the changed [settings array](#setup-calls) | yes, for the fuel |
 | Switch a driving aid | Write its [global](#driving-aids); the game sends it to the kart every frame | yes, for four of them |
 
 Two traps:
@@ -156,10 +157,12 @@ Speeds in RPM. Every centrifugal clutch works from 2,400 to 3,200, and every sta
 | `0x23CA4` | `float` | speed after the clutch / before it; `1` is no slip |
 | `0x23CD0` | `float` | carburettor value in use |
 | `0x23CD4` | `float[4]` | mixture of the last four steps; `0x23CE4` counts steps |
+| `0x23CE8` | `float` | fuel left over from earlier steps (see [Hand over the air box](#hand-over-the-air-box)) |
+| `0x23CEC` | `float` | the same plus the fuel of this step |
 | `0x23CF8`, `0x23D20`, `0x23D40` | `double` | temperature of motor, water, cylinder, °C |
 | `0x23D64` | `float` | thermostat opening, 0–1 |
 | `0x23D7C` | `float` | radiator cover: `0` open |
-| `0x23DC0` | `int` | `1`: motor not running |
+| `0x23DC0` | `int` | `1`: motor not running. Stays `0` for an electric motor that stands |
 | `0x23DC8` | `double` | motor damage, percent |
 | `0x23DD0` | `int` | `1`: motor broken |
 | `0x23DE0` | `int` | starter: `1` turning, `-1` held off, `0` |
@@ -191,7 +194,8 @@ The game sends the input as 494–500 into input fields. At the start of each st
 | Brake | 496 | `0x24D54` | `0x24D70` |
 | Front brake | 497 | `0x24D58` | `0x24D74` |
 | Clutch (`1` = pulled) | 498 | `0x24D5C` | `0x24D78` |
-| Shift | 499 up, 500 down | `0x24D60`, cleared after each step | `0x24D7C` |
+| Shift | 499 up, 500 down | `0x24D60`, cleared after each step | `0x24D7C` (`1` up, `-1` down); `0x24D84` is `1` in the step that asks for the shift |
+| Held shift | 501 | `0x24D64` | the same; `0x24D80` is `1` |
 
 Without a gearbox, clutch and shift are set to `0`: on a KF1 kart 498 and 499 do nothing (observed).
 
@@ -199,7 +203,7 @@ Without a gearbox, clutch and shift are set to `0`: on a KF1 kart 498 and 499 do
 
 **Not by the physics.** What was sent is applied in the next step, up and down (observed for both). Three things look like smoothing:
 
-- **Auto idle.** The applied throttle is the larger of the input and `Throttle × (MaxRPM − speed) / (MaxRPM − MinRPM)`, limited to 0…`Throttle`. With the stock values (2,100, 2,400, 0.25) it is `0` above 2,400 RPM and rises as the motor slows down, until torque and drag balance: at about 2,142 RPM and `0.215` for the KF1 (observed). This is the slow rise after letting go.
+- **Auto idle.** (Not for a motor with `IdleElectronic`.) The applied throttle is the larger of the input and `Throttle × (MaxRPM − speed) / (MaxRPM − MinRPM)`, limited to 0…`Throttle`. With the values of all stock karts (2,100, 2,400, 0.25) it is `0` above 2,400 RPM and rises as the motor slows down, until torque and drag balance: at about 2,142 RPM and `0.215` for the KF1 (observed). This is the slow rise after letting go.
 - **Other aids** lower throttle or brake, see below.
 - **The input binding**, before 495 is sent. Each control in the player's profile has `smooth/enable`, `smooth/press` and `smooth/release` (`control%d/…`, loaded by `0x2ecc10`). When enabled, `0x2ef3b0` moves the value by at most `press` or `release` per second. Dead zone, linearity and gain are applied there too. A script that replaces the argument of 495 bypasses all of it.
 
@@ -212,31 +216,39 @@ Section `[aids]` in `profile.ini`, all on by default. The global holds the setti
 | Key | Global | Call | Kart field | Effect |
 | --- | ------ | ---- | ---------- | ------ |
 | `autoshift` | `0x66DE80` | 516 | `0x37B2C` | shifts at the `autoshift` speeds, up only if the kart is fast enough for the speed (`0x1ceba0`) |
-| `brakehelp` | `0x66DE84` | 517 | `0x37B30` | above 8 m/s, limits the brake |
-| `tractionhelp` | `0x66DE88` | 518 | `0x37B44` | above 8 m/s, limits the throttle |
-| `shifthelp` | `0x66DE90` | 521 | `0x37B08` | pulls the clutch into and out of neutral, lifts the throttle for a shift (`0x1cec90`). Always on with `autoshift` |
-| `autoclutch` | `0x66DE94` | 520 | `0x37AFC` | clutch pulled below `MinRPM`, released above `MaxRPM` |
+| `brakehelp` | `0x66DE84` | 517 | `0x37B30` | above 8 m/s, keeps the wheels from locking, see below |
+| `tractionhelp` | `0x66DE88` | 518 | `0x37B44` | above 8 m/s, keeps the rear wheels from spinning, see below |
+| `shifthelp` | `0x66DE90` | 521 | `0x37B08` | out of neutral: pulls the clutch, then shifts, then releases it. Every other shift, also into neutral: lifts the throttle to `LiftThrottle` first (`0x1cec90`; both observed). So the shift comes later, by `DeClutchTime` (stock 0.15 s) or `LiftTime` (0.1 s). Always on with `autoshift` |
+| `autoclutch` | `0x66DE94` | 520 | `0x37AFC` | clutch pulled below `MinRPM`, released above `MaxRPM`. Does nothing without a gearbox |
 | `autoidle` | `0x66DE98` | 522 | `0x37AEC` | see above |
-| `autotyreschange` | `0x66DE9C` | 523 | `0x37B4C` | not looked into |
+| `autotyreschange` | `0x66DE9C` | 523 | `0x37B4C` | when the kart leaves the pit (482), clears three values per fitted tyre, unless `0x37AE8` is set (`0x1db110`; inferred: the tyres' wear) |
 | `autobrake` | `0x66DEA0` | | | see above |
 
-Auto clutch and auto idle are forced on while a race waits for its start. The figures come from the kart's `.cfg`: `AutoIdle/MinRPM`, `/MaxRPM`, `/Throttle` (`0x37AF0`–`0x37AF8`), `AutoClutch/MinRPM`, `/MaxRPM` (`0x37B00`, `0x37B04`), `ShiftHelp/DeClutchTime`, `/ReClutchTime`, `/LiftTime`, `/LiftThrottle` (`0x37B0C`–`0x37B18`).
+Auto clutch and auto idle are forced on in the first state of a race session (`256`, see [plugin-data.md](plugin-data.md)).
+
+**`no_aids`.** While `0x67BA38` isn't `0`, the game doesn't send 516–518 and 521, so the kart keeps these four aids off. It is the session's rule "no aids": the page with the session's rules shows it as "Aids: off" (`0xc24b0`). `no_aids` under `[settings]`, which `0x37dd0` reads, sets it (inferred). Auto clutch, auto idle and `autobrake` still work. The probe's test session has it at `0`.
+
+**Brake help** (`0x1d6e00`). It compares the mean slip of the rear wheels (if one brake works on all four wheels, of the pair that slips more) with the slip at which the tyre brakes best (`0x26DC8` for a rear wheel, set when the kart is placed; `-0.132` on the KZ1). Up to 70 % of that slip the limit is `1`; from there it falls to `0` at 100 %. The limit moves by at most 6 per second and is at `0x37B3C`; `0x37B40` holds the one for a separate front brake. The applied brake is at most the limit. Observed: at full brake from 20 m/s the brake pulsed between 0.6 and 1, and below 8 m/s the wheels locked.
+
+**Traction help.** The rear wheels' slip is compared with the slip at which the tyre drives best: up to 80 % of it the throttle is free, at 120 % it is `0`, at once instead of step by step.
+
+The figures come from the kart's `.cfg`: `AutoIdle/MinRPM`, `/MaxRPM`, `/Throttle` (`0x37AF0`–`0x37AF8`), `AutoClutch/MinRPM`, `/MaxRPM` (`0x37B00`, `0x37B04`), `ShiftHelp/DeClutchTime`, `/ReClutchTime`, `/LiftTime`, `/LiftThrottle` (`0x37B0C`–`0x37B18`).
 
 ### Other control calls
 
 | Id | Function | Arguments | Effect |
 | -- | -------- | --------- | ------ |
-| 501 | `0x1ddfd0` | handle, `1`/`-1`/`0` | a held shift: waits for the load to drop, see [Gearbox](#gearbox). Used instead of 499/500 with `gearbox_preload = 1` in `[input]` (global `0x66DB98`) |
+| 501 | `0x1ddfd0` | handle, `1`/`-1`/`0` | a held shift: waits for the load to drop, see [Gearbox](#gearbox). One try per press: after a failed try, or a shift that worked, release first (observed). Used instead of 499/500 with `gearbox_preload = 1` in `[input]` (global `0x66DB98`) |
 | 502 | `0x1dde40` | handle, float | brake bias, 0–1 (`0x23A0C`) |
 | 503 | `0x1ddea0` | handle, float | radiator cover, limited to its range (`0x23D7C`; observed) |
 | 504 | `0x1ddf20` | handle, float | moves a movable wing (`0x24A28`), only for a chassis with `Wing/Movable` |
 | 505 | `0x1de000` | handle, int, float | rocks the standing kart by hand, below 0.5 m/s and 0.1 throttle |
-| 506 | `0x1de050` | handle, int | push start: begins below 0.5 m/s with the motor off, ends above 6 m/s |
-| 507 | `0x1de080` | handle, int | starter: `1` turn, `-1` stop the motor, `0` |
-| 509 | `0x1de0e0` | handle, int | hand over the air box (richer), only with `airchoking` in the kart's `.cfg` |
-| 510 | `0x1de110` | handle, int | hand on the radiator |
+| 506 | `0x1de050` | handle, int | push start: begins below 0.5 m/s with the motor off, ends above 6 m/s (observed on the `c_f100`, whose motor ran from 1,600 RPM on, at about 2.7 m/s) |
+| 507 | `0x1de080` | handle, int | starter: `1` turn, `-1` stop the motor, `0`. Ignored by a motor without a starter |
+| 509 | `0x1de0e0` | handle, int | [hand over the air box](#hand-over-the-air-box), only with `airchoking` in the kart's `.cfg` |
+| 510 | `0x1de110` | handle, int | hand on the radiator: covers it fully (observed: `0x24DB4` becomes `1`) |
 
-508 is tucking, see [engine-calls.md](engine-calls.md#tucking).
+511 is not a drivetrain control (inferred from the inputs behind it: the driver's gestures and head). 508 is tucking, see [engine-calls.md](engine-calls.md#tucking).
 
 ## The motor step
 
@@ -245,23 +257,27 @@ Auto clutch and auto idle are forced on while a race waits for its start. The fi
 1. **Limiter.** If `n` is at or above a limiter, throttle is `0` for this step. So at the limiter, steps with full torque and steps with full engine brake alternate, and the speed stays within about 1 rps.
 2. **Idle screw.** Throttle is at least `0x23C6C`. This comes after the limiter.
 3. **Mixture**, not for electric motors:
-   - air `= IntakeScale × ω × throttle × (air density / 1.225)`, at least 0.00001. A hand over the air box takes away up to 90 %.
-   - fuel `= carburettor × IntakeScale × ω × throttle`, up to 5 times as much with the hand.
+   - air `= IntakeScale × ω × throttle × (air density / 1.225)`, at least 0.00001. A hand over the air box takes away 90 %.
+   - fuel `= carburettor × IntakeScale × ω × throttle`, 5 times as much with the hand.
    - mixture `m = fuel / air` (plus fuel left from earlier steps); `r = RefCarburation`.
    - Too lean (`m < r`): throttle `× (1 − cos(π m / r)) / 2`. Too rich: throttle `× exp(−(m − r)² / (2 (r/4)²))`.
 4. **Fuel** falls by `FuelRatio × fuel × dt`. With none left, throttle is `0`. An electric motor uses its battery: `ω × torque × throttle / 1000` kW.
-5. **Stall.** Below `Stall/RPM` the motor counts as off, and both curves become `−n × Stall/Torque`: throttle has no effect. Above it, the motor runs. Nothing else decides this, which is why writing `0x23BE0` starts it.
+5. **Stall.** Below `Stall/RPM` a fuel motor counts as off, and both curves become `−n × Stall/Torque`: throttle has no effect. An electric motor keeps its torque curve, so it pulls from standing (observed: 45.8 Nm at `0` rps). Above it, the motor runs. Nothing else decides this, which is why writing `0x23BE0` starts it.
 6. **Temperature.** Both curves are multiplied by `exp(−(T − Topt)² / (2 s²))`, with `s = 0.5 Topt` when hotter and `0.8 Topt` when colder. With `Topt = 50`, a motor at 100 °C has 13.5 % of its torque.
 7. **Torque** `= brake + (torque − brake) × throttle`, plus the starter. The brake curve is multiplied by `air density / 1.225`.
 8. **Clutch**, then `n += (torque − load) × dt / inertia / 2π`.
 
-**Clutch.** A centrifugal clutch closes linearly between its two speeds. A hand clutch is closed by `(1 − clutch) ^ Mapping`, with `DeadZone` cut off at the bottom. It carries the torque that would make both sides equally fast within one step, at most `MaxTorque`, times how far it is closed. The motor feels this divided by `ratio`.
+**Clutch.** A centrifugal clutch closes linearly between its two speeds. A hand clutch is closed by `((1 − clutch) ^ Mapping − DeadZone) / (1 − DeadZone)`, at least `0` (observed on the KZ1: `0.558`, `0.242` and `0.081` for a clutch of `0.25`, `0.5` and `0.7`). It carries the torque that would make both sides equally fast within one step, at most `MaxTorque`, times how far it is closed. The motor feels this divided by `ratio`.
 
-**No clutch** (F100, electric): motor and axle turn together; the motor stands when the kart does.
+**No clutch** (F100, electric): motor and axle turn together; the motor stands when the kart does. An F100 starts as soon as the kart is fast enough to turn it above `Stall/RPM`.
 
-**Starter.** `Starter/torque` is added while 507 is `1` and the speed is below `Starter/maxRPM`. `-1` turns the motor off and keeps it off until `1` is sent (`0x23DE0`).
+**Starter.** `Starter/torque` is added while 507 is `1` and the speed is below `Starter/maxRPM`. `-1` turns the motor off and keeps it off until `1` is sent (`0x23DE0`). All of this only with a starter; without one, `0x23DE0` keeps what a script writes.
 
 **World values** come through the pointer at `+0x8` of the vehicle: air temperature `+0x339C` (°C), air density `+0x33A4` (kg/m³), wind `+0x33A8` (three `float`).
+
+### Hand over the air box
+
+The hand (509) is all or nothing. The mixture becomes about 50 times richer, so the motor gives no torque at once. A running motor burns at most 2.5 times the ideal amount per step; the rest piles up at `0x23CE8` and floods the motor after the hand is gone, for longer the slower the motor turns. Observed on the KF1 at 200 rps and full throttle: after 0.7 s with the hand the motor had fallen to 37 rps, then stalled with the throttle still open. 481 and 482 set `0x23CE8` to `0`; a script can too (not tried).
 
 ### Temperatures
 
@@ -284,7 +300,7 @@ Damage grows in every step, by engine speed only:
 - damage `+= x / (1 − x) × 0.005 × dt`, in percent.
 - Above 100 the motor is broken: it stops and drags with `BrokenTorque`.
 
-A closed throttle has a mixture of almost `0`, so **high revs without throttle wear the motor most**. KF1 at 16,000 RPM: 0.02 % per second at full throttle, 0.13 % per second with the throttle closed. That includes the steps the limiter cuts. At `BreakingRPM` and above, the motor breaks in about 0.2 s.
+A closed throttle has a mixture of almost `0`, so **high revs without throttle wear the motor most**. KF1 at 16,000 RPM: 0.02 % per second at full throttle, 0.13 % per second with the throttle closed. That includes the steps the limiter cuts. Where `x` reaches its cap, damage grows by 500 % per second, so the motor breaks in 0.2 s: at full throttle from `BreakingRPM` on, **with the throttle closed already from 83 % of it**, 16,600 RPM on the KF1 (observed with the throttle closed, see [Damage by speed](#damage-by-speed)).
 
 **Gears** have a damage value too, and break at `1.0`. No code found raises it: it stayed `0` through at least five failed shifts (observed). A script can write `0x241B8`.
 
@@ -306,16 +322,20 @@ The order is 1–N–2, and neutral is only found when almost standing. Requests
 
 | Phase (`0x24268`) | What happens |
 | ----------------- | ------------ |
-| `2` out of gear | For `DisengageTime`, averages the torque on the gears. Above `DisengageMaxTorque` the shift **fails**: the old gear stays |
+| `2` out of gear | For `DisengageTime`, averages the load on the gears (`0x1cf060`, below). Above `DisengageMaxTorque` the shift **fails**: the old gear stays |
 | `32` waiting | only with 501: waits, as long as it is held, until the torque is low enough, then phase 2 |
 | `4` moving | `UpShiftTime` or `DownShiftTime`, no gear engaged. Leaving neutral starts here |
 | `8` into gear | For `EngageTime`, averages the difference in speed (rad/s). Above `EngageMaxSpeedDiff` the shift counts as failed, but **the gear engages** |
 
 Results in `0x242FC`: `1` shifted up, `2` shifted down, `3` failed.
 
-So a clutch is not needed to change gear, but the load must be off: pull the clutch, lift the throttle, or shift where the motor makes little torque. A KZ1 shift takes 0.08 s.
+A shift that ends in neutral ends after phase 4 and leaves no result.
 
-`0x24308`, `0x2430C`, `0x24310` hold the smallest and largest torque and the count of phase 2; `0x24318`, `0x2431C`, `0x24320` the same for the speed difference of phase 8.
+**Load.** The clutch's torque, plus what the tyres and the brake put on the rear axle, both seen from the output wheel (in gears 5 and 6 from the input wheel). The two pull against each other, so the load is what is left to speed the axle up: high while the kart accelerates hard, small near a gear's top speed. Observed on the KZ1 in second gear at full throttle: it fell below 7 Nm at 18.4 m/s, while the clutch still carried 42 Nm. The load has a sign, and only a positive one can fail a shift: braking with the motor does not.
+
+So a clutch is not needed to change gear: pull it, lift the throttle, or wait until the kart hardly accelerates. A KZ1 shift takes 0.08 s.
+
+`0x24308`, `0x2430C`, `0x24310` hold the smallest and largest load and the count of phase 2; `0x24318`, `0x2431C`, `0x24320` the same for the speed difference of phase 8.
 
 ### From gearbox to axle
 
@@ -334,9 +354,9 @@ Driving out of the pit sends 482 (observed), so each run starts with a fresh, wa
 
 | Id | Function | Effect |
 | -- | -------- | ------ |
-| 489 | `0x1db790` | `(handle, out)`: **reads** the settings of the vehicle into an `int` array (`0x1db580`; observed) |
-| 487 | `0x1dc2e0` | `(handle, in)`: **writes** such an array to the vehicle (`0x1dc0b0`) |
-| 488 | `0x1dc3d0` | the same, and applies fuel and tyres at once |
+| 489 | `0x1db790` | `(handle, out)`: **reads** the settings of the vehicle into an `int` array (`0x1db580`; observed). The kart slot keeps a copy at `+0x9BF8`, made anew every frame (`0x28ef0`; observed) |
+| 487 | `0x1dc2e0` | `(handle, in)`: **writes** such an array to the vehicle (`0x1dc0b0`; observed for the fuel setting) |
+| 488 | `0x1dc3d0` | the same, and applies fuel, tyres and some settings of the front wheels at once (observed for fuel: setting `3` gave `4`) |
 
 | Index | Setting |
 | ----- | ------- |
@@ -346,7 +366,7 @@ Driving out of the pit sends 482 (observed), so each run starts with a fresh, wa
 | 24, 25 | front and rear sprocket |
 | 47, 48, 49 | idle, carburettor, radiator |
 
-The array has at least 51 entries. Idle, carburettor, radiator, sprockets and ratios take effect with the next 481 or 482 (observed for idle and carburettor by writing the vehicle's setting).
+The array has 51 entries. Idle, carburettor, radiator, sprockets and ratios take effect with the next 481 or 482 (observed for idle and carburettor by writing the vehicle's setting).
 
 Engine call 490, `(handle, 0, out)`, copies what can be set. Fields on this topic, checked against the KZ1's files at runtime:
 
@@ -369,7 +389,7 @@ Engine call 490, `(handle, 0, out)`, copies what can be set. Fields on this topi
 
 ## Telemetry struct (512)
 
-`(handle, out, reader)`, `0x1de480`. The kart slot keeps a copy of the whole struct at `+0x85A4` (`0x28ef0`). Fields on this topic; the others are in [engine-calls.md](engine-calls.md#the-512-struct). Names of the damage, temperature and mixture fields are confirmed by the game's own debug display (`0x121100`).
+`(handle, out, reader)`, `0x1de480`. The kart slot keeps a copy of the whole struct at `+0x85A4` (`0x28ef0`). Fields on this topic; the others are in [engine-calls.md](engine-calls.md#the-512-struct). The game's own debug display (`0x121100`) names the damage and temperature fields.
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
@@ -389,16 +409,16 @@ Engine call 490, `(handle, 0, out)`, copies what can be set. Fields on this topi
 | `0xD8`, `0xDC` | `float` | radiator cover, and its maximum |
 | `0xE0` | `int` | starter state |
 | `0x47C`, `0x480` | `float` | rear axle, rad/s and angle in degrees |
-| `0x148C`, `0x1490` | `float` | motor damage in percent, mixture |
+| `0x148C`, `0x1490` | `float` | motor damage in percent; `0x23CEC`, an amount of fuel. The debug display calls it "Engine Mix", but it is not the ratio in `0x23CD4` (observed: `11.58` at a mixture of `0.0588`) |
 | `0x1494` … | `float` | damage per gear |
-| `0x14BC`, `0x14C0`, `0x14C4` | `int`, `float` | gears taken out: count, smallest and largest torque |
+| `0x14BC`, `0x14C0`, `0x14C4` | `int`, `float` | gears taken out: count, smallest and largest load |
 | `0x14C8`, `0x14CC`, `0x14D0` | `int`, `float` | gears put in: count, smallest and largest speed difference |
 
 **Reader.** Readers `0`, `1` and `2` each have their own averages and shift result, cleared when that reader calls. The game uses them (`0`/`1` for the kart slots, `2` for telemetry), so a script that calls with one of them takes values away from the game. With `3`, nothing is cleared; `0x00`, `0x60` and `0xBC` then stay `0`.
 
 ## Runtime check (2026-12-22, `release14`)
 
-With the probe on the test track, karts `c_kf1` (motor `m_kf1`) and `b_kz1` (motor `i_kz1`), 20 °C. Fields were read every frame or once, changed with the probe's `poke`, and controls sent by overriding 494–498. The game was minimized.
+With the probe on the test track, karts `c_kf1` (motor `m_kf1`), `b_kz1` (motor `i_kz1`), `c_f100` and `r_ekart`, 20 °C. Fields were read every frame or once, changed with the probe's `poke`, and controls sent by overriding 494–498. The game was minimized.
 
 **Fields.** Every parameter read back had the value of the stock files, RPM divided by 60. Read back were nearly all of the KF1's `engine` fields, both curves, the front sprockets, the KZ1's gearbox times, limits, ratios and shift speeds, and the aids' figures.
 
@@ -410,6 +430,16 @@ The clutch was set to `0` Nm, then throttle `1` for 1.8 s and `0` for the rest. 
 - Damage: the model gives 0.209 % for this time and 0.009 % for the 14 s of idling around it, together 0.217 %. The game gained 0.217 %.
 - Throttle `1` arrived as `1` within the next frame, `0` as `0`. Below 40 rps the applied throttle then rose by itself and settled at `0.2153` and 35.69 rps, exactly on the auto idle line.
 - Brake `0`, `0.7` and throttle `0.6` arrived unchanged in the next frame.
+
+### Damage by speed
+
+The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood still, and the limiter out of the way. The damage was set to `0` first.
+
+| Speed, throttle | Expected | Damage gained |
+| --------------- | -------- | ------------- |
+| 290 rps, `1` | 0.0335 % per second | 0.0387 % in 1.16 s |
+| 275 rps, `0` | 0.826 % per second | 0.626 % in 0.76 s |
+| 280 rps, `0` | 500 % per second | 432 % in 0.86 s, broken |
 
 ### Changes while driving
 
@@ -427,6 +457,7 @@ The clutch was set to `0` Nm, then throttle `1` for 1.8 s and `0` for the rest. 
 | Torque curve point at 150.7 rps set to 60 Nm | torque at 123 and 206 rps as the changed curve gives, within 2 % |
 | Starter state `-1`; then speed `60` | motor stops both times |
 | Damage `99.99`, then full throttle | broken and standing when read 2.5 s later, damage just above `100` |
+| Broken motor: `0x23DC8` and `0x23DD0` to `0`, speed `60`, throttle `1` | runs again |
 | Pit and out again | game sent 482; damage `0`, fuel and temperatures reset, `MaxTorque` still changed |
 
 **Starter.** The starter's input binding was bent to give `1`, with auto idle off and the motor at `0` rps. By the next sampled frame the motor ran, and the starter held it at 35 rps, its maximum. After release with throttle `0.2` it kept running.
@@ -436,13 +467,17 @@ The clutch was set to `0` Nm, then throttle `1` for 1.8 s and `0` for the rest. 
 **Gearbox** (KZ1, automatic shifting, shift help and auto clutch off):
 
 - Standing: up from 1 gave neutral, up again 2, down neutral, down 1, down again 1.
-- Upshifts at full throttle and closed clutch: average torque 20.3, 8.7, 11.9, 8.1 and 8.4 Nm failed with result `3` and kept the gear; 2.6, 4.9, 4.0 and 4.3 Nm worked with result `1`. The limit is 7.
+- Upshifts at full throttle and closed clutch: average load 20.3, 8.7, 11.9, 8.1 and 8.4 Nm failed with result `3` and kept the gear; 2.6, 4.9, 4.0 and 4.3 Nm worked with result `1`. The limit is 7.
 - The kart then went on accelerating in the old gear; a later try near the top of the engine speed worked.
 - Phases went 2, 4, 8 with nine steps averaged in 2 and in 8.
 - Reader 1's result was gone one frame later: the game had read it.
+- A held shift (501) waited in phase 32 until the load was below 7 Nm, then failed in phase 2 with an average of 7.05 Nm. Still held for 2.8 s, also with the throttle closed, it did not try again.
+- A held shift up from 1 at a standstill went to neutral and stopped there.
 - With automatic shifting, neutral went to first when the motor passed 200 rps.
 
-**Not covered:** the hand clutch's shape, 501, 505, 506, 509, 510, brake help and traction help at runtime; clutchless and electric motors; motors without water cooling; a speed difference above `EngageMaxSpeedDiff`; 487 and 488; online play.
+**Other controls.** The inputs behind 501, 506, 509 and 510 were bent like the starter's, and the fields they set followed.
+
+**Not covered:** 505, traction help and `no_aids` at runtime; air-cooled fuel motors; a speed difference above `EngageMaxSpeedDiff`; the other settings of 487 and 488; online play.
 
 ## Unknowns
 
@@ -450,6 +485,3 @@ The clutch was set to `0` Nm, then throttle `1` for 1.8 s and `0` for the rest. 
 - Whether anything raises gear damage. No writer was found besides the reset.
 - Whether damage, temperatures or a changed parameter reach other players online, or are checked there.
 - How a changed limiter, curve or temperature sounds: only a person can hear it.
-- What `0x67BA38` is for. While it isn't `0`, the game doesn't send 516–518 and 521. No code writes it directly; it was `0`.
-- How brake help and traction help work out their limits (`0x37B3C`, `0x37B40`).
-- 511, and what 523 (`autotyreschange`) changes.
