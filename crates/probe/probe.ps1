@@ -25,6 +25,7 @@ crates\probe\probe.ps1 stop -Name b
 start   Builds and installs the probe, starts a test session and waits for the pit.
         -Kart and -Track pick the kart and the track. -Minimized keeps the window out
         of the way and leaves the focus where it is; screenshots are black then.
+        -Settings sets what docs\research\launch.md lists under [settings], such as temperature=30.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
 stop    Closes the game, and removes the probe with the last one.
 track   Builds the test track with Blender and installs it into the game's mods folder, as three
@@ -33,8 +34,8 @@ track   Builds the test track with Blender and installs it into the game's mods 
 lap     Drives around krptest for -Seconds at -Speed (m/s), once the kart is on track. Needs Python.
 
 -Name runs several games at once. Each has a folder (krpprobe-<name>) and a profile
-(krptest-<name>) of its own; without it they are krpprobe and krptest. Start the games one after
-the other. They share the installed probe, so changing it means stopping them all.
+(krptest-<name>) of its own; without it they are krpprobe and krptest. Starts and stops wait for
+each other. The games share the installed probe, so changing it means stopping them all.
 #>
 param(
     [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'send', 'stop', 'track', 'lap')][string]$Action,
@@ -43,6 +44,7 @@ param(
     [string]$Kart = 'c_kf1',
     [string]$Track = 'essay',
     [switch]$Minimized,
+    [string[]]$Settings = @(),
     [int]$Seconds = 75,
     [int]$Speed = 11
 )
@@ -149,63 +151,73 @@ function Remove-Probe {
     if (-not (Test-AnyGame)) { Remove-Item $plugin -ErrorAction SilentlyContinue }
 }
 
-switch ($Action) {
-    'start' {
-        if (Get-Game) { throw 'This game is already running. Use -Name to start another one.' }
-        $root = Resolve-Path "$PSScriptRoot\..\.."
-        cargo build --release --quiet --manifest-path "$root\Cargo.toml" -p krp-script-hook-probe
-        if ($LASTEXITCODE) { throw 'The build failed.' }
-        New-TestProfile
-        New-Item -ItemType Directory -Force $folder | Out-Null
-        Remove-Item $log, $position, "$folder\commands.txt" -ErrorAction SilentlyContinue
-        Install-Probe "$root\target\release\krp_script_hook_probe.dll"
-        Set-Content $parameters '[kart]', "kart_id=$Kart", '', '[track]', "track_id=$Track" -Encoding Ascii
-        Start-Steam
-        Start-Game
-        $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' -or -not (Get-Game) } 45
-        $inPit = $inPit -and (Get-Game)
-        Show-Log
-        if (-not $inPit) {
-            if (-not (Get-Game)) { Remove-Probe }
-            throw 'The game did not reach the pit. If it closed at once, check the kart and track ids.'
+# Two starts at once would both build and install the probe, and a stop could remove it in between
+$turn = New-Object Threading.Mutex $false, 'krpprobe'
+$waits = $Action -in 'start', 'stop'
+if ($waits) {
+    try { if (-not $turn.WaitOne(300000)) { throw 'Another start or stop did not finish.' } }
+    catch [Threading.AbandonedMutexException] { }
+}
+try {
+    switch ($Action) {
+        'start' {
+            if (Get-Game) { throw 'This game is already running. Use -Name to start another one.' }
+            $root = Resolve-Path "$PSScriptRoot\..\.."
+            cargo build --release --quiet --manifest-path "$root\Cargo.toml" -p krp-script-hook-probe
+            if ($LASTEXITCODE) { throw 'The build failed.' }
+            New-TestProfile
+            New-Item -ItemType Directory -Force $folder | Out-Null
+            Remove-Item $log, $position, "$folder\commands.txt" -ErrorAction SilentlyContinue
+            Install-Probe "$root\target\release\krp_script_hook_probe.dll"
+            Set-Content $parameters '[kart]', "kart_id=$Kart", '', '[track]', "track_id=$Track", '', '[settings]', $Settings -Encoding Ascii
+            Start-Steam
+            Start-Game
+            $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' -or -not (Get-Game) } 45
+            $inPit = $inPit -and (Get-Game)
+            Show-Log
+            if (-not $inPit) {
+                if (-not (Get-Game)) { Remove-Probe }
+                throw 'The game did not reach the pit. If it closed at once, check the kart and track ids.'
+            }
         }
-    }
-    'send' {
-        if (-not (Get-Game)) { throw 'The game is not running.' }
-        $done = @((Read-Log) -match ' DONE$').Count
-        # Renamed into place, so the probe never reads half a file
-        [IO.File]::WriteAllLines("$folder\commands.tmp", $Commands)
-        Move-Item "$folder\commands.tmp" "$folder\commands.txt" -Force
-        $answered = Wait-Until { @((Read-Log) -match ' DONE$').Count -gt $done -or -not (Get-Game) } 15
-        Show-Log
-        if (-not $answered) { throw 'The probe did not answer.' }
-    }
-    'track' {
-        $blender = Get-ChildItem "$env:ProgramFiles\Blender Foundation\*\blender.exe" |
-            Sort-Object { [version]($_.Directory.Name -replace '[^\d.]') } | Select-Object -Last 1
-        if (-not $blender) { throw 'Blender is not installed.' }
-        $out = "$(Resolve-Path "$PSScriptRoot\..\..")\target\track"
-        $output = & $blender.FullName --background --factory-startup --python-exit-code 1 --python "$PSScriptRoot\track\build_track.py" -- $out
-        if ($LASTEXITCODE) { $output; throw 'The track could not be built.' }
-        $tracks = "$userData\mods\tracks"
-        New-Item -ItemType Directory -Force $tracks | Out-Null
-        Get-ChildItem $out -Directory -Filter 'krptest*' | ForEach-Object {
-            Copy-Item $_.FullName $tracks -Recurse -Force
-            "$tracks\$($_.Name)"
+        'send' {
+            if (-not (Get-Game)) { throw 'The game is not running.' }
+            $done = @((Read-Log) -match ' DONE$').Count
+            # Renamed into place, so the probe never reads half a file
+            [IO.File]::WriteAllLines("$folder\commands.tmp", $Commands)
+            Move-Item "$folder\commands.tmp" "$folder\commands.txt" -Force
+            $answered = Wait-Until { @((Read-Log) -match ' DONE$').Count -gt $done -or -not (Get-Game) } 15
+            Show-Log
+            if (-not $answered) { throw 'The probe did not answer.' }
         }
-    }
-    'lap' {
-        if (-not (Get-Game)) { throw 'The game is not running.' }
-        python "$PSScriptRoot\track\pilot.py" $folder $Seconds $Speed
-        if ($LASTEXITCODE) { throw 'The driver failed.' }
-    }
-    'stop' {
-        $process = Get-Game
-        if ($process) {
-            $process.CloseMainWindow() | Out-Null
-            if (-not $process.WaitForExit(15000)) { throw 'The game did not close.' }
+        'track' {
+            $blender = Get-ChildItem "$env:ProgramFiles\Blender Foundation\*\blender.exe" |
+                Sort-Object { [version]($_.Directory.Name -replace '[^\d.]') } | Select-Object -Last 1
+            if (-not $blender) { throw 'Blender is not installed.' }
+            $out = "$(Resolve-Path "$PSScriptRoot\..\..")\target\track"
+            $output = & $blender.FullName --background --factory-startup --python-exit-code 1 --python "$PSScriptRoot\track\build_track.py" -- $out
+            if ($LASTEXITCODE) { $output; throw 'The track could not be built.' }
+            $tracks = "$userData\mods\tracks"
+            New-Item -ItemType Directory -Force $tracks | Out-Null
+            Get-ChildItem $out -Directory -Filter 'krptest*' | ForEach-Object {
+                Copy-Item $_.FullName $tracks -Recurse -Force
+                "$tracks\$($_.Name)"
+            }
         }
-        Show-Log
-        Remove-Probe
+        'lap' {
+            if (-not (Get-Game)) { throw 'The game is not running.' }
+            python "$PSScriptRoot\track\pilot.py" $folder $Seconds $Speed
+            if ($LASTEXITCODE) { throw 'The driver failed.' }
+        }
+        'stop' {
+            $process = Get-Game
+            if ($process) {
+                $process.CloseMainWindow() | Out-Null
+                if (-not $process.WaitForExit(15000)) { throw 'The game did not close.' }
+            }
+            Show-Log
+            Remove-Probe
+        }
     }
 }
+finally { if ($waits) { $turn.ReleaseMutex() } }

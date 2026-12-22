@@ -1,4 +1,6 @@
-//! The commands the probe takes, one per line.
+//! The commands the probe takes, one per line. Quotes keep words with spaces together.
+
+use crate::memory::{Type, number};
 
 /// The controls the probe can override: engine calls 494–498 in their order, then 508.
 pub const CONTROLS: [&str; 6] = [
@@ -29,6 +31,86 @@ pub enum Command {
     Watch(u64),
     /// Override a control (index into [`CONTROLS`]), or hand it back with `None`.
     Control(usize, Option<f64>),
+    /// Log values: `peek <address> <type> [count]`. For addresses see [`crate::memory::address`],
+    /// for types [`Type::parse`].
+    Peek(String, Type, usize),
+    /// Write a value: `poke <address> <type> <value>`.
+    Poke(String, Vec<u8>),
+    /// Save raw memory into a file in the probe's folder: `dump <address> <size> <file>`.
+    Dump(String, usize, String),
+    /// Log values again and again: `sample <ms> <address> <type> [count]`, `0` ms for every
+    /// frame. Several can run; `sample off` stops them all.
+    Sample(Option<(u64, String, Type, usize)>),
+    /// Make an engine call and log its result: `engine <id> [argument]…`, see [`Argument`]. Wrong
+    /// arguments crash the game: many calls write their result through a pointer.
+    Engine(i32, Vec<Argument>),
+    /// Call a function and log its result: `call <address> [argument]…`.
+    Call(String, Vec<Argument>),
+    /// Log the next calls of an engine call with their arguments, as the game sent them before
+    /// any override: `trace <id> <count>`.
+    Trace(usize, u32),
+    /// Log how often each engine call came since the last time.
+    Counts,
+    /// Log the data of a plugin callback, by name, or of `all` but the ones sent every frame.
+    /// `off` stops.
+    Callbacks(String),
+}
+
+/// An argument for a call. The callee gets it both as an integer and as a float register.
+#[derive(Debug, PartialEq)]
+pub enum Argument {
+    /// `5`, `i:0x10`: an integer. `f:1.5`: a `double`, which is what engine calls take.
+    /// `f32:1.5`: a `float`, for functions.
+    Value(u64),
+    /// `s:text`
+    Text(String),
+    /// `p:<address>`
+    Address(String),
+    /// `out:64`: a zeroed buffer of that size, logged after the call.
+    Out(usize),
+}
+
+impl Argument {
+    fn parse(text: &str) -> Option<Self> {
+        let Some((kind, value)) = text.split_once(':') else {
+            return Some(Self::Value(number(text)? as u64));
+        };
+        Some(match kind {
+            "i" => Self::Value(number(value)? as u64),
+            "f" => Self::Value(value.parse::<f64>().ok()?.to_bits()),
+            "f32" => Self::Value(value.parse::<f32>().ok()?.to_bits().into()),
+            "s" => Self::Text(value.to_owned()),
+            "p" => Self::Address(value.to_owned()),
+            "out" => Self::Out(size(value)?),
+            _ => return None,
+        })
+    }
+}
+
+/// More than any struct in the game; keeps a typo from filling the memory.
+const MAX_SIZE: usize = 0x100_0000;
+
+fn size(text: &str) -> Option<usize> {
+    let size = usize::try_from(number(text)?).ok()?;
+    (1..=MAX_SIZE).contains(&size).then_some(size)
+}
+
+fn words(line: &str) -> Option<Vec<String>> {
+    let mut words = vec![];
+    let mut word = None::<String>;
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            ' ' if !quoted => words.extend(word.take()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    (!quoted).then_some(words)
 }
 
 impl Command {
@@ -56,8 +138,45 @@ impl Command {
             ("state", "") => Some(Self::State),
             ("shot", folder) if !folder.is_empty() => Some(Self::Shot(folder.to_owned())),
             ("watch", ms) => ms.parse().ok().map(Self::Watch),
-            _ => None,
+            _ => Self::parse_words(line),
         }
+    }
+
+    fn parse_words(line: &str) -> Option<Self> {
+        let words = words(line)?;
+        let words: Vec<_> = words.iter().map(String::as_str).collect();
+        let arguments = |words: &[&str]| -> Option<Vec<_>> {
+            words.iter().map(|word| Argument::parse(word)).collect()
+        };
+        let count = |rest: &[&str]| match rest {
+            [] => Some(1),
+            [count] => size(count),
+            _ => None,
+        };
+        Some(match words[..] {
+            ["peek", address, kind, ref rest @ ..] => {
+                Self::Peek(address.to_owned(), Type::parse(kind)?, count(rest)?)
+            }
+            ["poke", address, kind, value] => {
+                Self::Poke(address.to_owned(), Type::parse(kind)?.encode(value)?)
+            }
+            ["dump", address, bytes, file] if !file.contains(['/', '\\', ':']) => {
+                Self::Dump(address.to_owned(), size(bytes)?, file.to_owned())
+            }
+            ["sample", "off"] => Self::Sample(None),
+            ["sample", ms, address, kind, ref rest @ ..] => Self::Sample(Some((
+                ms.parse().ok()?,
+                address.to_owned(),
+                Type::parse(kind)?,
+                count(rest)?,
+            ))),
+            ["engine", id, ref rest @ ..] => Self::Engine(id.parse().ok()?, arguments(rest)?),
+            ["call", address, ref rest @ ..] => Self::Call(address.to_owned(), arguments(rest)?),
+            ["trace", id, count] => Self::Trace(id.parse().ok()?, count.parse().ok()?),
+            ["counts"] => Self::Counts,
+            ["callbacks", name] => Self::Callbacks(name.to_owned()),
+            _ => return None,
+        })
     }
 }
 
@@ -87,6 +206,31 @@ mod tests {
     }
 
     #[test]
+    fn calls_take_arguments_of_every_kind() {
+        assert_eq!(
+            Command::parse(r#"engine 822 -1 f:0.5 "s:two words" p:kart+4 out:0x10"#),
+            Some(Command::Engine(
+                822,
+                vec![
+                    Argument::Value(u64::MAX),
+                    Argument::Value(0.5_f64.to_bits()),
+                    Argument::Text("two words".to_owned()),
+                    Argument::Address("kart+4".to_owned()),
+                    Argument::Out(16),
+                ]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_count_may_be_left_out() {
+        assert_eq!(
+            Command::parse("peek slot+4 i32"),
+            Some(Command::Peek("slot+4".to_owned(), Type::I32, 1))
+        );
+    }
+
+    #[test]
     fn malformed_commands_are_refused() {
         for line in [
             "",
@@ -97,6 +241,13 @@ mod tests {
             "shot",
             "watch",
             "start now",
+            "peek 0x10",
+            "peek 0x10 u128",
+            "peek 0x10 i32 0",
+            r"dump 0x10 4 ..\file",
+            "engine x",
+            "engine 5 x:1",
+            r#"engine 5 "s:open"#,
         ] {
             assert_eq!(Command::parse(line), None, "{line:?}");
         }

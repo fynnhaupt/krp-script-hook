@@ -38,6 +38,7 @@ Run from the root:
 | `cargo clippy --workspace --all-targets -- -D warnings` | Clippy, zero warnings allowed    |
 | `cargo audit`                                           | Check dependencies against RustSec |
 | `crates\probe\probe.ps1 start` / `send` / `stop`         | Run the game without a player; `-Name` runs several at once |
+| `crates\probe\probe.ps1 send 'peek kart+0x24D50 f32'` | Read, write, call and trace inside the running game; all commands in `crates/probe/src/command.rs` |
 | `crates\probe\probe.ps1 track` / `lap`                  | Build and install the test track, drive laps on it |
 
 For one crate, use `-p <crate>` instead of `--workspace`.

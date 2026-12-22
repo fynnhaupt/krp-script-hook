@@ -5,6 +5,8 @@ use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+use crate::memory::Origins;
+
 const DISPATCHER_POINTER: usize = 0x60BDB8;
 const DISPATCHER: usize = 0x16FD90;
 const SCREEN_NAMES: usize = 0x3E98E0;
@@ -12,6 +14,7 @@ const SCREEN_STACK: usize = 0x66E300;
 const SCREEN_DEPTH: usize = 0x5722D8;
 const LOCAL_SLOT: usize = 0x67AD10;
 const SLOTS: usize = 0x6F8540;
+const FIND_VEHICLE: usize = 0x1E90B0;
 
 const TESTING_PIT_CALLBACK: usize = 0x111BC0;
 const TRACK_PANEL_CALLBACK: usize = 0x11FCD0;
@@ -23,6 +26,9 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 pub static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 type Dispatch = unsafe extern "C" fn(c_int, ...) -> c_int;
+/// Variadic, because such a call puts each `double` into the integer register too. So it reaches
+/// functions that take integers, floats or both.
+type AnyFunction = unsafe extern "C" fn(f64, ...) -> i64;
 type PanelCallback = unsafe extern "C" fn(u32, c_int, i64, *const c_char) -> i64;
 
 unsafe extern "system" {
@@ -155,6 +161,50 @@ pub unsafe fn leave() {
 unsafe fn dispatcher() -> Dispatch {
     // SAFETY: `hook` stored the engine dispatcher's address, and this is its signature.
     unsafe { std::mem::transmute(ORIGINAL.load(Relaxed)) }
+}
+
+/// Where address expressions start from; see [`crate::memory::address`].
+///
+/// # Safety
+/// Must run on the main thread of the hooked game.
+pub unsafe fn origins() -> Origins {
+    let base = BASE.load(Relaxed);
+    // SAFETY: the kart slots are static data; the index is checked before use, and the lookup
+    // takes any handle.
+    unsafe {
+        let number: i32 = read(LOCAL_SLOT);
+        let slot = (1..=50)
+            .contains(&number)
+            .then(|| SLOTS + 0x9ED8 * (number as usize - 1));
+        let find: unsafe extern "C" fn(u32) -> usize = std::mem::transmute(base + FIND_VEHICLE);
+        Origins {
+            base,
+            kart: slot
+                .map(|slot| find(read(slot + 4)))
+                .filter(|kart| *kart != 0),
+            slot: slot.map(|slot| base + slot),
+        }
+    }
+}
+
+pub const MAX_ARGUMENTS: usize = 12;
+
+/// Calls any function with raw arguments and returns `rax`.
+///
+/// # Safety
+/// Must run on the main thread of the hooked game. The address must hold a function that takes
+/// these arguments.
+pub unsafe fn call(address: usize, arguments: &[u64]) -> i64 {
+    let mut all = [0.0; MAX_ARGUMENTS];
+    for (slot, argument) in all.iter_mut().zip(arguments) {
+        *slot = f64::from_bits(*argument);
+    }
+    let [a, b, c, d, e, f, g, h, i, j, k, l] = all;
+    // SAFETY: guaranteed by the caller. Arguments beyond the function's own are ignored.
+    unsafe {
+        let function: AnyFunction = std::mem::transmute(address);
+        function(a, b, c, d, e, f, g, h, i, j, k, l)
+    }
 }
 
 /// # Safety
