@@ -466,4 +466,4 @@ The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood s
 ## Unknowns
 
 - Whether a server checks damage, temperatures or a changed parameter. Engine damage does not [reach other players](two-drivers.md#what-the-other-player-sees) (observed).
-- How a changed limiter, curve or temperature sounds: only a person can hear it.
+- How natural a changed limiter, curve or temperature sounds. The pitch follows the engine speed, as [measured](game-sound.md#runtime-check-of-the-recorded-mix-2026-12-22-release14).

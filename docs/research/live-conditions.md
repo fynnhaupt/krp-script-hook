@@ -223,6 +223,8 @@ The engine sounds go on at normal pitch, because the engine's speed is a value o
 
 To lower the pitch, replace the pointer to `alSourcef` at `0x978258` and multiply the value when the second argument is `0x1003` (`AL_PITCH`). With factor 0.5 two sources went from 0.84 to 0.49 and from 0.65 to 0.38, and back to 0.98 and 0.75 afterwards (observed; the kart's speed changed a little meanwhile). A sound whose pitch the game never sends again keeps its old one.
 
+Measured in the [recorded mix](game-sound.md#record-the-mix), with a 1 kHz sample on the sources: the idling engine gave the same tones and level at scale 1, 0.5 and 0, so **at scale 0 it goes on as a steady tone**. Rolling at 11.1 m/s gave 912 Hz at scale 1 and 0.5. With pitch factor 0.5 both dropped to exactly half, at the same level. A second check with the [physics-only recipe](#recipe-scale-only-the-players-physics) gave the same idle tones at 1, 0.5 and 0.
+
 ## Runtime check (2026-12-22, `release14`)
 
 Method: a test DLL of our own, loaded into a game started by the probe, held the hooks and recipes above; the probe called it and read memory. Pictures were taken with the game's window at 1280 × 720 and compared by eye. A second DLL, written from this file alone, then repeated the switch, the crossfade, the light, the darker skies, the tyre change and both kinds of slow motion. It gave the same results, except for the crossfade: its steps above are the corrected ones. Braking, particles and the sound pitch were checked once only.
@@ -273,6 +275,6 @@ Not covered: race events, sessions with others, replays of a session with slow m
 
 ## Unknowns
 
-- How slow motion with and without lower pitch sounds, and how smooth it looks: needs a person.
+- How slow motion feels, with and without the lower pitch, and how smooth it looks: needs a person.
 - How a ghost or trainer looks with scaled time. The time a trainer is posed at follows the session clock: over steps of 5 to 6 s it moved on by 0.35, 3.25 and 5.1 s at scale 0, 0.5 and 1 (observed); the picture was not compared.
 - How the crossfade looks while driving, and with skies of different heights.

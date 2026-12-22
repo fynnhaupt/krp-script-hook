@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays and disassembly), the stock text files in the game's `.pkz` archives, and a [runtime check](#runtime-check). Statements are read from the code unless marked "observed" (seen in the running game) or "inferred".
+- Source: static analysis of an IDA Pro export (Hex-Rays and disassembly), the stock text files in the game's `.pkz` archives, and two runtime checks: of the [calls and values](#runtime-check) and of the [recorded mix](#runtime-check-of-the-recorded-mix-2026-12-22-release14). Statements are read from the code unless marked "observed" (seen in the running game) or "inferred".
 
 How the game uses sound: which files describe it, what plays when, how loud, and where a script can change it. How to play a sound of one's own with buffers and sources is in [engine-calls.md](engine-calls.md#sound-651686).
 
@@ -24,6 +24,8 @@ How the game uses sound: which files describe it, what plays when, how loud, and
 Rules that save time:
 
 - Make all calls on the main thread.
+- To check a sound without listening, let OpenAL Soft [write the mix to a file](#record-the-mix).
+- After `0x737f0` and `0x64380` (a [live swap](live-swaps.md#the-whole-look-0x737f0-and-0x64380)) the kart is **silent** until `0x74430` turns its sounds on again. Samples a script had replaced are the kart's own again (observed).
 - The game sends the gain and pitch of kart sounds **every frame**. Setting them once with 654 or 659 lasts one frame; change the value they are computed from, or the call.
 - UI sounds do not pass the engine dispatcher. See [UI sounds](#ui-sounds).
 - Keep source and buffer **handles**, not OpenAL names: when the display mode changes, the game rebuilds the OpenAL device, and only the handles survive (observed).
@@ -301,6 +303,8 @@ A track can define rooms with reverb in `tracks\<id>\<id>.env`, loaded with 679 
 
 The first box that contains the listener sets the reverb for all sources (`0x2eb1c0`), except those whose buffer has flag bit 1. Outside all boxes there is none.
 
+679 takes only the file name, 680 nothing: there is one set of rooms at a time. A script can load its own on any track (observed: with `DecayTime` 5, a 0.1 s tone had a tail that was still there after 2 s).
+
 ### UI sounds
 
 The engine's UI plays them itself (`0x25ada0`), not through the engine dispatcher. A `.mnu` file names them per control, as files in the `ui` folder: `sample1` when the mouse moves over it, `sample2` on a click. A new UI sound stops the previous one. The gain is (1 − `volume_attenuation`) × the UI volume at `0x96D764`. `volume_attenuation` is a key of `ui\ui.ui` (`0x96D760`, stock 0.65). Engine call 252 with `0.0` mutes them (observed).
@@ -488,9 +492,47 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, karts
 - **`.env`.** 679 loaded a file with one environment and two boxes: the effect existed, the defaults were as listed, the axes were half the size. Which reverb was in use could not be read from OpenAL.
 - **Ogg.** 681 opened a 4 s Vorbis file from an absolute path. After 684 with 0.5 and 682, 685 returned `1` and the OpenAL source had gain 0.0005. A second 681 returned `1`. About 6 s after the start, 685 returned `0`. 686 freed the voice.
 
-Not covered: anything audible (nobody listened), multiplayer and replays, a real gear change, slide or limiter cut while driving, `.ssc` and `.env` files loaded by a track, the `music` folder, and loose files in the game folder.
+Not covered: anything audible (measured later, see [below](#runtime-check-of-the-recorded-mix-2026-12-22-release14)), multiplayer and replays, a real gear change, slide or limiter cut while driving, `.ssc` and `.env` files loaded by a track, the `music` folder, and loose files in the game folder.
+
+## Record the mix
+
+OpenAL Soft can write what it would send to the sound card into a WAV file instead. Set these environment variables for the game's process only; no file of the game changes:
+
+| Variable | Value |
+| -------- | ----- |
+| `ALSOFT_DRIVERS` | `wave` |
+| `ALSOFT_CONF` | Path of a text file with `[general]` `channels = stereo`, `sample-type = float32`, `frequency = 48000`, `hrtf = false`, `output-limiter = false`, and `[wave]` `file = <path>.wav` |
+| `ALSOFT_LOGFILE`, `ALSOFT_LOGLEVEL` | Optional: a log, and `3` |
+
+The file grows in real time and can be read meanwhile. A change of the display mode starts it again from the beginning. With `output-limiter` off and floats, values above 1 are kept, so levels compare. To measure pitch, give a source a pure tone (666, 668, 658) and look for the peak.
+
+## Runtime check of the recorded mix (2026-12-22, `release14`)
+
+Method: a game started by the probe with the variables above, master volume 1 unless noted, `c_kf1` on the test track. Parts of about 1 s were measured: level as root mean square (RMS, left / right) and the strongest frequencies. A second check with scripts of its own, in new games, repeated all rows but the brakes; there the wind did not stand out from the test tones on the tyres. Compare levels only within a row: they depend on where the kart stands and which way the driver looks (the same idle gave 0.148 / 0.056 and 0.247 / 0.042). A sound to one side is in that channel only, so measure both. This shows what OpenAL puts out; nobody listened, and a sound card and speakers add their own.
+
+| Check | Measured |
+| ----- | -------- |
+| Master volume 1, 0.5, 0 | idle at 0.148 / 0.056, 0.069 / 0.026, exact silence |
+| Kart's volume 1, 0.5, 0 at throttle 1 | 0.240, 0.127, 0.000 left |
+| Own 1 kHz sample on all 10 engine sources, idle at 35.69 rps | peaks at 839.8 and 647.3 Hz, the pitches 0.8398 and 0.6473 calculated for the two layers. Nothing else was left of the engine |
+| Limiter (`0x23C20`) at 100, 150, 200 rps, clutch torque 0 | the engine stayed at that speed within 2 rps, and the strongest tone was 927, 1005 and 1203 Hz |
+| Motor, water and cylinder at 50 and 100 °C | from idle to 150 rps in 0.21 and 1.40 s, so a hot engine is heard as a slower run-up |
+| Own sound with buffer flags 0 to 3, a tone of 0.1 s, no reverb | same level, silent 50 ms after the end |
+| The same with an `.env` of one's own | flags 0 and 1: the same tail, 0.039 at 50 ms and 0.009 at 1 s. Flags 2 and 3: no tail of their own. After 680: none |
+| Place around the listener | in front both sides equal; 1 m to the side only that side; behind both equal, weaker than in front (0.029 against 0.042). 1, 2, 10, 50 m in front: 0.0420, 0.0210, 0.0042, 0.0008. With flag bit 0 always the same |
+| Source velocity 20 m/s away, towards | 1 kHz becomes 945 and 1062 Hz: the Doppler effect at about 343 m/s |
+| 40 loops of one's own, each with its own tone and a falling gain | exactly the 32 loudest are in the mix. When the first 20 stopped, the other 20 were |
+| Device rebuild (`0x3EF4C4` = 1) | a loop has the same level and frequency before and after; replaced engine samples stay replaced |
+| Tyres at 11 m/s, 1 kHz sample in the dry asphalt group, 3 kHz in the wet one | dry: only 1 kHz × 0.91. About 2 s after 337 with 1: only 3 kHz × 0.91. After 337 with 0: 1 kHz again |
+| Wind 0, 0.5, 1 at 11 m/s, with the tyres | 0.059, 0.075, 0.108 |
+| Brakes, 3 kHz sample, extra brake volume 1, 0.5, 0 | 0.122, 0.061, 0 |
+| A hit at 12.5 m/s on concrete, armco, wire fence | peaks 0.41, 0.40, 0.40, all to one side 0.69, 0.68, 0.67; with `0x6B0CFC` = 0 silence |
+| UI sound, 252 with 1, 0.5, 0 | peaks 0.147, 0.074, 0 |
+| Ogg file, 684 with 1 and 0.5 | 0.503 and 0.252; silence after 686 |
+
+Not covered: sounds of other players' karts over the network, real gear changes, a replay, and how pleasant or natural any of it is.
 
 ## Unknowns
 
-- How replaced or muted sounds, reverb and flag bit 1 sound to a player.
+- How natural replaced sounds, reverb and changed volumes seem to a player. Only the output was measured.
 - What the game uses the Theora part of 681 for.

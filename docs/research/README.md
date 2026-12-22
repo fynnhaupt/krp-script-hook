@@ -76,7 +76,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - Setting weather, results or race rules [on someone else's server](sessions.md#what-a-script-can-do-with-it): its state isn't in the player's process. A [weather change](live-conditions.md#what-a-script-can-do) would only change the own picture and physics (inferred).
 - Showing a spawned kart [to other players](two-drivers.md#what-the-other-player-sees). Changing the driven kart's [physics by swapping its look](live-swaps.md#what-a-script-can-do).
 - [Exporting video](replays.md#what-a-script-can-do), and [replacing shaders](rendering.md#what-a-script-can-do) with files (both read).
-- 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel (read). Strips and objects are the way there.
+- 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel, unless a script [binds the eyes' picture](rendering.md#own-opengl-in-both-eyes) (observed with a simulated headset). Strips and objects are the way there.
 
 **Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two and three drivers](two-drivers.md); open are [a real network](two-drivers.md#unknowns) and more karts. One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
 

@@ -234,5 +234,4 @@ Not covered: the list run from inside the `EventDeinit` callback itself.
 
 ## Unknowns
 
-- Only a person can check: whether a loop sounds the same after a mode change.
-- How many sources OpenAL plays at once on a given sound card.
+- How many sources OpenAL offers on other systems. Here it offered 255 and the game used its 32 (`max_sounds`); a loop had the same level and frequency before and after a device rebuild ([measured](game-sound.md#runtime-check-of-the-recorded-mix-2026-12-22-release14)).

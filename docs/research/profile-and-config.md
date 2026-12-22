@@ -418,9 +418,9 @@ Observed:
 - **What stayed.** After closing, `profile.ini` differed only in `showfps`. The player's `global.ini` and own profile were unchanged.
 - **records.ini.** It did not exist before the session was left from the pit, and held the lap afterwards.
 
-Not covered: how changed volumes sound (nobody listened), how the aids and input options feel, the remaining graphics keys, a profile change in a running game, races and the files they write.
+Not covered: how the aids and input options feel, the remaining graphics keys, a profile change in a running game, races and the files they write.
 
 ## Unknowns
 
-- What each volume and aid does while driving; a person has to hear or feel it.
+- How each aid feels while driving. The volumes scale the output as expected ([measured](game-sound.md#runtime-check-of-the-recorded-mix-2026-12-22-release14)).
 - How a `[display] setup` file looks in use: it needs several monitors.
