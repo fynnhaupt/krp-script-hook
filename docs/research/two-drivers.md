@@ -1,8 +1,8 @@
-# Two drivers in one session
+# Two and three drivers in one session
 
 - Game version: `release14` (string returned by `0x3be60`). Addresses are RVAs.
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: a [runtime check](#runtime-check-2026-12-22-release14) with two games and two drivers on the track. Statements were observed there unless marked "read" (in the code), "derived" (from several places in the code) or "inferred" (a guess).
+- Source: a [runtime check](#runtime-check-2026-12-22-release14) with two games and two drivers on the track, and [a second one](#second-runtime-check-three-drivers-2026-12-22-release14) with three. Statements were observed there unless marked "read" (in the code), "derived" (from several places in the code) or "inferred" (a guess).
 
 What a script sees of another player's kart, and what the other player sees of a script's changes. How client and server work is in [network.md](network.md), who decides what in [two-clients.md](two-clients.md#who-decides-what).
 
@@ -13,8 +13,8 @@ What a script sees of another player's kart, and what the other player sees of a
 | Find the other karts | Go through the [kart slots](network.md#karts-of-other-players): in use, and `0x858C` is `1`. The [player list](#player-list-and-slots) gives name and client id |
 | Read where another kart is | Its slot, or `RaceTrackPosition`, which has all karts in both games. No visible [delay](#how-exact-the-shown-pose-is) on one PC |
 | Read another kart's driving | Speed, inputs, engine speed, gear and wheels from its slot. `RaceVehicleData` comes for the own kart only, and [some fields stay `0`](#fields-of-a-remote-kart) |
-| Notice that a driver left | Watch `0x8590` in the slot. **`RaceRemoveEntry` does not come at once for a driver who has done a lap**, only when a new session starts, if at all ([leaving](#when-the-other-driver-leaves)) |
-| Notice a kart-to-kart contact | [Hit records](#contact-between-two-karts) of world 1, in both games |
+| Notice that a driver left | Watch `0x8590` in the slot. It also tells of a driver who was [dropped](#when-a-driver-is-dropped). **`RaceRemoveEntry` does not come at once for a driver who has done a lap**, only when a new session starts, if at all ([leaving](#when-the-other-driver-leaves)) |
+| Notice a kart-to-kart contact | [Hit records](#contact-between-two-karts) of world 1, in every game, also [between two others](#contact-between-two-others) |
 | Chat | Engine call 822, public or private, reaches the [other client](#chat) |
 | Change what others see | See the [table](#what-the-other-player-sees) |
 
@@ -35,6 +35,15 @@ What a script sees of another player's kart, and what the other player sees of a
 
 - The ids of kart, bodywork and paint of the other driver are filled in.
 - The guest's wished race number was taken, so the server gave him a random one.
+- **With three drivers** each game had two entries in the list, and slots 1 to 3: its own kart first, then the others in the order of their client ids. The same driver was slot 2 in one game and slot 3 in another.
+- **A driver who comes back** always gets a new client id. His entity id was the same as before. The rest depends on whether [his entry was kept](#when-the-other-driver-leaves):
+
+| He left | Race number and laps | Slot in the other games |
+| ------- | -------------------- | ----------------------- |
+| with a lap | his old number, and his laps are back | his old slot, with its models |
+| without a lap | a new random number, as his wished one was taken | a new slot; the old one stays in use at first, with `0x8590` `0`, and was free some minutes later |
+
+- **A kart in a new slot is invisible at first.** If the driver joins while the player is on the track, his kart is there and has its label, but no models, until the player has been in the pit once ([joining](two-clients.md#joining-and-leaving), seen here with real drivers).
 - Engine calls 843 (login data) and 856 (ping, away flag) work with the other's client id. For the player himself 856 takes `-1`; with the own client id it returned `1`.
 
 ## Fields of a remote kart
@@ -60,7 +69,7 @@ Both games ran on one PC, so their poses could be compared with one clock.
 - The network times of the two games differed by 3 to 4 ms.
 - The other kart is shown 6 mm too low.
 - **The pose doesn't change in every frame.** The network time moves about 33 times per second, and at 128 to 147 frames per second 6 to 7 % of the frames showed no movement.
-- This was measured without a real network in between. With a longer way the extrapolation has more to bridge, so expect larger errors (inferred).
+- This was measured without a real network in between. Over a simulated slow network the extrapolation stayed nearly as good, but the two clocks can be a tick apart: [what to expect](connection-quality.md#what-a-script-author-can-expect).
 
 ## What the pictures show
 
@@ -72,15 +81,26 @@ Both games ran on one PC, so their poses could be compared with one clock.
 
 | Callback | With two drivers |
 | -------- | ---------------- |
-| `RaceAddEntry` | Once in the host when the guest joins, three times in the guest while he joins |
-| `RaceCommunication` | Twice in the guest while he joins |
-| `RaceTrackPosition` | Both karts in both games, the own one first (slot order) |
+| `RaceAddEntry` | Once in every game already there when a driver joins. The one who joins gets one for each driver, himself included, and one more |
+| `RaceCommunication` | In the guest while he joins, once per driver there, himself included |
+| `RaceTrackPosition` | All karts in every game, the own one first (slot order) |
 | `RaceVehicleData` | Only the own kart |
-| `RaceClassification` | Both entries; `+0x24` is `1` for a kart in the pit |
-| `RaceSpeed`, `RaceSplit`, `RaceLap` | For both karts |
+| `RaceClassification` | All entries, in the same order in every game; `+0x24` is `1` for a kart in the pit |
+| `RaceSpeed`, `RaceSplit`, `RaceLap`, `RaceSessionState` | For all karts, at the same moment (within 0.1 s) in every game |
 | `RunSplit`, `RunLap` | For the own kart |
 
-**Gaps in a race** (`RaceClassification` `+0x18`) are set only at the line. In a race over two laps the leader finished lap 1 after 52.121 s and the other kart after 56.491 s. The gap of the second stayed `0` until he crossed the line, was then 4,369 ms, and went back to `0` when the leader finished the next lap. A script that wants a live gap has to work it out itself.
+**Gaps in a race** (`RaceClassification` `+0x18`) are set only at the line. In a race over two laps the leader finished lap 1 after 52.121 s and the other kart after 56.491 s. The gap of the second stayed `0` until he crossed the line, was then 4,369 ms, and went back to `0` when the leader finished the next lap.
+
+With three drivers it was the same, in all three games. The gaps are to the leader, not to the kart in front:
+
+| Moment | Gaps of places 1, 2, 3 in ms |
+| ------ | ---------------------------- |
+| All have finished lap 1 | `0`, `127`, `10476` |
+| The leader finishes lap 2 | `0`, `0`, `0` |
+| 0.2 s later the second does | `0`, `198`, `0` |
+| 3.3 s after that the third does | `0`, `198`, `3513` |
+
+`RunSplit` gave the difference to the own best lap at that split. In a test session the gap is the difference of the best laps; a driver without a valid lap had the leader's best lap as a negative number there (`-47460`). A script that wants a live gap has to work it out itself.
 
 ## When the other driver leaves
 
@@ -105,9 +125,27 @@ Observed:
 | Then the test session started anew with `0x1330e0` | the count went to `0`, and `ENTRYREMOVE` came |
 | Two drivers: the guest left the race above, tried to join again and was refused; the race then started anew | `RaceRemoveEntry` with his race number came in the host, right after `RaceSession` |
 
-So the callback at the moment of leaving, for a driver without a lap, was seen in the server's data and the feed, but not as a plugin callback in another player's game.
+**In the other players' games** the same rule shows (observed with three drivers): when a guest left without a lap, `RaceRemoveEntry` with his race number came at once in the host and in the third game. When he left with a lap, it did not come; it came in both games right after `RaceSession` when the test session started anew without him. If he had come back by then, it did not come at all. The line "<name> disconnected" appeared in red at the top left.
 
 In the game of the driver who left, `RunDeinit` came.
+
+### When a driver is dropped
+
+A client that is silent for 100 s is dropped by the server. The game of one guest was put to sleep for 112 s, and the host and a third driver watched (observed, seven times in all, twice with a lap; the first time without the third driver):
+
+| Time | In the other players' games |
+| ---- | --------------------------- |
+| up to about 0.9 s | the kart is still shown |
+| then | no pose: `0x85B8` is `0`, the kart is gone from the picture. `0x8590` and `0x85A0` stay `1`, his player list entry stays |
+| 100.1 to 100.3 s | "<name> Dropped" in red at the top left; list entry cleared; `0x8590`, `0x8594`, `0x8598` and `0x85A0` are `0`. The slot and its models stay |
+| the same moment, **without a lap** | `RaceRemoveEntry` with his race number, in every other game. He is gone from `RaceClassification` |
+| the same moment, **with a lap** | **no callback.** He stays in `RaceClassification` with his lap, marked as in the pit |
+
+So for the other players it looks like a driver who left, 99 s late. A script that wants to know sooner has to watch `0x85B8`.
+
+**The dropped player is not told.** After he woke up, his client state stayed `7`, call 828 gave `4` and no reason, no plugin callback came, and he could drive on, alone: the other karts had no pose any more. The server doesn't take him back by itself; he has to join again, which worked at once.
+
+On the server his entry (`0x4104C0`, [layout](network.md#server-events)) stays in use and its `+0x4` becomes `1` (left), at the same moment and not when he wakes up. His client record (`0x9A26A0`) is cleared.
 
 ## Contact between two karts
 
@@ -115,7 +153,15 @@ A kart drove at 9.0 m/s into the back of a standing one. There were five such co
 
 - **Each game works out the contact for itself, and here they agreed.** The one that hit fell to about 3 m/s, the other got between 6 and 9 m/s. Around the contact the shown positions were up to 20 to 35 cm off.
 - **Both games have a [hit record](physics-worlds.md#hit-records)** in world 1: kind `6` for the own kart, kind `7` for the other. The closing speeds were −9.00 and −9.02 m/s.
-- **Each game writes one contact marker** (type `3`) into its [replay](replays.md), with the own race number, the other's, and a lead-in of 1,110 to 1,140 ms.
+- **Each game writes one contact marker** (type `3`) into its [replay](replays.md), with the own race number, the other's, and a lead-in of 1,100 to 1,170 ms (1,420 to 1,520 ms when one game or both had [collisions off](#switching-collisions-off)).
+
+### Contact between two others
+
+A third driver stood next to the track while the same contact happened, six times at 9.0 m/s, some with [collisions off](#switching-collisions-off) in the other games:
+
+- **His game has a hit record too**: kind `7` on both sides, with the speed −9.00 m/s. It also writes a contact marker with the race numbers of the two, and not his own.
+- The two karts in his game are only pushed by the bodies there until the next network data. For about 0.1 to 0.2 s he saw a slightly different crash, not the same each time: for example the one that was hit leaping off with 7 or 8 m/s instead of 5 or 6. After 0.3 s all three games agreed within 20 cm.
+- So a script that counts contacts by hit records or markers has to compare the race numbers or the kind with the own kart (`6`).
 
 ### Contacts on the server
 
@@ -136,13 +182,16 @@ The [collide bits](physics-worlds.md#collision-bits) act in the own game only:
 | ---------------------- | ----------------------------- |
 | Own kart's space without `0xC00`, and the other body without `0x300` | A drives through and has no hit record. **B is still pushed**, to 11 m/s, and records the hit |
 | Only one of the two | Nothing changes, both games record the hit |
+| Both, in A and in B | A drives through in both games, nobody is pushed. **A third game and the server still record a hit**, and the live feed sends `CONTACT` |
+| Only one of the two, in A and in B | Nothing changes, both games record the hit |
 
-So both bits have to be cleared, and in every player's game. With one side only, the other player is hit by a kart that feels nothing.
+The last two rows, and the first one again, were seen with three drivers. So both bits have to be cleared, and in the game of everyone who may touch another. With one side only, the other player is hit by a kart that feels nothing.
 
 ## Chat
 
 - **Engine call 822 reaches the other client**, in both directions. With `-1` it is public, with a client id private.
 - The receiver gets engine call 841, with `1` as private flag for a private message, and a line on the screen. A public line has the sender's name colour, a private one is grey with `[name]:`. A message of the server (802) is red and has no name.
+- **A third player gets nothing of a private message**: neither call 841 nor a line on the screen (observed in both directions with three drivers).
 - 822 alone does not show the line on the sender's own screen.
 
 ## What the other player sees
@@ -164,7 +213,7 @@ This changes the picture in the own game only. All on the remote kart's graphics
 
 | Call | Result |
 | ---- | ------ |
-| `0x65E60` with another number and flag `4` | the number plate changed, and stayed so when the other kart went to the pit |
+| `0x65E60` with another number and flag `4` | the number plate changed, and stayed so when the other kart went to the pit, and when that driver changed his setup with 860. **When he left with a lap and joined again it was still there**, also after a pit visit: he gets his old slot, and nothing is loaded again. Without a lap he gets a new slot and his own look |
 | `0x72DE0` with another number | nothing visible |
 | `0x73570`, which hides a model | no effect on `mtrackm`, because the game sets it again in every frame with `0x735E0` (read, `0x125380`) |
 
@@ -178,7 +227,7 @@ The server keeps a list of karts per client at `0x994E60`, 32 bytes each, with t
 | a free point, with call 837 replaced by entity `0` and a position | 160.5 m, and the server's client record held that point |
 | the other kart | 0 |
 
-So a free camera has to change 837 to be sent the karts near it first. Two karts are too few to see the order or what is left out.
+So a free camera has to change 837 to be sent the karts near it first. What the server does with the distances, and which karts it leaves out: [network.md](network.md#which-karts-the-server-sends).
 
 ## Traps
 
@@ -193,12 +242,23 @@ Method: two games from the probe on one PC and the test track, joined over `127.
 
 Observed: everything above without another mark. The contact was seen five times, the rest once or twice. A separate check read the recorded data again and ran the three cases with one game under [leaving](#when-the-other-driver-leaves); it did not run two drivers again.
 
-Not covered: a real network with delay and lost packets; more than two karts; a client that is silent until it is dropped, seen by another player; withholding a private message from a third player; swaps of bodywork, helmet or the whole look on a remote kart; a remote kart in the replay; contact at an angle or at higher speed; voting.
+Not covered: a real network with delay and lost packets; swaps of bodywork, helmet or the whole look on a remote kart; a remote kart in the replay; contact at an angle or at higher speed; voting.
+
+## Second runtime check, three drivers (2026-12-22, `release14`)
+
+Method: the same with three games on one PC, one host and two guests, and room for three clients. Values were read once per frame in all games and matched with the system clock. The two contacts had the server's hit records and the live feed on.
+
+- **Repeated from the first check, with the same result:** the contact (twice, −9.00 and −9.02 m/s), collisions off with one and with both bits, placing with 481, gravity, setup through 860, engine damage, damaged and lost parts, the block of 5 s, the watched point.
+- **The third driver saw the same as the second** in all of them: for example a kart floating at 2.6 m, the new tyres after 860, and after the block the kart gone 0.8 s after it began and back at 5.3 s.
+- **Shown pose.** A kart that sped up to 8.8 m/s and weaved was 3 cm (median) off in one game and 13 cm in another, at most 11 and 27 cm. With a small [budget](network.md#which-karts-the-server-sends) the first one became 3 cm, at most 21 cm, when the kart came every 3rd or 4th tick, and 12 cm, at most 24 cm, when it came every 4th tick only.
+- **New:** everything above that names a third driver.
+- **Checked again** by a separate check with its own three games, the roles of the guests swapped: slots and lists, private chat, contact and collision bits, 481, gravity, setup, damage, the 5 s block, three drops (one with a lap), joining again with and without a lap, the plate, leaving with a lap and the new start of the session, and two races over two laps. Same results; the shown pose was 1.5 and 7 cm off (median), at most 8 and 20 cm.
+
+Not repeated: the fields of a remote kart, repainting or hiding the own model, a spawned kart, away drivers.
+
+Not covered: a real network; four or more drivers; a contact of three karts at once; joining again with another kart or paint.
 
 ## Unknowns
 
-- How large the error of the shown pose is over a real network, and whether the movement looks smooth there.
-- What the other players see when a client is dropped after 100 s of silence. The check was planned, but not run.
-- Whether `RaceRemoveEntry` comes in another player's game at the moment a driver without a lap leaves. Only the server's side was seen.
-- The server's order and choice of karts when there are too many for the bandwidth.
+- How a real internet connection behaves. Delay, jitter and loss were [simulated](connection-quality.md); whether the movement looks smooth to a player only a person can judge.
 - How a contact feels at the wheel. Only a person can judge that.

@@ -22,7 +22,7 @@ There are three ways, all seen working in the game. The 2D calls are in [ui.md](
 | Dirt or rain on the visor | Drawn under it | Over it | Over it |
 | HDR on | Works | No depth | Works, without the hidden test |
 | Replay, pit | Works | Works | Works |
-| VR (read only) | In both eyes | On the floating UI panel | On the floating UI panel |
+| VR | In both eyes | On the floating UI panel, or [in both eyes](rendering.md#own-opengl-in-both-eyes) without depth in the left | On the floating UI panel |
 
 **Start with strips and objects.** They need no OpenGL, stay until removed, and the engine draws them with the right depth in every picture. Take OpenGL for what they can't do, such as text that walls hide without a texture for it, and projected 2D for markers that should stay the same size.
 
@@ -213,7 +213,7 @@ Take a point a little nearer than the thing you mark, or it hides itself. Marker
 
 ## VR
 
-Read only. The scene function `0x2b1ad0` runs once for each eye and draws strips, objects and labels itself, so those show in both eyes with the right depth. After 66 the UI's texture is bound, so OpenGL and 2D land on the floating panel. The formulas above don't fit the eyes: each has the headset's own frustum, and call 66 keeps it in a copy of the viewport on its stack.
+Observed with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14): objects, labels and the strips of the arrows on the road were in both eyes, at the right places. The scene function `0x2b1ad0` runs once for each eye and draws strips, objects and labels itself, so those show in both eyes. After 66 the UI's texture is bound, so OpenGL and 2D land on the floating panel. The formulas above don't fit the eyes: each has the headset's own frustum. The formulas for them, and OpenGL in both eyes, are in [rendering.md](rendering.md#the-eyes).
 
 ## Runtime checks
 
@@ -273,4 +273,4 @@ Not covered: mirrors and video screens, rain, more than one monitor, buffers and
 
 ## Unknowns
 
-- VR: everything beyond the code. A person with a headset has to look.
+- VR in a real headset. A person has to look, above all at whether sprites turned to the middle between the eyes seem flat.

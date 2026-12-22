@@ -417,5 +417,5 @@ Not covered: online play (sharing, server rules), 515, saving through the garage
 ## Unknowns
 
 - Whether the wing setting does anything on a kart whose files have a movable wing: no stock kart has one, and the garage row was only seen, not used.
-- Whether a server checks setups, or what it does with a kart whose setup a script changed without call 860. The code that receives a setup (client message 26, `0x30a200`, then `0xb2950` in the game) stores it and passes it on without comparing it with any rule; the rest of the server was not searched, and nothing was tried.
+- What a server does with a kart whose setup a script changed without call 860. It can't know (derived). With 860 it [takes any values](connection-quality.md#does-the-server-check-a-changed-kart) (observed on the own host).
 - How each value changes the handling. This file covers what is stored and when it acts, not what it does to the lap time.

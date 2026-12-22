@@ -127,7 +127,7 @@ Observed:
 - The same below the ground did not show at the pixel read inside it, so the depth test works.
 - A rectangle drawn after that with call 243 had exactly its own colour.
 
-Not covered: VR. Several viewports, the replay, fog and own matrices over a dirty visor were checked later, see [world-drawing.md](world-drawing.md#runtime-checks).
+Not covered: VR, checked [later](#runtime-check-of-vr-2026-12-22-release14). Several viewports, the replay, fog and own matrices over a dirty visor were checked later, see [world-drawing.md](world-drawing.md#runtime-checks).
 
 ### State cache
 
@@ -491,15 +491,81 @@ Corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right. The network stat
 
 ## VR
 
-Read only, nothing checked.
+Checked with a [simulated headset](#runtime-check-of-vr-2026-12-22-release14) on the OpenVR path; the Oculus path was only read.
 
 - Command line: `-vr` tries Oculus, then OpenVR; `-vro` Oculus only; `-vrs` OpenVR only. `0x621B54` (call 63) is 0 none, 1 Oculus, 2 OpenVR; `0x975E4C` holds the same for the current frame.
+- **Two modes**, switched by call 64. `1`, while driving: both eyes side by side in one picture, left eye in the left half, with the interface on a panel in the world. `0`, in the menus: one flat picture with the interface in it, which the headset shows as a screen. `0x975E50` holds the mode of the frame: `1` stereo, `2` flat.
 - Each eye is a viewport with the headset's own frustum, in one call 66.
-- After call 66 the UI's own texture is bound. 2D goes there, and it is shown as a panel in the world (`0x2b71d0`), placed by call 80. So a script that draws 3D after call 66 draws into the **UI panel** in VR, not into the eyes.
-- For 3D in both eyes use objects, strips and world text, which call 66 draws itself.
+- After call 66 the UI's own texture is bound (in stereo). 2D goes there, and it is shown as a panel in the world (`0x2b71d0`), placed by call 80. So a script that draws 3D after call 66 draws into the **UI panel** in VR, not into the eyes.
+- For 3D in both eyes use objects, strips and world text, which call 66 draws itself (observed for all three). For OpenGL of your own see [below](#own-opengl-in-both-eyes).
+- **Call 80** takes the panel's pose (matrix, layout as in 177) and its **width in metres**; the height is 3/4 of it. The game sends 1.4 m, straight in front of the driver's normal view at 1.4 m distance, and the panel does not turn with the head. A script can replace both arguments (observed).
+- The panel is drawn over everything, also over things nearer than itself (observed: a filled panel hid a ball at half its distance).
+- Leaving the track without the game's own button skips call 64: the pit was then drawn in stereo and its menu was **not visible** in the eyes. `64 0` and `720 1` put it right (observed).
+
+### The eyes
+
+| RVA | Type | Content |
+| --- | ---- | ------- |
+| `0x975E50`, `0x975E54` | `int` | Mode, number of eyes |
+| `0x975E58` | 2 × 32 bytes | Per eye: `0x0` half of the picture (0 left, 1 right); `0x4`, `0x8`, `0xC`, `0x10` tangents up, down, left, right, all positive; `0x14` how far the eye is to the right of the camera; `0x18` and `0x1C` are up and forward in the library, but the game **ignores** them (read and observed: 0.2 and 0.3 m there changed nothing) |
+| `0x975A00`, `0x975A04` | `int` | Width and height of the whole picture |
+| `0x975A2C`, `0x975A30` | `int` | Its framebuffer and its texture |
+| `0x976CF0` | 3 `int` | The panel's target: kind, framebuffer, texture. It has the UI's 4:3 shape |
+
+A point at `x` right, `y` up and `z` forward of the camera, in metres, is in an eye at these parts of its half, from the left and from the top:
+
+- (`(x − offset) / z` + left) ÷ (left + right)
+- (up − `y / z`) ÷ (up + down)
+
+### Own OpenGL in both eyes
+
+Right after call 66, in stereo (observed: boxes drawn so lay within 0.5 pixels of the game's own balls at the same places, in both eyes):
+
+1. Keep the bound framebuffer and the viewport. Bind the framebuffer at `0x975A2C`.
+2. For each eye set the viewport to its half, and the projection from its tangents: `[0]` = 2 ÷ (left + right), `[5]` = 2 ÷ (up + down), `[8]` = (left − right) ÷ (left + right), `[9]` = (down − up) ÷ (up + down), the rest as call 66 left it.
+3. With a clear visor, call 66 leaves the matrices of the **right** eye. For the left one add (offset right − offset left) to `[12]` of the modelview matrix. With dirt on the visor both matrices are identity, as [without VR](#after-call-66): build your own.
+4. Bind the old framebuffer and set the old viewport, or the interface goes to the wrong place.
+
+**Only the right eye's depth is there then**: a box below the ground was hidden there and showed in the left eye (observed). So this suits things that nothing hides. For the rest use objects and strips.
+
+### The headset library
+
+The game talks to a small library of its own, `OpenVR.dll` in the game folder, which talks to SteamVR's `openvr_api.dll`. The game calls (`0x2bc4d0`–`0x2bca50`), each returning `0` for success:
+
+| Function | Arguments | Does |
+| -------- | --------- | ---- |
+| `OpenVRInit` | 4 × out `int` | Width and height of the game's window, width and height of the picture for both eyes |
+| `OpenVRSetup` | texture, width, height | The picture to hand to the headset; starts in flat mode |
+| `OpenVR3D`, `OpenVR2D` | – | The mode, from call 64 |
+| `OpenVRBeginFrame` | out mode, out number, out eyes | Fills the table above |
+| `OpenVREndFrame` | 5 × out `int` | Submits the picture; answers whether and which part the window shows |
+| `OpenVRGetTracking` | out 3 `float`, out 3 `float` | Angles and place of the head, for 718 |
+| `OpenVRReset` | – | From call 65. In the shipped library it moves the flat screen and does nothing in stereo |
+| `OpenVRShutdown`, `OpenVRDeinit` | – | End |
+
+Windows gives the game a library of this name that is already in the process. So a launcher that loads one of its own before the game's code runs replaces it, without a change in the game folder. That gives a VR picture without a headset, for tests (observed).
+
+### Runtime check of VR (2026-12-22, `release14`)
+
+Method: the game started with `-vrs` from a launcher that first loaded a simulated `openvr.dll`: 800 × 900 pixels per eye, the eyes 64 mm apart, tangents 1.1 up, 1.3 down, 1.2 outwards, 0.9 inwards, and head poses set by the check. The picture handed to it was saved and read. This shows what the game sends to a headset, not how it looks or feels in one. A second check with another library of its own (700 × 800 pixels per eye, 70 mm, tangents 1.0, 1.4, 1.3, 0.8) repeated every row but the dash in the chase camera, and gave the same.
+
+| Check | Observed |
+| ----- | -------- |
+| Start | call 63 returned `2`; 718 returned `0` |
+| On the track | two pictures with the right shift between them; arrows on the road, cockpit, world label and balls in both |
+| Balls at three places | centres within 0.5 pixels of the formula above, in both eyes |
+| State after 66 | the panel's framebuffer, viewport 960 × 720; matrices of the right eye; depth test and blending on, shader program 0 |
+| Dirt on the visor | drawn in both eyes; both matrices identity after 66 |
+| A square drawn after 66 without changing the target | only in the panel's texture |
+| 241 from 0 to 1 after 66 | on the panel, 1.4 m wide, 1.4 m in front; in height only the middle three quarters of the panel, the part a 16:9 window shows |
+| 80 replaced: place, then width 1 | the panel moved, and shrank to 0.71 of its width. The second check replaced only the width, 0.7 for 1.4: half as wide and high |
+| Chase camera | the kart's dash of the interface was on the panel |
+| Pit with 64 at `0` | one flat picture of 1600 × 900 with the menu in it, framebuffer of the eyes' picture bound after 66 |
+| Back on the track | stereo again |
+
+Not covered: a real headset and SteamVR, Oculus, how the frame rate holds, rain, HDR, mirrors, more viewports, the replay.
 
 ## Unknowns
 
-- What call 66 leaves behind in VR.
 - How track screens look with `0x9770BC` at `1`, and lying marbles with `0x9770D8`: they were read, not seen.
-- Whether the VR path works as read. Only a person with a headset can check it.
+- How VR looks and feels in a real headset, and whether the Oculus path does the same. The picture was checked with a simulated headset only.

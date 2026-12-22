@@ -5,7 +5,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 - Game version: `release14` (string returned by `0x3be60`). Addresses are RVAs and hold for this version only.
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: the files in this folder; every statement links to its evidence.
-- **Observed** means seen in the running game, almost always alone in a test session; two drivers at once are in [two-drivers.md](two-drivers.md). **Read** means only read in the code.
+- **Observed** means seen in the running game, almost always alone in a test session; two and three drivers at once are in [two-drivers.md](two-drivers.md). **Read** means only read in the code.
 - Terms are in the [glossary](../GLOSSARY.md). An "engine call" is a call through the engine dispatcher, named by its id.
 
 **First steps for the hook:** load as a `.dlo` plugin, replace the engine dispatcher pointer, and run scripts on the main thread at engine calls 868 and 494: [suggested route](hook-points.md#suggested-route). Which moment of a frame suits which task: [frame order](frame-order.md#best-point-for-each-task).
@@ -76,13 +76,13 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - Setting weather, results or race rules [on someone else's server](sessions.md#what-a-script-can-do-with-it): its state isn't in the player's process. A [weather change](live-conditions.md#what-a-script-can-do) would only change the own picture and physics (inferred).
 - Showing a spawned kart [to other players](two-drivers.md#what-the-other-player-sees). Changing the driven kart's [physics by swapping its look](live-swaps.md#what-a-script-can-do).
 - [Exporting video](replays.md#what-a-script-can-do), and [replacing shaders](rendering.md#what-a-script-can-do) with files (both read).
-- 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel (read). Strips and objects are the way there.
+- 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel, unless a script [binds the eyes' picture](rendering.md#own-opengl-in-both-eyes) (observed with a simulated headset). Strips and objects are the way there.
 
-**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two drivers](two-drivers.md); open are [a real network and more karts](two-drivers.md#unknowns). One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
+**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two and three drivers](two-drivers.md); a slow and lossy network was [simulated](connection-quality.md); open are [a real one and more karts](two-drivers.md#unknowns). One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
-**Not tried:** a hook on a [dedicated server](dedicated-server.md#plugins-and-hooks). The game loads no plugins there, so it would have to get in another way.
+**On a [dedicated server](dedicated-server.md#a-hook-through-a-launcher)** the game loads no plugins, but a hook that a launcher loads works (observed).
 
 ## All files
 
@@ -120,6 +120,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
 - [dedicated-server.md](dedicated-server.md): what runs there, no plugins, commands, what it announces
 - [two-drivers.md](two-drivers.md): another player's kart, contact, chat, and what others see
+- [connection-quality.md](connection-quality.md): delay, lost packets and outages: how wrong another kart's pose gets
 - [content-files.md](content-files.md): how files are found, content lists, mods
 - [track-files.md](track-files.md): track formats, and asking the running game
 - [profile-and-config.md](profile-and-config.md): every setting, its global, and whether it acts live

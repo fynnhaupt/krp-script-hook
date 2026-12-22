@@ -531,4 +531,4 @@ Not covered:
 
 - Why the ground of stock tracks takes no light from lamps, and whether a track file can change that.
 - Why the KF1 stops on full throttle at a density of 3.44 kg/m³ even with a matching carburettor value.
-- How spray and a wet track sound, and whether they follow a live change: someone has to listen.
+- How natural the wet track sounds. That the wet tyre samples replace the dry ones about 2 s after a live change, and go again, was [measured](game-sound.md#runtime-check-of-the-recorded-mix-2026-12-22-release14); spray has no sound of its own.

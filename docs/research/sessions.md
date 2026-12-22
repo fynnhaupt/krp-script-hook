@@ -140,7 +140,7 @@ Tried with one kart: standing still after the start of the state led to a disqua
 | - | ---- | ---------------------- |
 | Lap with a missed checkpoint | counts, lap time kept, flag "invalid" set, time penalty of the sum, rounded up (observed) | counts, lap time `0`, flag "invalid" **not** set (observed) |
 
-So a plugin must treat both `invalid = 1` and `lap time = 0` as an invalid lap. The game does the same for the best lap (`0x148c60`).
+So a plugin must treat both `invalid = 1` and `lap time = 0` as an invalid lap. Online, a [gap in the connection](connection-quality.md#laps-and-splits) at a checkpoint or split has the same effect (observed). The game does the same for the best lap (`0x148c60`).
 
 Stock tracks have 3 to 14 checkpoints, mostly with 5 s, some with 6, 10 or 12.
 

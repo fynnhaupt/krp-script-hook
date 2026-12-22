@@ -463,7 +463,8 @@ The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood s
 
 **Not covered:** 505, traction help and `no_aids` at runtime; air-cooled fuel motors; a speed difference above `EngageMaxSpeedDiff`; the other settings of 487 and 488; online play.
 
+**Online:** no check of damage or temperatures was found in the server's code, and 50 % motor damage changed nothing on the own host ([details](connection-quality.md#does-the-server-check-a-changed-kart)). Engine damage does not [reach other players](two-drivers.md#what-the-other-player-sees) (observed).
+
 ## Unknowns
 
-- Whether a server checks damage, temperatures or a changed parameter. Engine damage does not [reach other players](two-drivers.md#what-the-other-player-sees) (observed).
-- How a changed limiter, curve or temperature sounds: only a person can hear it.
+- How natural a changed limiter, curve or temperature sounds. The pitch follows the engine speed, as [measured](game-sound.md#runtime-check-of-the-recorded-mix-2026-12-22-release14).

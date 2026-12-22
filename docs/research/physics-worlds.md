@@ -27,7 +27,7 @@ Statements are read from the code unless marked. "Observed" means seen in the ru
 | Fast forward | Call `0x1e8a30(world, ms)` | observed |
 | Pause a local session | Engine calls 834 and 835 | observed |
 | Drive through walls and objects | Clear collide bits of the kart, or switch the wall space off (see [Collision bits](#collision-bits)) | observed |
-| Switch kart-to-kart collisions off | Clear collide bits of both karts (see [Collision bits](#collision-bits)) | observed; needed in [every player's game](two-drivers.md#switching-collisions-off) |
+| Switch kart-to-kart collisions off | Clear collide bits of both karts (see [Collision bits](#collision-bits)) | observed; needed in [every player's game](two-drivers.md#switching-collisions-off). The server still counts a contact |
 
 None of the engine calls below casts a ray; the ground probe looks straight down only. The linked ODE has rays, though, and they work.
 

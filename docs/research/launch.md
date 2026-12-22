@@ -16,7 +16,7 @@ How to start the game, get on track, and close it again without a player. Terms 
 | `-directconnect <address>` | Start mode `2`: join the server at this address, without the master server. See [Joining a server](#joining-a-server) |
 | `-connect <url>` | Start mode `3`: join through a `krp://` URL |
 | `-connect2 <url>` | Start mode `4`: the same for a challenge server |
-| `-dedicated <port>` | [Dedicated server](dedicated-server.md) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811) |
+| `-dedicated <port>` | [Dedicated server](dedicated-server.md) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811), unless [a hook drops that call](dedicated-server.md#a-hook-through-a-launcher) |
 | `-clientport <port>` | The client's own UDP port (`0x66B9FC`, used by engine call 823; observed with `-directconnect`); `0` means 54410. Take one below 49152, see [two-clients.md](two-clients.md#repeating-the-setup) |
 | `-set <name> <value>` | Sets a named value, up to five; read with engine call 3 |
 | `-vr` | Looks for an Oculus headset (`Oculus.dll`, `0x2bca90`), then for one through SteamVR (`OpenVR.dll`, `0x2bc4d0`) |
@@ -250,7 +250,7 @@ The plugin is now [`crates/probe`](../../crates/probe/src/lib.rs). That version,
 
 A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens. The later checks marked "observed" above, on the weather keys, the ways out of the track and the pit, trainers, mods, joining with `-directconnect` and screenshots of a minimized game, come from the research on the topics linked there.
 
-Not covered: sessions with several drivers at once, a normal start, and starting with `-connect`, `-connect2` or the VR options. `-dedicated` was tried in [dedicated-server.md](dedicated-server.md).
+Not covered: sessions with several drivers at once, a normal start, and starting with `-connect` or `-connect2`. `-vrs` was tried with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14), `-vr` and `-vro` were not. `-dedicated` was tried in [dedicated-server.md](dedicated-server.md).
 
 ## Unknowns
 

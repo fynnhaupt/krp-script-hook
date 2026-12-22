@@ -37,7 +37,7 @@ What still happens, as at every start of the game:
 - The server's socket listens on all addresses of the PC, not only on `127.0.0.1`. Use the setup in a network you trust.
 - A server whose maximum number of clients (`0x9A22A0`) is not `1` answers a search in the local network (`0x30bbe0`). The search asks ports 54410 to 54413 only. The setup uses another port and leaves the maximum at `1`.
 
-**A dedicated server is no alternative.** Its start (`0x37dd0`) always ends with call 811, so it always announces itself, and it reports laps to the master server. See [dedicated-server.md](dedicated-server.md).
+**A dedicated server is no alternative.** Its start (`0x37dd0`) always ends with call 811, so it always announces itself, and it reports laps to the master server. Only a hook loaded by a launcher can stop that (observed). See [dedicated-server.md](dedicated-server.md).
 
 ## Repeating the setup
 
@@ -204,7 +204,7 @@ To see the karts, use the screen `mtrackm`: `call 0x11a5d0 s:mtrackm 1` in the p
 
 It runs the client's real code from the decrypted packet on. Everything before that is made up:
 
-- the server's side: in which order and when it really sends these packets, how it thins out kart data when the bandwidth is short, and its contact log;
+- the server's side: in which order and when it really sends these packets, how it thins out kart data when the bandwidth is short (now [measured](network.md#which-karts-the-server-sends)), and its contact log;
 - how late and how irregular packets are on a real connection, and whether the clocks of client and server drift;
 - what the other player sees of a contact;
 - admission: license, passwords, checksums;
@@ -252,7 +252,7 @@ Drawn position minus true position, along the driving direction; a kart at 15 m/
 | 60 ms delay, `0x664244` set to `1` | −0.095 m | |
 | 150 ms delay, `0x664244` set to `1` | −0.127 m | |
 
-So steady driving is shown to within a few centimetres whatever the delay, and errors come from changes of speed that the client can't know yet. The slot's pose is that of the physics body, which follows the network pose within about 3 cm; when a kart jumped from rest to 4 m/s, the body was up to 0.28 m behind for 0.3 s.
+So steady driving is shown to within a few centimetres whatever the delay, and errors come from changes of speed that the client can't know yet. The slot's pose is that of the physics body, which follows the network pose within about 3 cm; when a kart jumped from rest to 4 m/s, the body was up to 0.28 m behind for 0.3 s. The same with two games and a relay that delays and drops packets: [connection-quality.md](connection-quality.md).
 
 ### Contacts
 

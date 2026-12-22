@@ -17,7 +17,7 @@ A script can put more simulated karts on the track next to the player's: create,
 | Read it | 512 `(handle, out, -1)` | observed |
 | Collide with it | Nothing to do | observed |
 | Show it | A graphics model of its own, posed every frame, see [Model](#model) | observed |
-| Let it make sounds | They belong to the model: `0x74430` | the sound calls are observed, nobody listened |
+| Let it make sounds | They belong to the model: `0x74430` | observed, also in the [recorded mix](#model) |
 | Give it exhaust smoke | A particle block of its own, see [Particles](#particles) | observed |
 | Give it a slipstream | Write `1` to vehicle `+0x22F90` | observed |
 | Keep it out of `RunTelemetry` | Argument 14 of 479 = `0` | observed |
@@ -168,7 +168,7 @@ Without a model the kart is invisible, but still there to run into. A model is a
 - In the check, 512 and the pose ran after engine call 417, once per frame.
 - **Several karts, or no long stop while driving:** preload the parts once, about 1 s in all, then build each kart with `0x71530` in 5 to 15 ms and paint it with `0x72de0` in 40 to 140 ms (observed with three `b_kz1`). `0x71530` returns `1` and builds nothing while the chassis, the tyres or a bodywork part is not preloaded, as in a test session where nobody preloaded them; afterwards it returned `0` (observed). The calls, their order and their limits are in [kart-models.md](kart-models.md#building-from-preloaded-models).
 
-**Sounds.** `0x7c8a0` also updates the sounds, from the same struct. With them on, the game set the gain of a source (engine call 654) 10,600 times a second, with the spawned kart's off 5,053 times (observed).
+**Sounds.** `0x7c8a0` also updates the sounds, from the same struct. With them on, the game set the gain of a source (engine call 654) 10,600 times a second, with the spawned kart's off 5,053 times (observed). In the [recorded mix](game-sound.md#record-the-mix), with the player's own kart muted: silence before `0x74430`, the idling engine after it, louder and higher with its throttle at 1, about half as loud with volume 0.5, weaker with distance (0.063 at 7 m, 0.044 at 10 m, 0.013 at 30 m), left or right by its place, and silence after `0x744b0`.
 
 ### Particles
 
@@ -227,4 +227,4 @@ Not covered: karts of a class other than `c_kf1`, and a computer with nothing el
 
 ## Unknowns
 
-- Only a person can check: how the spawned kart sounds, and how its slipstream feels.
+- Only a person can check: how its slipstream feels.

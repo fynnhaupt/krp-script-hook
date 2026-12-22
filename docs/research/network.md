@@ -266,11 +266,45 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 ### How fresh the values are
 
 - A client sends its kart once per tick, so about 33 times per second.
-- The server sends every client the other karts, the near ones first. The bandwidth is the smaller of the server's `bandwidth` and the client's own setting. When it does not cover all karts, far ones come only every 2nd, 3rd or 4th tick, and the farthest not at all. Distance is measured from the kart or camera the client watches.
+- The server sends every client the other karts, the near ones first. When the bandwidth does not cover all karts, far ones come less often and the farthest not at all: see [Which karts the server sends](#which-karts-the-server-sends).
 - The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples (observed), or the two samples are more than 300 ms apart.
-- It shows the kart at the present network time, so the picture doesn't lag. With simulated data up to 170 ms old, a steadily driving kart was 2 to 3 cm off, and one braking at 8 m/s² up to about 10 cm (observed): [numbers](two-clients.md#smoothing).
+- It shows the kart at the present network time, so the picture doesn't lag. But the network times of two games can differ by a tick, more if the delay isn't the same both ways: [slow and lossy connections](connection-quality.md#the-clock-matters-more-than-the-delay). With simulated data up to 170 ms old, a steadily driving kart was 2 to 3 cm off, and one braking at 8 m/s² up to about 10 cm (observed): [numbers](two-clients.md#smoothing).
 - With two games on one PC, the shown pose had no visible delay and was a few centimetres off, more when braking (observed, see [two-drivers.md](two-drivers.md#how-exact-the-shown-pose-is)).
 - Between two samples a remote kart's values are therefore an estimate. Don't use them for exact timing: lap and split times come from the server ([Session messages](#session-messages)).
+
+### Which karts the server sends
+
+Once per tick the server (`0x307780`) makes one datagram of kart data per client:
+
+1. **Order.** It lists all karts on the track except the client's own, sorted by distance. The distance is measured from the kart the client watches, or from the reported camera position when he watches none, or one that is not on the track (call 837).
+2. **Budget.** Each client has a number at `+0x48` of its record (`0x9A26A0`, 4,568 bytes each): kart states per second, in effect. `0` means no limit. It is the smaller of the server's `bandwidth` and the client's own setting, or the other one if one of them is `0`. The client in the server's own process always has `0`. **In the game itself the setting counts only when call 880 gives `2`** (logged in, inferred): else both the hosting screen (`0xDAA60`) and the joining client (`0x842D0`, `0x84550`) use `-1`, no limit (read). A dedicated server takes it from its ini file. In the test sessions, without a login, all budgets were `0` (observed).
+3. **Shares.** The budget is split into places that are filled in the order of distance: first some karts in every tick, then some in every 2nd, every 3rd and every 4th tick (table). **A kart beyond the last place is not sent at all.**
+4. **Size.** What is due goes into one datagram of at most 1,400 bytes. It ends at the first kart that does not fit; that one is still due in the next tick. An intact kart takes 64 to 66 bytes (10 more than its packed state), so about 21 fit; a damaged one took 79 or 80.
+
+| `bandwidth` | Budget (`0xDA9D0`) | Places in every tick | Every 2nd | Every 3rd | Every 4th | Karts in all |
+| ----------- | ------ | -- | -- | -- | -- | -- |
+| `-1` | 0 | all | | | | all |
+| `0` very low | 56 | 0 | 1 | 2 | 2 | 5 |
+| `1` low | 64 | 0 | 1 | 2 | 3 | 6 |
+| `2` medium | 128 | 1 | 1 | 3 | 5 | 10 |
+| `3` high | 192 | 1 | 3 | 4 | 7 | 15 |
+| `4` very high | 384 | 3 | 5 | 8 | 13 | 29 |
+
+The places are worked out from the code. With three drivers, the host lowered the budget of one guest in its own memory, and the ticks between two samples were counted (observed, and again in a separate check with the other guest; "near" was 12 m away, "far" 24 or 36 m):
+
+| Budget | Near kart | Far kart |
+| ------ | --------- | -------- |
+| 0, 384 | every tick | every tick |
+| 192, 128 | every tick | every 2nd |
+| 64, 56, 40 | every 2nd | every 3rd |
+| 20 | every 3rd | every 4th |
+| 17 | every 3rd | **never** |
+| 10 | every 4th | **never** |
+| 5 | never | never |
+
+That is what the code gives for two karts. A kart that is not sent is gone in that client's game (slot `0x85B8` is `0`). When the guest's call 837 named a point next to the far kart, the two karts changed places at once, and with a budget of 10 or 17 the near kart was the one that vanished (observed).
+
+**For a script:** on a server with the default `2` a client gets the 10 nearest karts only (read). A camera at another place of the track needs call 837 to name that place, else the karts there can be missing.
 
 ## Client calls
 
@@ -286,22 +320,23 @@ Arguments follow the id. All return `0` on success unless noted.
 | 831 | `0x300570` | `(out level)` | the player's privilege level |
 | 834, 835 | `0x300ac0`, `0x300af0` | `(pause)`; none | sets and reads the pause, only when alone (observed) |
 | 837 | `0x2fe0b0` | `(entity id, position, direction, away)` | tells the server what the player watches, and whether he is away: no input for 300 s |
-| 838 | `0x2ffcd0` | `(client id, ban)` | admin: remove a client |
+| 838 | `0x2ffcd0` | `(client id, ban)` | admin: remove a client (read) |
 | 839 | `0x2ffd70` | `(command, data, size)` | admin: command, raises server event 17 (observed with `4`) |
 | 841 | in the case (`0x1927cb`) | `(message, out client id, out private, out text)` | reads a chat message. `-1` is the server |
 | 842 | in the case (`0x19294d`) | | reads data from another client |
 | 843 | `0x300460` | `(client id, out data)` | a client's login data |
 | 853 | `0x2fedc0` | `(out kind, out sub, out data)` | reads a session message |
-| 852 | `0x300930` | | asks to change from spectator to driver; the answer is event 34 |
+| 852 | `0x300930` | `(login data, 464)` | asks to change from spectator to driver; the answer is event 34. From a client that already drives, server event 12 came and returned `4` (observed) |
 | 855 | `0x2fee50` | `(out polls off, out chat off)` | both are `1` in a test session (observed) |
 | 856 | `0x300010` | `(client id, out ping, out away)` | ping in ms; `-1` is the player |
 | 857 | `0x300200` | `(entity id, out active, out valid, out, out state, out float[3], out float[3])` | a remote kart's current state, unpacked from the network format. The slots are easier to use |
 | 858 | `0x300320` | | a kart's static data |
 | 859 | `0x2fe130` | `(entity id, active, 0, state)` | hands the player's own kart to the network, once per tick |
-| 862 | `0x300b10` | `(kind, client id or command, percent, data, size)` | starts a poll: `1` ban, `2` kick, `10` command. `percent` is the share of yes votes it needs |
+| 862 | `0x300b10` | `(kind, client id or command, percent, data, size)` | starts a poll: `1` ban, `2` kick, `10` command. `percent` is the share of yes votes it needs. Observed with `!track reset`: the one who starts it has voted yes already |
 | 863 | `0x300c00` | `(answer)` | votes: `1` no, `2` yes |
 | 864 | `0x300cb0` | `(out may vote, out vote)` | the player's own vote as for 863, `0` for none. Returns `1` without a poll (observed) |
-| 865, 866 | `0x300ce0`, `0x300d00` | | the running poll, its content |
+| 865 | `0x300ce0` | `(out poll id, out running)` | the last poll, `1` while it runs. Returns `1` if there was none yet (observed) |
+| 866 | `0x300d00` | `(poll id, out client id, out kind, out command, out data)` | content of the poll: `11`, `10`, `4` for a track reset by client 11 (observed) |
 
 Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts it with new settings, 793 reads a kart's state, 791 sends a session message to one client and 790 to all, 811 makes the server [announce itself](#master-server).
 
@@ -374,7 +409,7 @@ A poll lasts 15 s, and the next one can start 60 s after the last one started. Y
 
 `-dedicated <port>` runs the game as a server without graphics; `0` keeps the default port 54410. Game event 45 (`0x37dd0`) reads the settings from `server.ini`, or from the file in `-set params <file>`.
 
-**It always announces itself to the master server:** `0x37dd0` ends with engine call 811, and no key turns that off. So a dedicated server is not a way to test alone. How it behaves, what it sends and why plugins don't run there: [dedicated-server.md](dedicated-server.md).
+**It always announces itself to the master server:** `0x37dd0` ends with engine call 811, and no key turns that off. So a dedicated server is not a way to test alone, unless [a hook drops 811](dedicated-server.md#a-hook-through-a-launcher) (observed). How it behaves, what it sends and why plugins don't run there: [dedicated-server.md](dedicated-server.md).
 
 | Section | Keys (defaults in brackets) |
 | ------- | --------------------------- |
@@ -396,7 +431,7 @@ A poll lasts 15 s, and the next one can start 60 s after the last one started. Y
 | `[race]` | `testing_day`, `quick_race`, `practice_length` (`20`), `qualify_length` (`20`), `warmup_length` (`20`), `series_maxdrivers`, `grid_edit`, `start` (`0` by category, `1` standing, `2` rolling), `warmup_lap` (`1`), `qualifyheats_length`, `secondchance_length`, `prefinal_length` (`-1`: from the race length), `race_length` (`10`), `race_use_laps`, `raceover_length` (`3`), `force_start`, `force_quit`, `restart_delay` (`300` s), `resume`, `pause`, `pause_session`, `save`, `save_session`, `save_directory` |
 | `[challenge]` | `type`, `length` (`20`), `start`, `warmup_lap` (`1`), `laps` (`20`), `max_tries`, `max_time`; for a super server |
 
-- `bandwidth` is a class: `-1` no limit, `0` very low, `1` low, `2` medium, `3` high, `4` very high.
+- `bandwidth` is a class: `-1` no limit, `0` very low, `1` low, `2` medium, `3` high, `4` very high. What each one gives: [Which karts the server sends](#which-karts-the-server-sends).
 - With `race_use_laps` off, `race_length` is a percentage of the kart's race distance, and the laps follow from the track's length.
 - `qualifyheats_length` and `secondchance_length` have no effect in `release14`: game event 5 (`0xa8de0`) sets both to `0`.
 - The whitelist file has `[booking] enable` and sections `[entry0]`, `[entry1]`, … with `guid` or `steamid`, `race_number`, `name`, `name_prefix`, `kart_id`, `spectator` and `extra`. The blacklist file has the same sections with `guid` or `steamid`. With `booking` on, listed players keep a place and others may join; off, only listed players may.
@@ -488,7 +523,7 @@ Sizes and content of three messages of kind `9`:
 ### Delivery and log
 
 - Kart data, clock, ping, `0x00`–`0x07`, `0x15`, `0x2C` and `0x2E` are sent once. Everything else goes through the reliable delivery, which sends again after 800 ms.
-- A client that is silent for 100 s is dropped (observed), or 300 s while it loads (`0x306060`).
+- A client that is silent for 100 s is dropped (observed), or 300 s while it loads (`0x306060`). What the others and the dropped player see: [two-drivers.md](two-drivers.md#when-a-driver-is-dropped).
 - Closing the game window of a joined client sends no leave packet, so the server keeps the driver for those 100 s (observed). `0x2fe460` leaves properly: it sends the packet and closes the socket. Engine call 836 (`0x300090`) does this too, then raises event 44 and clears the client.
 - A `max_ping` limit is checked every 20 s. After three warnings the client is banned.
 
@@ -558,11 +593,11 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two drivers at once (see [two-drivers.md](two-drivers.md)), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two or three drivers at once (see [two-drivers.md](two-drivers.md)), the other admin commands. A poll was checked [on a dedicated server](engine-calls.md#runtime-check-server-and-client-calls). Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 
-- The fields of a remote kart marked as inferred, and the smoothing over a real network.
+- The fields of a remote kart marked as inferred. The smoothing was checked with a [simulated network](connection-quality.md), not over the internet.
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
 - What the smoothing looks like to a player in motion. The [numbers](two-clients.md#smoothing) are known; only a person can judge the picture.
