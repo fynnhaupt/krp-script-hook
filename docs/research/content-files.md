@@ -96,7 +96,7 @@ All of these return `0` on success and `1` on failure, unless noted. Call them t
 | 763 | `0x1bd4c0` | `(out int handle, folder, ext, out entry)` | First entry. `ext` without a dot (`cfg`), or `/` for folders. `1` if there is none (observed) |
 | 764 | `0x1bdb30` | `(handle, out entry)` | Next entry, `1` at the end (observed) |
 | 765 | `0x1bdba0` | `(handle)` | Closes the listing. Needed after every successful 763 |
-| 762 | `0x1bdc20` | `(names, int checksums[])` | Limits which archives may be used to a list with checksums. The game module never calls it. `-restrictlog <file>` dumps that list |
+| 762 | `0x1bdc20` | `(names, int checksums[])` | Limits which archives may be used to a list with checksums. The game module never calls it, so the option `-restrictlog <file>`, which names a file for the call to write that list to, has no effect; see [launch.md](launch.md#command-line) |
 | 766 | `0x1bdef0` | `(16-byte user id, int)` | Sets the user id for protected files |
 
 A listing entry is 264 bytes: the name (`char[260]`), then an `int` time at `0x104`. Bytes after the name's end are leftovers, not zeros (observed).
