@@ -1,0 +1,4 @@
+# Without this, a DLL loads only on a PC that has the Visual C++ runtime, which the game doesn't
+# bring along
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -27,6 +27,14 @@
 //! the same name, which is the script's name. In the game, F8 opens the console. `restart hello`
 //! loads a new build without restarting the game.
 //!
+//! For players' PCs that lack the Visual C++ runtime, link it into the DLL with this in
+//! `.cargo/config.toml`:
+//!
+//! ```toml
+//! [target.x86_64-pc-windows-msvc]
+//! rustflags = ["-C", "target-feature=+crt-static"]
+//! ```
+//!
 //! # Threads
 //!
 //! The hook calls a script on the game's main thread, and only there can the game be called. That

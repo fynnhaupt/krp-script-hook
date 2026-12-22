@@ -294,7 +294,7 @@ pub unsafe extern "C" fn TrackCenterline(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn RunTelemetry(data: *const c_void, size: c_int, time: f32, position: f32) {
     const STEERING_TORQUE: usize = 0xAC;
-    if data.is_null() || (size as usize) < STEERING_TORQUE + 4 || !host::has_scripts() {
+    if data.is_null() || (size as usize) < STEERING_TORQUE + 4 {
         return;
     }
     // SAFETY: guaranteed by the caller.
@@ -304,6 +304,9 @@ pub unsafe extern "C" fn RunTelemetry(data: *const c_void, size: c_int, time: f3
             .read_unaligned()
     };
     protect("the telemetry", || {
+        if !host::has_scripts() {
+            return;
+        }
         if let Some(state) = state::player_state() {
             let telemetry = Telemetry {
                 time,

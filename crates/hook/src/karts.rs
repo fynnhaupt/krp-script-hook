@@ -140,6 +140,7 @@ impl List {
 
 /// The nine files that describe a kart to the engine.
 fn files(look: &KartLook) -> Result<[CString; 9], Refusal> {
+    check_texts(look)?;
     let id = ansi::encode(&look.kart);
     let missing = || Refusal::Failed(format!("kart {} is not installed", look.kart));
     let index = KARTS.index(&id).ok_or_else(missing)?;
@@ -204,8 +205,36 @@ impl Memory {
     }
 }
 
+/// The game has room for 32 bytes, with the zero.
+fn check_texts(look: &KartLook) -> Result<(), Refusal> {
+    let texts = [
+        &look.kart,
+        &look.bodywork,
+        &look.paint,
+        &look.intake,
+        &look.intake_paint,
+        &look.helmet,
+        &look.helmet_paint,
+        &look.suit_paint,
+        &look.suit_font,
+        &look.dash,
+        &look.dash_paint,
+        &look.name,
+    ];
+    match texts
+        .into_iter()
+        .find(|text| ansi::encode(text).as_bytes().len() > 31)
+    {
+        Some(text) => Err(Refusal::Failed(format!(
+            "{text} is longer than 31 characters"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// The places of a look's kart and bodywork in the game's lists, if they are installed.
 pub fn check(look: &KartLook) -> Result<(c_int, c_int), Refusal> {
+    check_texts(look)?;
     let missing = |what: &str, id: &str| Refusal::Failed(format!("{what} {id} is not installed"));
     let index = KARTS
         .index(&ansi::encode(&look.kart))
@@ -872,7 +901,7 @@ pub fn frame() {
     let gone: Vec<_> = SPAWNED
         .with_borrow_mut(|karts| karts.extract_if(.., |kart| kart.script == NOBODY).collect());
     for kart in &gone {
-        vehicle::forget(kart_number(kart.number));
+        vehicle::forget(kart_number(kart.number), kart.vehicle);
     }
     drop(gone);
 }

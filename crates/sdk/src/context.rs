@@ -84,7 +84,8 @@ impl Context {
     }
 
     /// The state of a key. All keys are up while the player types into the console or a text field
-    /// of the game, and while another script has all input.
+    /// of the game, and while another script has all input. A key let go meanwhile never tells
+    /// `was_released`, so what lasts as long as a key is held should end when it isn't down.
     pub fn key(&self, key: Key) -> Button {
         // SAFETY: on the main thread.
         unsafe { (self.api.key)(self.script, key) }

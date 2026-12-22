@@ -103,7 +103,9 @@ codes! {
 
 codes! {
     /// Something about the world that a script can hold at a value of its own until it calls
-    /// [`Context::release_world_value`] or stops. It changes only the player's own game.
+    /// [`Context::release_world_value`] or stops. It changes only in the player's
+    /// own game, but the player's kart drives with it: online, the others see the result and it
+    /// counts.
     WorldValue {
         /// The acceleration of gravity in m/s², 9.81 on earth. Less than zero lifts the karts up.
         GRAVITY = 0,

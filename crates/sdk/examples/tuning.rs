@@ -108,11 +108,13 @@ impl Script for Tuning {
             wishes.save = ui.button("Remember this place");
             wishes.back = ui.button("Back to it");
         });
-        let done = shown.and_then(|is_open| {
-            self.is_open = is_open;
-            self.fulfil(context, &wishes)
+        self.is_open = shown.unwrap_or_else(|error| {
+            context
+                .log()
+                .warning(format!("the panel can't open: {error}"));
+            false
         });
-        if let Err(error) = done {
+        if let Err(error) = self.fulfil(context, &wishes) {
             context.log().warning(error.to_string());
         }
     }

@@ -57,7 +57,7 @@ All observed unless marked.
 
 ## With other players in the session
 
-The server takes the kart's pose from the player's game, and [no check or correction was found](network.md#what-the-server-checks) (read). So the hook has to keep things fair:
+The server takes the kart's pose from the player's game, and [no check or correction was found](network.md#what-the-server-checks) (read). The hook [locks nothing](../decisions/0002-lock-nothing-online.md), so a script that wants to be fair does this itself:
 
 - **Test for "alone" first**, as the game does: [`0x309a20`](network.md#alone-or-online).
 - When not alone, **don't** override controls, move the kart or change its physics, speed or fuel: it [counts in the results](hook-points.md#online) and everyone sees it. Don't scale time either: that is [only for sessions alone](live-conditions.md#recipe-scale-the-whole-tick).

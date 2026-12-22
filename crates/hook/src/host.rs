@@ -863,13 +863,18 @@ unsafe fn give_image(
     out: *mut ImageInfo,
     make: impl FnOnce(&Script) -> Result<ImageInfo, String>,
 ) -> Status {
-    answer(id, |host| {
+    let mut made = None;
+    let status = answer(id, |host| {
         let script = host.scripts.get(&id).ok_or((abi::FAILED, String::new()))?;
-        let image = make(script).map_err(|error| (abi::FAILED, error))?;
+        made = Some(make(script).map_err(|error| (abi::FAILED, error))?);
+        Ok(())
+    });
+    // Not inside `answer`: a fault here would leave the state borrowed
+    if let Some(image) = made {
         // SAFETY: guaranteed by the caller.
         unsafe { out.write(image) };
-        Ok(())
-    })
+    }
+    status
 }
 
 unsafe extern "C" fn api_load_image(id: ScriptId, path: Str, out: *mut ImageInfo) -> Status {
@@ -1062,7 +1067,8 @@ unsafe extern "C" fn api_draw_in_world(
     ask((), || unsafe { scene::draw(id, &*shape, through_walls) });
 }
 
-/// A path from a script, which may start in its folder.
+/// A path from a script, which may start in its folder. Only inside [`ask`], which makes sure that
+/// the stack is long enough: the hook's state is borrowed meanwhile.
 ///
 /// # Safety
 /// The text must be valid.
@@ -1074,10 +1080,7 @@ unsafe fn in_folder(id: ScriptId, path: Str) -> PathBuf {
 
 unsafe extern "C" fn api_load_sound(id: ScriptId, path: Str, out: *mut u32) -> Status {
     // SAFETY: the script passes a valid text and a place for the answer.
-    unsafe {
-        let path = in_folder(id, path);
-        create(id, out, || sounds::load(id, &path))
-    }
+    unsafe { create(id, out, || sounds::load(id, &in_folder(id, path))) }
 }
 
 unsafe extern "C" fn api_create_sound(
@@ -1122,9 +1125,11 @@ unsafe extern "C" fn api_stop_sound(id: ScriptId, playing: u32) {
 }
 
 unsafe extern "C" fn api_play_music(id: ScriptId, path: Str, volume: f32) -> Status {
-    // SAFETY: the script passes a valid text.
-    let path = unsafe { in_folder(id, path) };
-    attempt(id, || sounds::play_music(id, &path, volume))
+    attempt(id, || {
+        // SAFETY: the script passes a valid text.
+        let path = unsafe { in_folder(id, path) };
+        sounds::play_music(id, &path, volume)
+    })
 }
 
 unsafe extern "C" fn api_is_music_playing(id: ScriptId) -> bool {
@@ -1330,10 +1335,10 @@ unsafe extern "C" fn api_create_object(
     pose: *const Pose,
     out: *mut u32,
 ) -> Status {
-    let folder = with(|host| host.scripts.get(&id).map(|script| script.folder.clone()));
     // SAFETY: the script passes a shape with a valid text, a pose and a place for the answer.
     unsafe {
         create(id, out, || {
+            let folder = with(|host| host.scripts.get(&id).map(|script| script.folder.clone()));
             objects::create(id, &*shape, &folder.unwrap_or_default(), &*pose)
         })
     }
