@@ -151,7 +151,7 @@ All take a vehicle handle (from engine call 479) first, unless noted. They retur
 
 | Id | Function | Wrapper | Other arguments | Does |
 | -- | -------- | ------- | --------------- | ---- |
-| 483 | `0x1db4e0` | `0x160590` | mode | Notes the point where the vehicle stands and sets a mode; `0` ends it (inferred: holds the vehicle there). The garage uses mode `2` on the preview kart |
+| 483 | `0x1db4e0` | `0x160590` | mode | Holds the vehicle where it stands: `1` on all axes, `2` with the height free, `0` lets go. Another mode does nothing while it is held: call it with `0` first. See [Holding a kart](physics.md#holding-a-kart). The garage uses mode `2` on the preview kart |
 | 485 | `0x1dc5d0` | `0x15fe80` | record out (708), path | Clears the record and loads a setup file. If the path is empty, the file is missing, or it is for another kart, fills in the kart's defaults and returns `1` (observed) |
 | 486 | `0x1dbc00` | `0x15fec0` | record, path | Writes a setup file. Returns `1` if it can't open it |
 | 487 | `0x1dc2e0` | `0x15ff00` | record | Writes the record's indexes into the vehicle. If the tyre set isn't of the given type, picks the least worn set of that type |
@@ -171,8 +171,8 @@ All take a vehicle handle (from engine call 479) first, unless noted. They retur
 | 527 | `0x1e0b50` | `0x160af0` | description out (7,520) | As 490 without a record, for a vehicle of that pool (observed) |
 | 528 | `0x1e0b90` | `0x160b20` | — | Destroys a vehicle of that pool (observed) |
 | 840 | `0x2ffc10` | `0x163180` | type `0`, data, 840, player; no handle | Shares a setup with a player |
-| 858 | `0x300320` | `0x163350` | client id, size out, data out; no handle | The setup received from a player |
-| 860 | `0x3003a0` | `0x163390` | client id (slot `+0x8594`), 708, record; no handle | Sends the setup to the server (network message 26) |
+| 858 | `0x300320` | `0x163350` | entity id (slot `+0x8594`), size out, data out; no handle | The setup received for another player's kart |
+| 860 | `0x3003a0` | `0x163390` | entity id of the local kart (slot `+0x8594`), 708, record; no handle | Sends the setup to the server (network message 26) |
 
 Live values of call 491:
 
@@ -360,7 +360,13 @@ What the garage shows isn't always the raw value:
 | Idle, carburettor | the index |
 | Brake bias, radiator cover | per cent |
 
-`0x66DE64` holds the units setting: `0` metric, `1` imperial, `2` metric with psi.
+`0x66DE64` holds the units setting, `units` in [`[misc]`](profile-and-config.md#misc-aids-net-autochat) of the profile:
+
+| Value | Units | Lengths | Fuel | Pressure | Speed | Temperature |
+| ----- | ----- | ------- | ---- | -------- | ----- | ----------- |
+| `0` | metric | mm, cm | litres | bar | km/h | °C |
+| `1` | US | inches | gallons | psi | mph | °F |
+| `2` | UK | mm, cm | litres | psi | mph | °C |
 
 ## In the kart slot
 
@@ -369,8 +375,8 @@ Fields of the [kart slots](game-state.md#kart-slots) that matter here:
 | Offset | Content |
 | ------ | ------- |
 | `0x0030` | kart id |
-| `0x8594` | the player's network client id |
-| `0x9BF8` | setup record. The local kart's is read from the vehicle every frame (`0x28ef0`); the others' come from call 858 (`0x852f0`) |
+| `0x8594` | the kart's entity id: the key for engine calls 858 and 860. Not the client id of the [player list](network.md#player-list) |
+| `0x9BF8` | setup record. The local kart's is read from the vehicle (`0x28ef0`) every 30 ms in the client tick, and every frame while the pit, track or live replay screen draws, see [Live block](game-state.md#live-block); the others' come from call 858 (`0x852f0`) |
 | `0x9EBC` | handle of the kart's vehicle in the second pool, for engine calls 525–528 |
 
 ## Runtime check
@@ -403,6 +409,5 @@ Not covered: online play (remote setups, sharing, server rules), 515, saving thr
 ## Unknowns
 
 - Whether a server checks setups, or what it does with a kart whose setup a script changed without call 860. No check was seen, but the server's code wasn't searched in full.
-- What the modes of engine call 483 do.
 - Description bytes `7416`–`7435` and `7516`: nothing in the stock karts uses them.
 - How each value changes the handling. This file covers what is stored and when it acts, not what it does to the lap time.
