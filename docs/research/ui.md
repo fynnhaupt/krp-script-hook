@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of the exported pseudocode and disassembly, the game's own `ui`, `dashes` and `misc` files, and one [runtime check](#runtime-check). "Observed" means seen in the running game, "inferred" means deduced; the rest was read in the code or the files, but not tried.
+- Source: static analysis of the exported pseudocode and disassembly, the game's own `ui`, `dashes` and `misc` files, and [runtime checks](#runtime-check). "Observed" means seen in the running game, "inferred" means deduced; the rest was read in the code or the files, but not tried.
 
 Menus, dialogs, the on-track HUD and the text drawn over them. Terms as in [engine-calls.md](engine-calls.md) and [game-events.md](game-events.md). Engine calls go through the engine dispatcher (pointer at `0x60BDB8`) with the arguments in the order given here; numbers with a fraction are `double`, results come back through pointers.
 
@@ -13,16 +13,19 @@ Menus, dialogs, the on-track HUD and the text drawn over them. Terms as in [engi
 | Change a text, colour or state in a game menu | Find the widget with 266, then 274, 277, 267–271 | Observed |
 | Show a message box | Load `idd_error`, set `id_message`, open it with 262, or use the game's own [error page](#message-boxes) | Observed |
 | Show an own panel, in the menus or on track | Load an own `.mnu` file, see [An own panel](#an-own-panel) | Observed |
-| Get the events of an own panel | Give an own callback to `0x268a80` | Delivery once a frame observed (with an engine callback); an own function not tried |
+| Get the events of an own panel | Give an own callback to `0x268a80`; its name argument can be NULL | Observed |
 | Press a button in a game menu | Call the panel's callback with event 9 and the button's name | Observed |
 | Look up a translated text | 257 | Observed |
-| Draw text and shapes | 186–190, 233–245, during event 5 of a panel or the plugin's `Draw` | Read |
-| Replace a menu, picture, font or text of the game | Put a loose file at the same path, see [Files](#files) | Read |
+| Draw text, pictures and shapes | 186–190, 233–245, during event 5 or 19 of a panel, or the plugin's `Draw` (read) | Observed |
+| Replace a menu, picture, font or text of the game | Put a loose file at the same path, see [Files](#files) | Read; the order observed with files elsewhere |
 
-Three traps:
+Traps:
 
 - **Texts of buttons, spins and text widgets hold 99 characters.** The game copies them into a 100-byte field without checking the length, so a longer one overwrites what follows.
-- **Set colours in lists only where `selectable` is `0`.** With `selectable 1` the list ignores the colours of single cells (observed).
+- **Set colours in lists only where `selectable` is `0`.** With `selectable 1` the list ignores the colours of single cells, and with `0` it sends no row clicks (both observed), so a list has one or the other.
+- **Check the name for NULL in an own callback.** For events 1 to 8 the engine passes a null pointer (observed for 1 to 5). Only the game's wrapper turns it into an empty text.
+- **Do not open a panel with the hide flag over the game's own panels.** See [Lifecycle](#lifecycle-of-a-panel).
+- **Do not use a handle that is not loaded.** Filling a panel whose menu was missing ended the game, and so did a second 261 on an unloaded panel (observed).
 - **The UI belongs to the main thread.** Nothing in it is locked.
 
 ## How it fits together
@@ -32,9 +35,9 @@ Three traps:
 - A loaded panel is not visible until it is opened (262). Up to 20 can be open, in a stack from bottom to top.
 - The engine sends events to the panel's callback. The game registers one engine function for all of its panels, which turns the events into game event 3.
 
-**Handles** are plain numbers: `menu << 20 | panel << 12 | widget`, each counted from `1` in file order. `testing_pit` is `0x301000`, its third widget `0x301003` (observed). `0` is never valid. `0x25b8b0` resolves a panel, `0x266c50` a widget; neither checks that the panel exists, so an invented handle can crash the game.
+**Handles** are plain numbers: `menu << 20 | panel << 12 | widget`, each counted from `1` in file order. `testing_pit` is `0x301000`, its third widget `0x301003` (observed). `0` is never valid. `0x25b8b0` resolves a panel, `0x266c50` a widget; neither checks that the panel exists, so an invented handle crashes the game (observed).
 
-**Coordinates** are fractions, `0` to `1`, from the top left of a centred 16:9 area of the window.
+**Coordinates** are fractions, `0` to `1`, from the top left of the largest centred 16:9 area of the window. Only calls 189, 243 and 245 count from the whole window.
 
 **Colours** in memory are `0xAABBGGRR`: `0xFF0000FF` is opaque red (observed).
 
@@ -52,6 +55,8 @@ Loading a panel a second time fails (`1`), and so does opening one twice (observ
 
 Flags of 262: bit 0 **modal**, panels below get no input; bit 1 **hides** the panels below. `topmost` keeps the panel above those opened later without bit 0 and without `topmost`. A box over a menu is `(panel, 1, 1)`; a window that leaves the game usable is `(panel, 0, 1)`.
 
+The hide flag is unsafe over panels that open or close others in events 3 and 4. `testing_pit` does that with the panel of its tab: closing a box opened with `(box, 2, 1)` took the wrong entry off the list, so the box stayed and an own panel beneath it was gone without event 4 (observed). The engine looks up the entry before it sends the events and uses the old position after them.
+
 A screen change closes only the screen's own panels. An own panel stayed open from the track to the pit (observed), so a script has to close it.
 
 ### The game's wrapper
@@ -60,7 +65,7 @@ The game module loads panels with `0x11f640(out handle, name, callback)`, which 
 
 `int callback(int panel, int event, int value, const char *widgetName)`
 
-A script can call `0x268a80` directly with its own function of this form, which needs no table entry. The engine accepts `0` for "no callback" (observed).
+A script can call `0x268a80` directly with its own function of this form, which needs no table entry (observed). The engine accepts `0` for "no callback" (observed).
 
 ## Events
 
@@ -70,30 +75,30 @@ A script can call `0x268a80` directly with its own function of this form, which 
 | 2 | `0` | About to be unloaded |
 | 3 | `0`, or `1` if uncovered again | Shown |
 | 4 | `0`, or `1` if covered by a panel with the hide flag | Hidden |
-| 5 | `1` if a modal panel lies above it | Every frame, before the widgets are drawn |
+| 5 | `1` if a modal panel lies above it | Every frame, before any widget is drawn |
 | 6 | | Back key (Esc). Return `1` to keep it from the panels below |
 | 7 | | Accept key (Enter). Same |
 | 8 | | Third key (space), not while typing. Same |
-| 9 | | Button clicked |
-| 10 | `0` selected, `1` deselected | Tab |
-| 11 | `0` first button, `1` second; repeats while held | Spin |
-| 12 | `0` set by call 303, `1` dragged, `2` released, `3` by its buttons | Slider |
+| 9 | | Button clicked, on release |
+| 10 | `0` selected, `1` deselected | Tab; both tabs get one |
+| 11 | `0` first button, `1` second, on release; repeats while held | Spin |
+| 12 | `0` by its buttons or call 303, `1` dragged, `2` released | Slider |
 | 13 | New state | Checkbox |
 | 14 | | Radio button selected |
-| 15 | `0` click, `1` double click (within 300 ms) | List row |
+| 15 | `0` click, `1` double click (within 300 ms) | List row; not with `selectable 0` |
 | 16 | Column | List header clicked |
 | 17 | `1` Enter, `2` Esc, `3` each frame while focused, `4` focus lost by a click elsewhere | Edit box |
-| 18 | Item index | Pull-down list |
+| 18 | Item index, in the sorted order | Pull-down list |
 | 19 | | Custom drawing, after the widget itself; only after call 264 |
 | 20 | | Guide of the widget clicked |
 
-For 9 to 20 the last argument is the widget's name as in the `.mnu` file. Compare without case, as the game does.
+For 9 to 20 the last argument is the widget's name as in the `.mnu` file. Compare without case, as the game does. An own callback got 1 to 5, 9 to 15 and 17 to 19 as in the table (observed; for 17 only `1` and `3`). A panel queues at most five events per frame and drops the rest.
 
-The keys for 6 to 8 are the actions `SYST_ESCAPE`, `SYST_ENTER` and `SYST_SPACE`; see [Keys](#keys).
+While an edit box has the focus, it takes the typed characters, 6 to 8 do not come for its keys, and the game stops reading the keyboard state (`0x2f9650`), so keys do not steer the kart either (read). The keys for 6 to 8 are the actions `SYST_ESCAPE`, `SYST_ENTER` and `SYST_SPACE`; see [Keys](#keys).
 
-**Order in a frame:** input, network, world 3, UI update `0x262100` (events 6–18 and 20), game event 1, sound, 3D scene, UI drawing `0x2624b0` (events 5 and 19), screenshot, buffer swap. The update goes through the panels from top to bottom, and in a panel from the last widget to the first, so the later widget in the file gets the mouse. Drawing goes the other way round, then come the open pull-down list, guide, tooltip (after 1 s of hovering, or right click) and pointer.
+**Order in a frame:** input, network, world 3, UI update `0x262100` (events 6–18 and 20), game event 1, sound, 3D scene, UI drawing `0x2624b0` (events 5 and 19), screenshot, buffer swap. The update goes through the panels from top to bottom, and in a panel from the last widget to the first, so the later widget in the file gets the mouse. Drawing has three passes from bottom to top: event 5 to **all** panels, sorting of the lists, then the widgets of all panels (each followed by its event 19). Then come the open pull-down list, guide, tooltip (after 1 s of hovering, or right click) and pointer.
 
-So the HUD, which is drawn in event 5 of the HUD panel, and a plugin's `Draw` with it, lie beneath all widgets of that panel and beneath the panels above it.
+So what is drawn in event 5 lies beneath the widgets of **every** open panel, even for the topmost one (observed). That includes the HUD and a plugin's `Draw`. To draw on top, open a panel, ask for event 19 with 264, and draw there (observed).
 
 ## Engine calls
 
@@ -126,7 +131,7 @@ Most return `0`, and `1` if the widget is missing or of another type. A few do n
 | 261 | `(panel)` | Unloads it |
 | 262 | `(panel, flags, topmost)` | Opens it |
 | 263 | `(panel)` | Closes it |
-| 264 | `(widget)` | Asks for event 19 after the widget is drawn |
+| 264 | `(widget)` | Asks for event 19 after the widget is drawn (observed) |
 | 265 | `(widget, out x0, out y0, out x1, out y1)` | Rectangle, four `float` (observed) |
 | 266 | `(panel, name, out widget)` | Finds a widget by name, ignoring case; `1` if missing (observed) |
 | 267, 268 | `(widget)` | Shows, hides (observed) |
@@ -137,23 +142,23 @@ Most return `0`, and `1` if the widget is missing or of another type. A few do n
 
 | Id | Widgets | Arguments after the widget | Does |
 | -- | ------- | -------------------------- | ---- |
-| 270 | bitmap | `(file, parameters)` | Other picture |
-| 271 | button, tab, checkbox, radio, edit box | `(on)` | Button: pressed look. Tab, radio: select (`0` does nothing). Checkbox: state (observed). Edit box: focus |
+| 270 | bitmap | `(file, paint)` | Other picture; `paint` as in 234, or `0` |
+| 271 | button, tab, checkbox, radio, edit box | `(on)` | Button: pressed look. Tab, radio: select (`0` does nothing); a tab sends event 10, a radio button nothing. Checkbox: state. Edit box: `1` gives it the focus, `0` returns `1` and does nothing (all but the button observed) |
 | 272 | checkbox | `(out int)` | State (observed) |
 | 273 | button, bitmap | `(out int)` | Whether the mouse is over it |
 | 274 | button, spin, edit box, text | `(text)` | Sets the text (observed) |
 | 275 | same | `(int)` | Sets a number as text |
 | 276 | same | `(key)` | Sets a translated text |
 | 277 | text | `(colour)` | Colour (observed) |
-| 278 | edit box | `(size, out text)` | Reads the text |
+| 278 | edit box | `(size, out text)` | Reads the text (observed) |
 | 279 | edit box | `(length)` | Longest text, `99` unless set |
 | 280 | edit box, multiline | `(text, colour)` | Appends a line |
-| 281 | edit box | | Keeps the focus after Enter |
-| 298 | pull | `(text)` | Adds an item |
-| 299 | pull | `(text)` | Selects the item with this text |
-| 300 | pull | `(out text)` | The selected one |
+| 281 | edit box | | Keeps the focus after Enter, which otherwise ends it (observed without 281) |
+| 298 | pull | `(text)` | Adds an item (observed) |
+| 299 | pull | `(text)` | Selects the item with this text (observed) |
+| 300 | pull | `(out text)` | The selected one (observed) |
 | 301 | pull | | Removes all |
-| 302 | pull | `(flags)` | Sorts by alphabet; bit 0 ignores a leading `*` |
+| 302 | pull | `(flags)` | Sorts by alphabet; bit 0 ignores a leading `*` (observed) |
 | 303 | slider | `(position)` | Moves it (observed); also sends event 12 with value `0` |
 | 304 | slider | `(out int)` | Position (observed) |
 | 305 | slider | `(maximum)` | Range `0` to maximum (observed) |
@@ -163,53 +168,55 @@ There is no call to read the text of a button, spin or text widget back; read it
 
 ### Lists
 
-Rows are numbered from `0` in the order they were added. Sorting changes the display only, not the numbers (observed).
+Rows are numbered from `0` in the order they were added. Sorting changes the display only, not the numbers (observed). Removing a row moves the later ones down by one (observed).
 
 | Id | Arguments after the list | Does |
 | -- | ------------------------ | ---- |
 | 282 | `(out row, text)` | Adds a row, with the text in column 0 (observed) |
 | 283 | `(row, column, text)` | Sets a cell (observed). `row` = number of rows adds one (observed) |
 | 284 | `(row, column, size, out text)` | Reads a cell (observed) |
-| 285, 286 | `(row, int)`, `(row, out int)` | A number of one's own per row |
-| 287, 288 | `(row, column, int)`, `(row, column, out int)` | A number per cell, used by the numeric sort |
+| 285, 286 | `(row, int)`, `(row, out int)` | A number of one's own per row; it moves with the row (observed) |
+| 287, 288 | `(row, column, int)`, `(row, column, out int)` | A number per cell, used by the numeric sort (observed) |
 | 289 | `(row, column, colour)` | Cell colour; only with `selectable 0` (observed). The game never uses it |
 | 290 | `(row, column, 0–2)` | Cell colour, one of the list's `color1` to `color3`; same limit (observed) |
 | 291 | `(row, column, sprite)` | Picture for a sprite column, from 233 |
-| 292 | `(row)` | Selects, `-1` for none |
+| 292 | `(row)` | Selects (observed), `-1` for none |
 | 293 | `(out row)` | Selected row, `-1` for none (observed) |
-| 294 | `(row)` | Removes |
-| 295 | `(count)` | Keeps the first rows; `0` empties the list |
-| 296 | `(column, descending, by number)` | Sorts, at the next drawing (observed for text) |
+| 294 | `(row)` | Removes (observed) |
+| 295 | `(count)` | Keeps the first rows (observed); `0` empties the list |
+| 296 | `(column, descending, by number)` | Sorts at once and again at every drawing, so new rows fall into place; by text or by the numbers of 287 (observed) |
 | 297 | | Scrolls along with new rows. No callers |
 
 ### Drawing
 
-Positions as above. The calls draw at once, so they only make sense while the UI is drawn: in event 5 or 19, or in a plugin's `Draw` (inferred).
+The calls draw at once, so they only make sense while the UI is drawn: in event 5 or 19 (observed), or in a plugin's `Draw` (inferred). `size` of a text is a fraction of the height. "Whole window" means that positions count from the window and not from the 16:9 area; the two only differ in windows of another shape. All tried in the runtime check, except 188, 234 and 238.
 
 | Id | Arguments | Does |
 | -- | --------- | ---- |
 | 186 | `(out font, file)` | Loads a `.fnt` file |
 | 187 | `(font, x, y, size, colour, text, align)` | Draws text; `align` `0` starts at x, `1` centred, `2` ends at x |
-| 188 | `(font)` | Frees the font |
-| 189 | `(font, x, y, size, colour, text)` | A variant without `align`. Not traced |
-| 190 | `(out width, font, size, text)` | Width of a text |
-| 233 | `(out sprite, file)` | Loads a picture |
-| 234 | `(out sprite, file, parameters)` | Same, with parameters |
+| 188 | `(font)` | Frees the font (read) |
+| 189 | `(font, x, y, size, colour, text)` | Draws text from x on, whole window |
+| 190 | `(out width, font, size, text)` | Width of a text, `float`, as a fraction of the area |
+| 233 | `(out sprite, file)` | Loads a picture: `.tga`, or `.arr` and `.frm`, see [Pictures](#pictures) |
+| 234 | `(out sprite, file, paint)` | Same, with a `.pnt` file whose pictures replace those of the same name; `0` for none |
 | 235 | `(sprite, x0, y0, x1, y1)` | Draws it |
-| 236 | `(sprite, colour, x0, y0, x1, y1)` | Draws it tinted |
-| 237 | `(sprite, double)` | Not traced; the dash uses it for the rev graph, so it picks the frame of a `.frm` sprite (inferred) |
-| 238 | `(sprite)` | Frees it |
-| 239 | `(float[12], colour)` | Filled shape from four points |
-| 240 | `(sprite, points, colour)` | Picture on four points |
+| 236 | `(sprite, cell, x0, y0, x1, y1)` | Draws one cell of an `.arr` picture, counted from `0`, row by row |
+| 237 | `(sprite, position)` | Picks the frame of a `.frm` picture for the next drawing, `0` to `1` |
+| 238 | `(sprite)` | Frees it (read) |
+| 239 | `(float[12], colour)` | Filled shape from four points of x, y and an unused z |
+| 240 | `(sprite, float[12], colour)` | Picture on four points, tinted: top left, bottom left, bottom right, top right |
 | 241, 242 | `(x0, y0, x1, y1, colour)` | Filled rectangle, outline |
-| 243, 245 | same | Same, over the whole window instead of the 16:9 area |
-| 244 | same | Not traced |
+| 243 | same | Filled rectangle, whole window |
+| 244, 245 | same | Line between two points; 245 whole window |
+
+Only 240 can tint a picture.
 
 `align` in 187 is not numbered like `align` in the `.mnu` data, where `1` is right and `2` centre.
 
 ## Files
 
-All in `ui.pkz`, but the engine looks for a **loose file first**: opening a file (`0x1bc200`) tries the memory cache, then the plain path from the game folder, then the `.pkz` next to it. So a file `ui\english.str` in the game folder would win over the packed one, and a new `ui\german.str` would add a language, because the folder listing (`0x1bd4c0`) merges both. Read, not tried.
+All in `ui.pkz` (any zip file will do), but the engine looks for a **loose file first**: opening a file (`0x1bc200`) tries the memory cache, then the plain path from the game folder, then the `.pkz` next to it. So a file `ui\english.str` in the game folder would win over the packed one, and a new `ui\german.str` would add a language, because the folder listing (`0x1bd4c0`) merges both. Observed with a folder and a `.pkz` outside the game folder: the loose file won, a packed one was still found, and the listing held each name once. Not tried in the game folder.
 
 The game loads `ui\ui.ui` in game event 0, with the language from `global.ini` (`[ui]`, `language`). Plugins are loaded earlier in the same event, so a hook on call 248 made in `Startup` could pass another file.
 
@@ -259,9 +266,18 @@ Inside `list`: `rect`, `spacing` (row height), `numcolumns` (up to 20), `columns
 - `.str`: one file per language, named after it, up to 20. Line pairs: the key (up to 49 characters), then the text (up to 2047). `/r` breaks the line in tooltips and guides. `english.str` has about 715 pairs. Texts for messages made by the code have keys starting with `CC_`.
 - `.fnt`: a bitmap font. `FNT\0`, 260 bytes name, `int` height, 256 glyph records of 10 `int` each, a kerning table (count, then 8 bytes per pair), then width, height, size and data of the texture. So a text can hold only 256 different characters.
 
+### Pictures
+
+Text files with `key = value` lines, next to the `.tga` files they name (both observed with own files):
+
+- `.arr`, a grid of cells in one picture: `sprite`, `num_x_slots`, `num_y_slots`.
+- `.frm`, an animation: `num_frames`, `frame0` and on, `animate`, `anim_length`, `anim_loop`. With `animate = 1` and no length, 237 picks the frame, as the dash does for the revs. With a length the picture plays by itself; 237 then sets the time (read). Without `animate` 237 has no effect (read).
+
+A `.pnt` file is the paint of a kart: the game passes `karts\<kart>\paints\<paint>.pnt` to 270 and 234 (`0xbaf10`, `0xbe960`, `0xcf6b0`; read).
+
 ## An own panel
 
-Observed, in the pit and on track, with a file of one panel and a text, button, checkbox, slider and list:
+Observed in the pit with all widget types but the bitmap, and on track with some of them:
 
 1. Write `own.mnu`. Fonts, pictures and texts can come from the game's `ui` folder.
 2. Write a second file with `{`, `addmenu <full path of own.mnu>` and `}`. The path must not hold a space, and has room for 111 characters.
@@ -275,7 +291,7 @@ Observed, in the pit and on track, with a file of one panel and a text, button, 
 The first own menu is number 16, so its first panel has the handle `0x1001000` (observed).
 
 - On track the pointer is hidden: switch it on with 251 `(1)` and off again afterwards. The pointer appeared over the driving view, and the session went on (observed).
-- The sounds of all menus are loaded at start, so an own panel is silent (inferred). `0x266870(widget data)` loads them for one widget.
+- The sounds of all menus are loaded at start, so an own panel is silent (inferred). `0x266870(widget)` loads them for one widget.
 - There is no function to remove a single menu.
 - A path with spaces can go through `0x265960(menu number << 20, path)`, which takes the path as an argument and does not split it. The caller then has to allocate the menu itself: 664 zeroed bytes from the engine's allocator `0x1bf9d0`, stored in the free place of the table. Not tried.
 
@@ -302,9 +318,9 @@ The screen says which panels exist. Table at `0x3E98E0`, 40 bytes per screen: `+
 | `0x11a870(…)` | Replaces the last screen of the path |
 | `0x11aa10()` | Back (observed) |
 | `0x11ad70(group, path, argument)` | Goes to a path in a group (observed) |
-| `0x11b080(path, argument)` | Goes to a path without noting the way back |
+| `0x11b080(path, argument)` | Goes to a path and forgets the way back |
 
-All go through `0x11a420`, which leaves and enters only the screens that differ between the two paths. Back returns to the latest noted path whose level is not above the current one; a path with level `-1` is never noted.
+The first three, and back within a group, go through `0x11a420`, which leaves and enters only the screens that differ between the two paths. `0x11ad70` and `0x11b080` leave all screens and enter all new ones. Back returns to the latest noted path whose level is not below the current one; without one it closes the group and takes the latest path of the group beneath with level `1` or more. A path with level `-1` is never noted. Only the last screen of a path gets its frame function.
 
 Groups are `ui`, `race` and `spectate` (table at `0x3E9EA0`, 24 bytes: name, enter, leave). The stack of open groups at `0x66E300` has entries of 596 bytes: `+0` group, `+4` number of screens, `+8` four screen numbers, `+0x18` level, `+0x1C` argument, `+0x20` number of noted paths (up to 20), `+0x24` those paths, 28 bytes each.
 
@@ -518,18 +534,18 @@ In event 5 the callbacks set the camera and karts for the scene, draw the drivin
 
 - A text set in `ID_MESSAGE` of `testing_hud` and shown with 267 stayed (observed). The multiplayer HUD sets and hides its message and chat texts itself.
 - Esc opens the pause menu `test_panel`. In a test session it pauses the game and shows the pointer; engine call 835 then returned `1`, and `0` after `ID_CONTINUE` (observed).
-- The multiplayer HUD also draws flags and start lights from `misc\hud\flags.cfg` and `misc\hud\startlights.cfg` (`pos/left`, `top`, `right`, `bottom`, and one picture per flag or light), and position and name above other karts. The keys `1` to `0` send the ten quick chats at `0x66DEA8` (40 bytes each), F5 shows the chat history.
+- The multiplayer HUD also draws flags and start lights from `misc\hud\flags.cfg` and `misc\hud\startlights.cfg` (`pos/left`, `top`, `right`, `bottom`, and one picture per flag or light), and position and name above other karts. The keys `1` to `0` send the ten quick chats at `0x66DEA8` (40 bytes each) while the chat input is closed; F5 shows and hides the chat history. All read, none tried.
 
 ### Dash
 
-The dash is drawn in two ways: on the steering wheel in 3D (`gfx_c.cfg`, `gfx_s.cfg`), and as a HUD in 2D (`dashes\<dash>\hud\hud_c.cfg`, or `hud_s.cfg` if `type` in the kart's `hud.cfg` is `shifter`). The 2D one is drawn when `0x66E080` is set (inferred: the option "Show HUD") or the view is not the cockpit (inferred). In the cockpit view with the default options it was not there (observed). It is read when the track screen opens (`0x224a0`).
+The dash is drawn in two ways: on the steering wheel in 3D (`gfx_c.cfg`, `gfx_s.cfg`), and as a HUD in 2D (`dashes\<dash>\hud\hud_c.cfg`, or `hud_s.cfg` if `type` in the kart's `hud.cfg` is `shifter`). The 2D one is drawn when `0x66E080` is set, the option "Show HUD" (`show_HUD` under `[view]` in `profile.ini`, default `0`), or when the view is not the one from inside the kart (inferred). In the cockpit view with the default options it was not there (observed). It is read when the track screen opens (`0x224a0`).
 
 | Key | Meaning |
 | --- | ------- |
 | `num_screens` | Screens the player can step through; up to 5 in all |
 | `newlap_screen`, `newsplit_screen` | `n`: after a lap or split, show screen `num_screens + n - 1`; `0`: stay |
 | `offset/x`, `offset/y` | Position of the whole dash |
-| `rpm_lights/…` | `num`, `sprite` (files `name01.tga`, …), `min` (below `0`: from the maximum), `step`, `pos`, `spacing`, `size` |
+| `rpm_lights/…` | `num`, `sprite` (files `name01.tga`, …), `min` (below `0`: counted back from `rpm/max` in the kart's `hud.cfg`, for `shifter` from `gear/switch`), `step`, `pos`, `spacing`, `size` |
 | `gear/switch/…` | Shift light above the revs in `gear/switch` of the kart's `hud.cfg`: `enable` (`1` own sprite, `2` blinks the lights), `sprite`, `pos`, `size`, `frequency` |
 | `screenN/enable` | |
 | `screenN/container/…` | Background: `sprite`, `pos`, `size` |
@@ -606,7 +622,7 @@ The text shown is in the data at `+472` (button), `+896` (spin) and `+108` (text
 
 | Address | Type | Content |
 | ------- | ---- | ------- |
-| `0x96C808` | `float` | Ratio (observed) |
+| `0x96C808` | `float` | Ratio from the `.ui` file (observed); the drawing calls use `0x9770F0` (observed) |
 | `0x96C80C` | text | Folder prefix, `ui\` |
 | `0x96D0E4` | `int` | Current language |
 | `0x96D0E8`, `0x96D0F0` | | Texts: 2104 bytes each, `+0` used, `+4` key, `+54` text |
@@ -616,7 +632,7 @@ The text shown is in the data at `+472` (button), `+896` (spin) and `+108` (text
 | `0x96D76C` | 20 × 20 bytes | Open panels, bottom first: handle, visible, modal, hides, topmost (observed) |
 | `0x96D910` | pointer | Open pull-down list |
 | `0x96D91C`, `0x96D924`, `0x96D928` | `int` | Back, accept, third key |
-| `0x96D938`, `0x96D93C` | `float` | Mouse position |
+| `0x96D938`, `0x96D93C` | `float` | Mouse position; copied every frame from `0x978890`, `0x978894` (observed) |
 | `0x96D940`, `0x96D944` | `int` | Left, right button just pressed |
 | `0x96D948`, `0x96D94C` | `int` | Left, right button held |
 | `0x96D950` | `int` | Wheel |
@@ -626,7 +642,7 @@ To see which menu is open, read the list at `0x96D76C` and compare with the hand
 
 ## Runtime check
 
-2026-12-22, `release14`, with the probe on the test track (`probe.ps1 start -Name ui -Track krptest`, window not minimized): engine calls and direct calls from the probe, memory read back, and screenshots.
+2026-12-22, `release14`. First with the probe on the test track (`probe.ps1 start -Name ui -Track krptest`, window not minimized): engine calls and direct calls from the probe, memory read back, and screenshots.
 
 | Tried | Result |
 | ----- | ------ |
@@ -639,13 +655,24 @@ To see which menu is open, read the list at `0x96D76C` and compare with the hand
 | Callbacks of the pit, HUD and pause panels called with events 6 and 9 | Settings opened, pause menu opened and closed; plugins got `RunStop` and `RunStart` |
 | Text at `0x6709E0`, then `background/errorpage`, then `0x11aa10` | Error page with the text, then the pit again |
 
-Not covered: real mouse clicks and keys, a callback of one's own, tabs, spins, edit boxes, radio buttons and pull-down lists, the drawing calls, loose files in the game folder, other window shapes, VR, and everything in multiplayer.
+Then a second check of the claims above, with a small DLL of our own, loaded into the game through the probe. It holds the callback of an own panel with all widget types but the bitmap, logs each event, and draws in events 5 and 19. For the mouse and keys it wrote the position and buttons at `0x978890` and `0x9788A0` and the typed characters at `0x978668`, and ran the UI update `0x262100` once more.
+
+| Tried | Result |
+| ----- | ------ |
+| Own function as callback | Called with events 1 to 5; the name was NULL |
+| Clicks on tab, radio button, checkbox, spin, slider, list and button; choosing in the pull-down list; typing and Enter in the edit box | The events and values of the [table](#events) |
+| All drawing calls but 234, in event 5 of the topmost panel | Drawn, but beneath the widgets of the pit menu |
+| The same with the UI ratio at `0x9770F0` set to 4:3 | 189, 243 and 245 stayed at the window's edge, the others moved with the menu |
+| 264, then a rectangle in event 19 | On top of the own panel |
+| 294, 285, 286, 287, 296, 295 | Rows moved up with their number; descending by number, a click on the first row gave the row with the highest number at once |
+| Box above the own panel with `(1, 1)`, then `(2, 1)` | Event 5 with value `1`; then events 4 and 3 with value `1`, and the wrong entry removed, see [Lifecycle](#lifecycle-of-a-panel) |
+| Loose folder and `.pkz` with the same file name | The loose file was read, the listing was merged |
+
+Not covered: a real mouse and keyboard, events 6 to 8, 16 and 20, guides and tooltips, `.pnt` files, loose files in the game folder, VR, and everything in multiplayer.
 
 ## Unknowns
 
-- What call 189 does differently from 187, and calls 237 and 244 in detail.
-- What the third argument of 270 and 234 (parameters) can hold.
-- Whether an own panel takes the mouse while driving without disturbing the controls, and whether a focused edit box keeps the keys from the kart. Needs someone at the mouse and keyboard.
-- Whether loose files in `ui\` work as the code says, and whether the multiplayer data check minds them.
-- Whether `0x66E080` is the option "Show HUD", and which view hides the 2D dash.
-- How the event order looks at the moment a screen changes from within a callback.
+- Whether an own panel takes the mouse while driving without disturbing the controls. Needs someone at the mouse.
+- Whether the multiplayer data check minds loose files in `ui\`.
+- Which views count as "inside the kart" for the 2D dash.
+- What happens when a callback changes the screen and unloads its own panel, with events still in the queue.
