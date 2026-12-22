@@ -60,7 +60,7 @@ testing_day=1
 | The window can't be made | the process ends |
 | The event can't start: a track with a `.key` file that doesn't fit the `[server] id` (`0x96950`) | the process ends |
 | Unknown track in `[event] track` | it starts with the first track of the list, without a message (observed: `essay`) |
-| The port is taken | it starts, but without a socket (`0x9954B0` is `-1`), without a message (observed). Nobody can join |
+| The port is taken | it starts, but without a socket (`0x9954B0` is `-1`), without a message (observed). Nobody can join. It binds one socket for IPv6 and IPv4 (observed), so a test with an IPv4 socket doesn't notice another server |
 | A wrong path for the feed's file | the feed stays off |
 
 So check after a start that the log names the right track, and that the port belongs to the server.
@@ -107,6 +107,14 @@ Tried with a launcher and a DLL of our own, both in Rust (observed, unless marke
 1. In init, replace only the import pointer of `timeGetTime` at `0x383950`. SteamStub does not write the imports again.
 2. The first call of it on the main thread comes from engine init (`0x1a8e00`), with the code unpacked and before the game module is bound. Compare the bytes of a function, then place all hooks there.
 3. The engine dispatcher pointer `0x60BDB8` is still `0` at that moment. Detour `0x159620`, which writes it (20 bytes, room for a 14-byte jump), and store your forwarder instead. This way the hook sees every engine call, also those of game event 45, which reads the settings.
+
+**One detour is enough** (observed, in the server hook of this repository). Of the hooks above it needs only the game event entry `0x3beb0`, placed at the first `timeGetTime`:
+
+- At the entry of event 45 the dispatcher pointer is set, and 811 comes only at the end of that event. So the pointer can be replaced there, without a detour of `0x159620`.
+- Event 46 comes every turn of the loop, right after the network tick: 160 to 170 times per second with an empty server, 67 with a guest. It serves as the frame, without a detour of `0x2fb2b0`.
+- Event 48 comes before anything is closed, so scripts can still use the server.
+
+The version is known before the game has run: the time stamp in the header is readable while the code is still encrypted. SteamStub needs that header: with another time stamp in memory the server ended by itself (observed).
 
 The main loop calls `timeGetTime` too. So the same init works in a server that already runs: started by a remote thread, it placed the hooks on the main thread within 13 ms, and took the dispatcher pointer in the next network tick.
 
@@ -228,7 +236,7 @@ The passwords are not in it, only that there is one. The list of drivers stayed 
 
 | Way | Result |
 | --- | ------ |
-| `Quit` button (window message `WM_COMMAND` 1), or `QUIT` through the remote admin | the normal end: engine shutdown with game event 48, `CLOSE` to the master server, ports free. Gone after 0.1 s (both observed) |
+| `Quit` button (window message `WM_COMMAND` 1), or `QUIT` through the remote admin | the normal end: engine shutdown with game event 48, `CLOSE` to the master server, ports free. Gone after 0.1 s (both observed). The button is the child with id 1 of the server's window, so a program can find it without an address (observed) |
 | `WM_CLOSE`, the X of the window | **doesn't end it**: the window hides (observed) behind an icon in the notification area |
 | `[race] force_quit=1` | ends by itself once the event is over |
 | Killing the process | no `CLOSE`, so the listing stays until the master server drops it (inferred) |

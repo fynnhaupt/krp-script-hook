@@ -3,11 +3,11 @@
 
 mod arguments;
 mod inject;
+mod port;
 mod quit;
 
 use std::ffi::OsString;
 use std::io::Read;
-use std::net::UdpSocket;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -83,10 +83,8 @@ impl Plan {
             return Err(format!("{} is missing.", hook.display()));
         }
 
-        // The server would start without a port, and without a word
         let port = arguments.port;
-        UdpSocket::bind(("0.0.0.0", port))
-            .map_err(|error| format!("The UDP port {port} is not free: {error}"))?;
+        port::check(port).map_err(|error| format!("The UDP port {port} is not free: {error}"))?;
         Ok(Self {
             game,
             folder,
