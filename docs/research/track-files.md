@@ -36,19 +36,19 @@ A track is the folder `tracks\<id>\` in `tracks.pkz` (a zip), or `mods\tracks\<i
 | [`.trp`](#trp) | What is driven on and crashed into, and the centre line. If it doesn't load, the game tries [`.trh`](#trh), a height map (no stock track has one) |
 | [`.rdf`](#rdf) | Finish line, splits, checkpoints, pit stalls, starting grid |
 | [`.amb`](#amb) | Sun, light and sky per weather |
-| `.tsc` | Trackside cameras, see [camera.md](camera.md) |
+| `.tsc` | Trackside cameras, see [camera.md](camera.md#tsc) |
 | `.tga` | Picture for the menu, named in the `.ini` |
 | [`.lyt`](#lyt-and-objects) | Objects such as cones, hay bales and tyres |
 | [`.roc`](#roc) | Roofs that keep the rain off |
 | [`.grv`, `.dfm`](#dynamic-surface-files) | Rubber and deformation to start with |
 | [`bestline.tl`](#bestlinetl) | Racing line |
 | [`marshals.cfg`](#marshalscfg) | Where the marshals stand |
-| `.scr` | Moving objects: flags, turning things, animated textures, see [model-files.md](model-files.md) |
+| `.scr` | Moving objects: flags, turning things, animated textures, see [model-files.md](model-files.md#objects-on-a-track) |
 | `stall.edf` | Model drawn at every pit stall |
 | `line.tga` | Texture of the lines drawn along the start corridors |
 | `.pnt`, `default.pnt` | Paint for the track model; which one depends on `[paint]` in the `.ini` |
 | `.lgh`, `glow.cfg` | Lights and their glow, see [effects-and-weather.md](effects-and-weather.md). No stock track has them |
-| `.env`, `.ssc` | Reverb zones and looped sounds, see [game-sound.md](game-sound.md). No stock track has them |
+| `.ssc`, `.env` | [Looped sounds](game-sound.md#track-sounds-idssc) at fixed places and [reverb rooms](game-sound.md#reverb-idenv). No stock track has them |
 | `<kart>\<name>.stp` | Setups that come with the track (`0x84c20`). No stock track has them |
 | `.key` | Licence of a paid track on a server, up to 100 bytes (`0x96b70`, `0x96950`) |
 
@@ -112,24 +112,26 @@ The game looks up the materials by name, and each surface has a fixed one. Surfa
 | `soil` | 7 | three times that | −0.02 |
 | `sand` | 5 | six times that | −0.04 |
 
-All stock tracks have these values. A track can bring others, for a bumpy or a perfectly flat one. The surface decides about grip, not the material; for that see [physics.md](physics.md).
+All stock tracks have these values. A track can bring others, for a bumpy or a perfectly flat one. The surface decides about grip, not the material; for that see [physics.md](physics.md#surfaces).
 
 ### Surfaces
 
-| Value | Name prefix in the 3D file | What it is | Material reported to plugins |
-| ----- | -------------------------- | ---------- | ---------------------------- |
-| 0 | `TRKASPH` | asphalt | 1 |
-| 1 | `TRKBASPH` | second asphalt, slightly less grip | 1 |
-| 2 | `TRKCASPH` | third asphalt, slightly less again | 1 |
-| 3 | `TRKCONC` | concrete | 4 |
-| 4 | `TRKGRAS` | grass | 5 |
-| 5 | `TRKSAND` | sand | 6 |
-| 6 | `TRKKERB` | kerb | 7 |
-| 7 | `TRKSOIL` | soil | 8 |
-| 8 | `TRKLINE` | paint | 1 |
-| 9 | `TRKTURF` | artificial turf; no stock track uses it | 10 |
+The number also picks the tyre's grip: it is the section of the `.tyre` file, here in the column "Section" (`0x2224d0`). For the values see [physics.md](physics.md#surfaces).
 
-- The physics knows four more, `10`–`13` (soft soil, compact soil, gravel, rock; see [physics.md](physics.md)). No stock track uses them. The loader takes any value, and 314 gives it back (observed with `12`).
+| Value | Name prefix in the 3D file | Section | Material reported to plugins |
+| ----- | -------------------------- | ------- | ---------------------------- |
+| 0 | `TRKASPH` | `asphalt1` | 1 |
+| 1 | `TRKBASPH` | `asphalt2`, 0.01 less grip than `asphalt1` with the stock tyres | 1 |
+| 2 | `TRKCASPH` | `asphalt3`, 0.01 less again | 1 |
+| 3 | `TRKCONC` | `concrete` | 4 |
+| 4 | `TRKGRAS` | `grass` | 5 |
+| 5 | `TRKSAND` | `sand` | 6 |
+| 6 | `TRKKERB` | `kerb` | 7 |
+| 7 | `TRKSOIL` | `soil` | 8 |
+| 8 | `TRKLINE` | `paint` | 1 |
+| 9 | `TRKTURF` | `artificial turf`; no stock track uses it | 10 |
+
+- There are sections for four more: `10` `soft soil`, `11` `compact soil`, `12` `gravel`, `13` `rock`. No stock track uses them, and no stock tyre has values for them. The loader takes any value, and 314 gives it back (observed with `12`).
 - The last column is the wheel material of [`RunTelemetry`](plugin-interface.md#runtelemetry-data-176-bytes): surface + 1, except that engine call 512 (`0x1de480`) turns the asphalts and paint into 0 first. To tell them apart, use engine call 314 or the wheel's surface in the vehicle (`kart+0x25B80`, see [effects-and-weather.md](effects-and-weather.md)). `1` and `4`–`8` were observed.
 - Where two triangles lie on top of each other at the same height, the test track's special surfaces win over the asphalt (observed).
 
@@ -149,7 +151,20 @@ If the file lacks that line, the area counts for the track. All seven were obser
 
 ### Wall types
 
-`0` concrete, `1` wire, `2` tyres, `3` armco, `4` hay bales, `5` plastic; prefixes `CONC`, `WIRE`, `TYRE`, `ARMC`, `HAYB`, `PLAS`. Only `0` was tried at runtime. Stock tracks use `0`, `2`, `3` and `5`.
+The type decides how a wall bounces and rubs (`0x1e7420`, numbers in [physics.md](physics.md#collisions)) and [what a hit sounds like](game-sound.md#impacts):
+
+| Value | What it is | Collision class | Sound set |
+| ----- | ---------- | --------------- | --------- |
+| 0 | concrete | 1 | `concrete` |
+| 1 | armco (inferred) | 5 | `armco` |
+| 2 | tyres, the bounciest | 6 | `tyreswall` |
+| 3 | wire fence | 7 | `wirefence` |
+| 4 | hay bales | 8 | `armco` |
+| 5 | plastic | 9 | `armco` |
+
+- The game has no names for the walls of a track. `0`, `2`, `4` and `5` are what it makes of the [object materials](#lyt-and-objects) `concrete`, `tire`, `haybale` and `plastic` (`0x1e3a60`). `3` is what stock tracks use for their fences: on all six main tracks that have such walls the `.map` draws fence textures there (`fence_square`, `ck_fence` and the like), and most are 1 to 3 m high. `1` follows from its sound set.
+- Name prefixes in the 3D files are `CONC`, `ARMC`, `TYRE`, `WIRE`, `HAYB` and `PLAS`; that they belong to the values in this order is inferred.
+- Stock tracks use `0`, `2`, `3` and `5`. Only `0` was driven into.
 
 ### Trailers
 
@@ -185,7 +200,7 @@ A height map instead of ground triangles, loaded by `0x257140`. The layout was c
 
 ## `.map`
 
-Loaded by `0x28a850`. Without the magic, the loader tries `MP2\0` followed by an `int` version of at least 288 (`0x28a5c0`). No stock track has that.
+Loaded by `0x28a850`. Without the magic, the loader tries `MP2\0` followed by an `int` version of at least 288 (`0x28a5c0`). No stock track has that. It never tries `.edf`: the file's extension decides between the two (`0x28cc20`).
 
 | Part | Content |
 | ---- | ------- |
@@ -210,7 +225,7 @@ Loaded by `0x28a850`. Without the magic, the loader tries `MP2\0` followed by an
 
 ### Texture
 
-Read by `0x288160`:
+Read by `0x288160`. For the flags, the pixel formats and the extra maps see also [model-files.md](model-files.md#texture).
 
 1. Name (100 bytes), flags, width, height, 16-byte key (inferred: a hash; the game reuses a loaded texture with the same name and key), number of extra frames, a 16-byte key per extra frame.
 2. The pixels, once per frame: `int` size of what follows, format (`0` RGBA, `1` RGB), `0`, and the raw deflate stream (no zlib header).
@@ -272,27 +287,27 @@ Read by `0x12830` for the list of tracks, and once more by the server for the we
 | Key | Meaning |
 | --- | ------- |
 | `[info] name`, `short_name`, `length` | Required |
-| `[info] altitude` | Shown to the player; default `0`. For the air density the game reads `[track] altitude`, which no stock track has |
+| `[info] altitude` | Shown to the player; default `0`. For the air density the game reads `[track] altitude`, which no stock track has, so they all count as sea level (observed on `essay`, see [effects-and-weather.md](effects-and-weather.md#how-the-server-makes-the-weather)) |
 | `[ui] pic` | Picture; required, except in layouts |
 | `[ui] pic_info`, `author`, `location` | Optional |
 | `[data] code` | Read, but not used |
 | `[paint] testing`, `race` | Name of the `.pnt` for test sessions and for races |
-| `[weather] …` | `cloudy_prob`, `rainy_prob`, `air_temp_base`, `air_temp_range`, `wind_speed_base`, `wind_speed_range`, `wind_direction`, see [effects-and-weather.md](effects-and-weather.md). `rainy_prob = 1` makes it rain (observed) |
+| `[weather] …` | `cloudy_prob`, `rainy_prob`, `air_temp_base`, `air_temp_range`, `wind_speed_base`, `wind_speed_range`, `wind_temp_range`, `wind_direction`; used only with realistic weather, see [effects-and-weather.md](effects-and-weather.md#how-the-server-makes-the-weather). `wind_temp_range` is the wind's range too, but for the later sessions of a race event (`0x97360`, `0x97950`), so set both the same. Stock tracks have only the first two. `rainy_prob = 1` makes it rain (observed) |
 | `[photo] long`, `lat`, `angle` | Where the kart stands on the photo screen (`0xb9180`) |
 
 ### `.rdf`
 
-Read by `0x139f10`.
+Read by `0x139f10`. What the game does with the lines is in [sessions.md](sessions.md#laps).
 
 | Key | Meaning |
 | --- | ------- |
 | `finish_line/long`, `left`, `right` | The finish line: its distance, and the `lat` of its two ends |
 | `speedtrap_line/…` | The same for the speed trap |
-| `split1/…`, `split2/…` | The two splits. Numbers start at 1 |
-| `num_checkpoints`, `checkpointN/long`, `left`, `right`, `penalty` | Lines the kart must cross on every lap. In a race the penalties of the missed ones, in seconds, are added up and rounded up; a kart that already has five penalties is disqualified instead (`0x134830`, `0x12fb40`). Outside a race the lap doesn't count (`0x12ef00`) |
+| `split1/…`, `split2/…` | The two splits. Numbers start at 1. A lap needs both and the speed trap, otherwise it doesn't count in a race and has the time 0 elsewhere (`0x12ef00`) |
+| `num_checkpoints`, `checkpointN/long`, `left`, `right`, `penalty` | Lines the kart must cross on every lap; missing one makes the lap invalid. In a race the lap still counts, and the penalties of the missed lines, in seconds, are added up (`0x12d2f0`) and rounded up (observed). A kart that already has five penalties is disqualified instead (`0x134830`, `0x12fb40`). Outside a race the lap gets the time 0 (`0x12ef00`, observed) |
 | `pit_lane/numstalls`, `pit_lane/start_stallN/long`, `lat`, `angle` | Pit stalls, up to 50; `angle` in degrees to the right of the centre line's heading (observed) |
 | `starting_grid/numstalls`, `starting_grid/stallN/long`, `lat` | Starting grid, up to 50 |
-| `corridor0`, `corridor1`, `corridors_length` | `lat` of the two lanes for a rolling start, and their length, default 70 m. The game draws lines 1.25 m to both sides of each, from the finish line backwards |
+| `corridor0`, `corridor1`, `corridors_length` | `lat` of the two lanes for a [rolling start](sessions.md#rolling-start), `corridor0` for even grid positions (counted from 0) and `corridor1` for odd ones (`0x149b00`), and their length, default 70 m; no stock track sets it. The game draws lines 1.25 m to both sides of each, from the finish line backwards |
 | `pit_in/long`, `left`, `right`, `pit_out/…` | Loaded and part of the checksum of the race data. No other use was found, and no stock track has them |
 
 The server's loader doesn't check the numbers of stalls and checkpoints (there is room for 50 each). More would overwrite what follows.
@@ -302,6 +317,8 @@ The server's loader doesn't check the numbers of stalls and checkpoints (there i
 A test session uses pit stall 0, however far from the centre line (tried up to 95 m).
 
 ### `.amb`
+
+Where each value goes is in [rendering.md](rendering.md#where-the-values-come-from-amb).
 
 `sun_position/x`, `y`, `z`; `background` (a model) with `background_rot`, `background_height`, `background_size`; and per weather `clear`, `cloudy`, `rainy`:
 
@@ -322,20 +339,20 @@ The names come from `misc\objs\objs.cfg`: `cone`, `haybale red`, `haybale white`
 | --- | ------- |
 | `customobjN/name`, `model` | Name, and model in the track's folder (the parent's, for a layout) |
 | `customobjN/coll/box0`, `box1` | Up to two collision boxes: width, height, length |
-| `customobjN/material` | `concrete`, `tire`, `haybale` or `plastic` |
+| `customobjN/material` | `concrete`, `tire`, `haybale` or `plastic`: the [wall type](#wall-types) `0`, `2`, `4` or `5`. Anything else counts as `concrete` |
 | `customobjN/soft` | See below; default `0` |
 
-No stock track has custom objects. An `objN` with an unknown name ends the list for the collisions (observed), while drawing only skips it.
+`objs.cfg` has the same keys, as `objN/…`. No stock track has custom objects. An `objN` with an unknown name ends the list for the collisions (observed), while drawing only skips it.
 
 All objects stay where they are (`0x1e45a0`):
 
 - `soft = 0`: a solid box.
-- `soft = 1`, `2`, `3`: a volume that karts drive through and that brakes them with (3 − 2s) × 150 × area × speed², where s is `0`, `0.5` or `1` (`0x1d52f0`). `1` brakes three times as much as `3` (observed). It uses only the last of its boxes. Of the stock objects only the cone is soft, with `2`.
+- `soft = 1`, `2`, `3`: a volume that karts drive through and that brakes them with (3 − 2s) × 150 × area × speed², where s is `0`, `0.5` or `1` (`0x1d52f0`). `1` brakes three times as much as `3` (observed). It uses only the last of its boxes. Of the stock objects only the cone is soft, with `2`. How to move one or make one in memory is in [physics-worlds.md](physics-worlds.md#track-objects).
 - Without a box, like the marshals: nothing to hit.
 
 ### `.roc`
 
-`occluderN/pos/x`, `y`, `z`, `rot`, `size/x`, `size/z`; up to 50. Below such a rectangle the ground counts as dry (`0x1e52d0`).
+`occluderN/pos/x`, `y`, `z`, `rot`, `size/x`, `size/z`; up to 50. Below such a rectangle the ground counts as dry (`0x1e52d0`), see [physics-worlds.md](physics-worlds.md#occluders).
 
 ### `marshals.cfg`
 
@@ -354,7 +371,7 @@ All objects stay where they are (`0x1e45a0`):
 | `.wet` wetness | `WET\0` | wetness off the grid, then the same |
 | `.dfm` deformation | `DFM\0` | two sizes and one `int` per cell; only for height maps |
 
-From the track's folder, the game loads only `.grv` and `.dfm` (`0x0a8de0`). `.mrb` and `.wet` come from saved races and test sessions, see [physics.md](physics.md#track-state).
+From the track's folder, the game loads only `.grv` and `.dfm` (`0x0a8de0`). `.mrb` and `.wet` come from saved races, `.mrb` also from the last test session, see [effects-and-weather.md](effects-and-weather.md#engine-calls).
 
 Rows and columns must be those of the [track's limits](#trailers), otherwise the game ignores the file. That happens to the stock `lonato.grv`: it has 659 rows, the track 660, so Lonato starts without rubber, while Genk's file is loaded (both observed).
 
@@ -369,7 +386,7 @@ Engine calls, on a physics world from `1` to `3`. World 1 is the local kart's; w
 | 314 | `0x1e5670` | `(world, x, z, y, out 72 bytes)` | [Point](#point) on the ground: the highest ground that is not more than 0.5 m above `y`, with bumps |
 | 315 | `0x1e5770` | `(world, out)` | Length of the centre line |
 | 316 | `0x1e57a0` | `(world, out 3 floats, out 3 floats)` | Bounds |
-| 346 | `0x1e61b0` | `(world, line, out count, out pointer, out left, out right, out columns, out rows, out rows per block)` | The line's segments, 28 bytes each and all `float`: type, length, radius, heading, x, z, end height; its limits; the size of its grid. The memory belongs to the engine |
+| 346 | `0x1e61b0` | `(world, line, out count, out pointer, out left, out right, out columns, out rows, out rows per block)` | The line's segments, 28 bytes each and all `float`: type, length, radius, heading, x, z, height at the end (`0x2521b0` copies the file's value; `TrackCenterline` hands out the same segments); its limits; the size of its grid. The memory belongs to the engine |
 | 347 | `0x1e6230` | `(world, line, out columns, out rows, out 4, out rows per block)` | Size of the line's grid |
 | 370 | `0x1e6300` | `(world, out count, out 24 bytes each)` | Occluders: x, y, z, rotation, size x, size z |
 
@@ -402,7 +419,7 @@ For rubber, marbles and wetness call the function `0x1e54f0(world pointer, x, z,
 | 348 | `(world, out samples x, out samples z, out 4, out block x, out block z)` | Size of the height map, `0` without one |
 | 358 | `(world, out, out, out)` | Sums over the track's data (inferred: to compare tracks online) |
 | 359 | `(world, out bytes, out size)` | Content of the `.key` |
-| 373, 374 | `(world, count, 28 bytes each)`; `(world, one int per box)` | Boxes, 1.5 × 1.6 × 2.4 m, one at every pit stall, and which of them are solid. The game makes one solid while a kart is parked there (inferred) |
+| 373, 374 | `(world, count, 28 bytes each)`; `(world, one int per box)` | Boxes, 1.5 × 1.6 × 2.4 m, one at every pit stall (`0x87260`, from the list at `0x5BC618`), and which of them are solid. The game makes one solid while a kart is parked there (inferred) |
 | 371, 372 | `(world, count, 28 bytes each)`; `(world, int)` | A second set of boxes, made solid all at once. No caller |
 | 375 | `(world, out)` | Hash of the world's state (inferred). No caller |
 
@@ -514,11 +531,12 @@ A third, independent check (2026-12-22, `release14`) on `krptest` and with files
 - **Moved again.** In the same run the pit stall was moved to `long` 50, and the kart started at x = −50.6. Split 1 was moved to x = 10, and `RunSplit` came at x = 9.5.
 - **Crash.** With the track of world 1 replaced like this, going back to the pit crashed the game.
 
-Not covered: 371–374, wall types other than `0`, deformation, the shade values, how anything looks, and anything online.
+Not covered: 371–374, driving into walls of types other than `0`, deformation, the shade values, how anything looks, and anything online.
 
 ## Unknowns
 
 - What the ninth float of a `.trp` material does.
 - What lines 2 and 3 are for (inferred: pit entry and exit), and what `pit_in` and `pit_out` were meant for.
+- Whether wall type `1` is really armco: no stock track has such a wall.
 - The names of the extra maps of a `.map` texture.
 - How grass, bumps with other values, height maps and custom models look and feel: someone has to drive and look.
