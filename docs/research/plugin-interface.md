@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Only the drawing was checked at runtime, see [Runtime check: drawing](#runtime-check-drawing); the callback data in [plugin-data.md](plugin-data.md).
+- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). The drawing was checked at runtime, see [Runtime check: drawing](#runtime-check-drawing), and so were the [input plugins](#input-plugins-dli); the callback data in [plugin-data.md](plugin-data.md).
 
 Kart Racing Pro loads plugins itself: DLLs with the extension `.dlo` from the `plugins` folder next to `kart.exe`. A plugin exports C functions by name; the game resolves them with `GetProcAddress` and calls them on game events. This is the natural entry point for the hook: no injection is needed.
 
@@ -191,33 +191,45 @@ Observed:
 
 ## Input plugins (`.dli`)
 
-A second plugin type supplies game controllers. The game ships one, `plugins\xinput64.dli`. The game module's init (game event 0, `0x11d400`) calls engine call 687 (`0x2f2bf0`) with `"plugins"`, which loads every `plugins\*.dli`; each goes through `0x2f29f0`:
+A second plugin type supplies game controllers. The game ships one, `plugins\xinput64.dli`. The game module's init (game event 0, `0x11d400`) calls engine call 687 (`0x2f2bf0`) with `"plugins"`, which loads every `plugins\*.dli`. A script can call 687 again with another folder, at any time (observed). What the game does with the controllers, and how to bind them: [input.md](input.md).
 
-1. `LoadLibraryA`.
-2. `Version()` must return `3` or `4`.
-3. Required exports: `Startup`, `Shutdown`, `GetNumControllers`, `GetControllerInfo`, `GetControllerData`. Optional: `Update`, `Reset`, and with version `4`, `SetControllerRumble`.
-4. `Startup()`, called with no arguments, must return `0`; otherwise the DLL is unloaded.
+### Exports
 
-The engine keeps each plugin in a 72-byte record at `0x65C380` (module handle, then the eight function pointers); the count is at `0x654B74`.
+Each file goes through `0x2f29f0`, which unloads it when a check fails:
 
-From the input update (`0x2f90a0` → `0x2f1b90`, every frame, with the elapsed milliseconds):
+| Export | Required | Called |
+| ------ | -------- | ------ |
+| `int Version()` | yes | at load; must return `3` or `4` |
+| `int Startup()` | yes | at load; must return `0` |
+| `void Shutdown()` | yes | when the game closes (`0x2f2cc0`), before `FreeLibrary` |
+| `int GetNumControllers()` | yes | at load and every 2,000 ms |
+| `int GetControllerInfo(int index, void* info)` | yes | after it, once per controller; fills 208 bytes. The result is ignored |
+| `int GetControllerData(int id, void* data)` | yes | every frame for every known controller; fills 68 bytes. The result is ignored |
+| `void Update()` | no | every frame, before the others |
+| `void Reset()` | no | when the game starts to listen for a binding (engine call 732) |
+| `void SetControllerRumble(int id, float motor0, float motor1)` | no | only looked up when `Version` returns `4`; 30 times per second while rumble is on, and once with `0, 0` when it goes off |
 
-- `Update()` of every plugin, every frame.
-- Every 2,000 ms, a controller scan: for each plugin `GetNumControllers()`, then `GetControllerInfo(i, info)` for each of its controllers. A controller whose name is new is added, up to 16 in all.
-- `GetControllerData(id, data)` for every known controller, every frame. `id` is the `int` the plugin put at `info + 0x8C`.
+- `id` is the `int` at `0x8C` of the info.
+- The engine clears neither buffer: a field the plugin does not write keeps what was there. `info` is not cleared at all, so fill all 208 bytes.
+- The engine keeps each plugin in a 72-byte record at `0x65C380` (module handle, then the eight function pointers in the order `Startup`, `Shutdown`, `Update`, `Reset`, `GetNumControllers`, `GetControllerInfo`, `GetControllerData`, `SetControllerRumble`). The count is at `0x654B74`. The controllers start at `0x65C4F0`, right after the fifth record, and nothing checks the count: a sixth plugin would overwrite them (derived).
 
-Each controller has a 1,592-byte record at `0x65C4F0`: present flag, plugin index, the 208-byte info, then the data.
-
-Info (208 bytes), the fields the engine reads:
+### Info (208 bytes)
 
 | Offset | Content |
 | ------ | ------- |
-| `0x64` | name (string); controllers are matched by it |
-| `0x8C` | controller id (`int`), passed back to `GetControllerData` and `SetControllerRumble` |
-| `0x92` | six axes, each three `int16`: minimum, maximum, center (inferred from how the engine computes the deflection) |
-| `0xB8` | six sliders, the range of each (`int16`) |
+| `0x00` | type name, `char[100]`: matched, ignoring case, with `controller/name` … `name4` in `controllers\*.cfg` |
+| `0x64` | unique id, `char[40]`: identifies the controller and is stored in the player's bindings. At most 36 characters and no space, because `controls.txt` is read with `%36s`. `xinput64.dli` uses a fixed GUID text per slot |
+| `0x8C` | id (`int`), passed back to `GetControllerData` and `SetControllerRumble` |
+| `0x90` | number of axes (`int8`), up to 6 |
+| `0x92` | six axes, each three `int16`: minimum, maximum, center |
+| `0xB6` | number of sliders (`int8`), up to 6 |
+| `0xB8` | maximum of each of the six sliders (`int16`) |
+| `0xC4` | number of buttons (`int8`), up to 32 |
+| `0xC5` | number of POV hats (`int8`), up to 2 |
+| `0xC6` | number of dials (`int8`), up to 8 |
+| `0xC7` | maximum of each of the eight dials (`int8`) |
 
-Data, the fields the engine reads:
+### Data (68 bytes)
 
 | Offset | Content |
 | ------ | ------- |
@@ -225,18 +237,48 @@ Data, the fields the engine reads:
 | `0x0C` | six sliders (`int16`) |
 | `0x18` | 32 buttons, one byte each, non-zero is pressed |
 | `0x38` | two POV hats (`uint16`): `0` for centered, else angle in hundredths of a degree + 1 |
-| `0x3C`–`0x43` | three more values (`int16`, `int32`, `int16`), copied as they are; meaning not known |
+| `0x3C` | eight dials (`int8`) |
 
-Other calls:
+### Controllers
 
-- `SetControllerRumble(id, …)` through `0x2f2d50`, from `0x2ef3b0` and `0x2f0c10`. Only the first argument was decoded.
-- `Reset()` through `0x2f4fa0` (engine call 732), which then reads every controller's data again.
-- `Shutdown()` of every plugin, then `FreeLibrary`, in `0x2f2cc0`.
+- There is room for 16, with a 1,592-byte record each at `0x65C4F0`; the count is at `0x654B68`.
+- A controller is known by its unique id. When a scan finds a new one, the engine looks up all bindings again.
+- A controller that is no longer reported stays: its record's first `int` goes to `0`, but the engine goes on asking for its data, and its bindings keep working (observed). So when a device is gone, write the resting state into `data`. `xinput64.dli` does not: its `GetControllerData` returns `1` and leaves the last state (derived: a pad that loses its connection while the trigger is pressed keeps the throttle open).
 
-What this offers the hook (derived): a `.dli` can present a virtual controller that the player binds in the game's controls menu like any other. Scripts could then drive through the game's normal input path, with no patch and no engine call interception. Not tried.
+| Offset | Content of the record |
+| ------ | --------------------- |
+| `0x00` | reported by the last scan |
+| `0x04` | index of its plugin |
+| `0x08` | the info |
+| `0xD8` | the data |
+| `0x11C` | the data before the player was asked for a binding |
+| `0x160` | nothing changed since the last frame |
+| `0x19A` | display name, from the controller profile; empty without one |
+| `0x1FE`, `0x276`, `0x2EE`, `0x56E`, `0x598` | names of axes, sliders, buttons, hats and dials, 20 bytes each |
+
+- 732 reads the data again with the plugin's index in place of the controller's (`0x2f4fa0`). That is a bug of the engine which only shows when a plugin has not exactly one controller: listening for a binding may then compare with the wrong state (derived).
+
+### Rumble
+
+- `motor0` and `motor1` are the two strengths of engine call 744, as means over the time since the last call. The engine does not say which motor is the slow, strong one: that is up to the plugin.
+- The game never starts rumble, and `xinput64.dli` returns version `3` and has no `SetControllerRumble`. So rumble takes a `.dli` that has it, and a script that calls 743 and 744; see [input.md](input.md#rumble).
+
+### The shipped `xinput64.dli`
+
+Up to four pads, `XInput 1` … `XInput 4`, read with `XInputGetState` in `Update`:
+
+| Input | Content |
+| ----- | ------- |
+| axes 1–4 | left stick x, y, right stick x, y; −32768…32767 |
+| sliders 1, 2 | left and right trigger, 0…255 |
+| buttons 1–10 | Start, Back, left stick, right stick, left shoulder, right shoulder, A, B, X, Y |
+| hat 1 | directional pad |
+
+### Runtime check: input plugin
+
+Runtime check (2026-12-22, `release14`). A test `.dli` with one virtual controller was loaded with 687 from a folder outside the game, and its axis and slider were bound to steering and throttle with 735. The kart drove off with the values the plugin gave; the engine's copy of the data held every field at the offsets above; `SetControllerRumble` got the strengths sent with 744. Details: [input.md](input.md#runtime-checks). Not covered: binding it by hand in the game's menu, and a controller with real motors.
 
 ## Unknowns
 
 - Some fields of the callback structs: see the unknowns in [plugin-data.md](plugin-data.md).
 - When the callbacks are sent: traced for most of them in [game-events.md](game-events.md), but not yet checked at runtime.
-- For `.dli` input plugins: the full info and data structs, and the rumble arguments.
