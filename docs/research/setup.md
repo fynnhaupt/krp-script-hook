@@ -147,7 +147,7 @@ This settles the fields behind `EventInit` (see [plugin-data.md](plugin-data.md)
 
 ## Engine calls
 
-All take a vehicle handle (from engine call 479) first, unless noted. They return `0` on success. Structs are passed by pointer.
+All take a vehicle handle (from engine call 479) first, unless noted. They return `0` on success. Structs and arrays are passed by pointer; a single `float` goes through the dispatcher as a `double`.
 
 | Id | Function | Wrapper | Other arguments | Does |
 | -- | -------- | ------- | --------------- | ---- |
