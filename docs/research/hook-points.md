@@ -21,7 +21,7 @@ The frame function `0x1aac80`, outside a dedicated server, in this order:
 | Step | Function | What |
 | ---- | -------- | ---- |
 | 1 | `0x2f90a0` | Input update, see [input.md](input.md#update-order) |
-| 2 | `0x2fb2b0` | Network tick. In a session the client raises game event 24, where the game module sets the local kart's controls, and then steps physics world 1, which holds the session's karts. Each physics step raises game event 4 (telemetry tick) per vehicle every 10 ms; see [engine-calls.md](engine-calls.md#physics-step) |
+| 2 | `0x2fb2b0` | Network tick: first the server's, if the game runs one, then the client's. In a session the client raises game event 24, where the game module sets the local kart's controls, and then steps physics world 1, which holds the session's karts. Each physics step raises game event 4 (telemetry tick) per vehicle every 10 ms; see [engine-calls.md](engine-calls.md#physics-step). The frame time has no upper limit: after a blocked frame, all missed steps run in this one, see [frame-order.md](frame-order.md#long-frames) |
 | 3 | `0x1e8a30` | Physics world 3, the kart of the setup screen, in fixed 2 ms steps |
 | 4 | `0x1a95f0` | Begins the picture: clears colour and depth |
 | 5 | `0x262100`, `0x26ba60` | Update of the user interface: raises the events of its widgets |
@@ -35,7 +35,7 @@ The frame function `0x1aac80`, outside a dedicated server, in this order:
 | 13 | `0x1aaf60` | Applies a waiting change of the display mode |
 | 14 | `0x1aac60` | Only if the game module changed: plugin shutdown, then game event 0 again. In `release14` this never happens: the check, `0x197f90`, is `xor eax, eax; ret` |
 
-The replay differs: its frame function draws the world and calls `Draw` in step 6, before the user interface. So a script must not count on the world being there or not at a given step; engine call 66 marks the moment on every screen. The order of the engine calls within a frame, with counts from the running game: [rendering.md](rendering.md#frame-order).
+The replay differs: its frame function draws the world and calls `Draw` in step 6, before the user interface. So a script must not count on the world being there or not at a given step; engine call 66 marks the moment on every screen. The order of the engine calls within a frame, with counts from the running game: [rendering.md](rendering.md#frame-order). Which point suits which task, and what each screen does: [frame-order.md](frame-order.md).
 
 ### Lifetime and threads
 
@@ -54,11 +54,12 @@ From the least to the most invasive.
 | Callback of an own panel | Load a panel with `0x268a80(out handle, name, callback)`; see [ui.md](ui.md#an-own-panel) | Clicks, keys and other events of the panel, and two moments per frame while it is open: event 5 draws under the widgets, event 19 of a widget over them | Yes, without any hook |
 | Input plugin `.dli` | Load a second DLL with the exports in [plugin-interface.md](plugin-interface.md#input-plugins-dli) from any folder with engine call 687, then bind it with 735 | A virtual game controller: axes, sliders, 32 buttons, two POV hats. The player does not have to bind anything | Yes: the kart drove. 687 alone does not connect bindings that are already stored, and the game never starts rumble: a script has to send 743 and 744. See [input.md](input.md#stored-bindings) |
 | Engine dispatcher pointer `0x60BDB8` | Replace the pointer (in `.data`, writable) with a function that forwards to `0x16fd90` | Every call from the game module to the engine, with its id and arguments | Yes, see [Engine dispatcher pointer](#engine-dispatcher-pointer). One pointer write, no code patching. The forwarder must pass the variable arguments on unchanged. Calls that the engine makes itself do not pass here, such as the sounds of the user interface |
-| Engine call 868 | In the forwarder, run code when 868 passes | A point once per frame, in menus and on track, before the current screen's frame function. Good for reading and for calls; on track, what is drawn here is painted over by the world | Yes: a plugin switched screens there, see [launch.md](launch.md#where-to-call-from) |
-| Engine call 494 | In the forwarder, run code when 494 passes | A point once per frame while the player drives, right before world 1 is stepped | Yes |
+| Engine call 868 | In the forwarder, run code when 868 passes | A point once per frame, in menus and on track, before the current screen's frame function. Good for reading and for calls; on track, what is drawn here is painted over by the world. The vehicle object already has this frame's pose, while the kart slots are usually a frame old and the camera is the last frame's, see [frame-order.md](frame-order.md#what-each-point-sees) | Yes: a plugin switched screens there, see [launch.md](launch.md#where-to-call-from) |
+| Engine call 494 | In the forwarder, run code when 494 passes | A point once per frame while a session is open and not paused, right before world 1 is stepped. Not a sign of driving: it also comes in the pit, the garage, the replay and a menu opened over the session | Yes, see [frame-order.md](frame-order.md#what-each-screen-does) |
 | After engine call 66 | In the forwarder, pass 66 on and then draw | Own 3D that the world hides where it should, and 2D under the HUD | Yes. Load the camera's matrices and turn the depth test on first: what 66 leaves behind changes with rain and dirt on the visor. Not with HDR, where the depth buffer is empty, and not in VR, where it would go to the interface's panel (read). See [rendering.md](rendering.md#after-call-66) |
 | OpenAL function pointers `0x978220`–`0x978378` | Replace one of them (in `.data`, writable) | Every sound, also the interface's sounds and the music, which do not pass the engine dispatcher | Yes, for `alSourcef`. See [game-sound.md](game-sound.md#openal) |
-| Client callback pointer `0x12393D0` | Replace the pointer with a function that forwards to `0x16f970` | The client's events, and the steps of world 1 (indices 20 and 21: a function there could change the speed of time) | No. The game sets it with each connection and clears it at the end. See [physics-worlds.md](physics-worlds.md#time) |
+| Client callback pointer `0x12393D0` | Replace the pointer with a function that forwards to `0x16f970` | The client's events, and the steps of world 1 (indices 20 and 21): slow motion for the player's physics only | Yes: time scaled by 0.25 and 0.5. The game sets the pointer with each connection and clears it at the end. See [live-conditions.md](live-conditions.md#recipe-scale-only-the-players-physics) |
+| Network tick `0x2fb2b0(int ms)` | Detour the function (58 bytes, called once per frame, only from `0x1aac80` at `0x1aad2f`) | Slow motion, fast motion and a smooth pause for physics, server and session clock together. Unless `0x663BDC` is set, it calls `0x2e6490`, `0x2fdbc0`, `0x2fc6e0`, `0x30c700` (server) and `0x302450` (client), each with the ms | Yes, scaled by 0 to 2. Needs a code patch. Only while alone. See [live-conditions.md](live-conditions.md#recipe-scale-the-whole-tick) |
 | Game event entry `0x3beb0` | Detour the function | Every engine → game module event (init, frame, telemetry tick, …) | No. Needs a code patch (inline hook) |
 | Collision callback `0x1e79d0` | Detour the function | Every contact of the physics worlds, before it acts; the return value decides whether it does | No. Needs a code patch. To only read contacts, see [physics-worlds.md](physics-worlds.md#contacts) |
 | Input update `0x2f90a0` | Detour the function, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | No. Needs a code patch. What it does: [input.md](input.md#update-order) |
@@ -122,9 +123,9 @@ Consequence for the hook (derived): the engine unloads the plugin DLL right afte
 1. Load as a `.dlo` plugin. This is the supported route and gives all plugin callbacks.
 2. In `Startup`, replace the pointer at `0x60BDB8`; restore it in `Shutdown`. This lets the hook see and change any game module → engine call, so scripts are not limited to the plugin API. Tried at runtime, see above.
 3. Draw after engine call 66 and in own panels, and run scripts at engine calls 868 and 494.
-4. Add inline hooks (`SwapBuffers`, game event entry, collision callback) only for what this does not cover. Not yet tried.
+4. Add inline hooks (`SwapBuffers`, game event entry, collision callback, network tick) only for what this does not cover. Of these, only the one on the network tick was tried.
 
 ## Unknowns
 
-- Whether the inline hooks and the client callback pointer work as described. None was tried.
+- Whether the inline hooks work as described. Only the one on the network tick `0x2fb2b0` was tried.
 - Whether another plugin that also replaces the engine dispatcher pointer gets in the way, for example by restoring it in a different order.

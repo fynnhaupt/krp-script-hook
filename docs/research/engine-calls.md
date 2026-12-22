@@ -15,6 +15,7 @@ A script can send its own calls, and see or change the calls the game module mak
 | Goal | Calls | Details |
 | ---- | ----- | ------- |
 | Drive the kart | 494–500 | [Where the controls are set](#where-the-controls-are-set) |
+| Create and drive another kart | 479, 482, 494–500, 480 | [spawning-karts.md](spawning-karts.md) |
 | Move, reset or hold the kart | 481, 482, 483 | [Placing a vehicle](#placing-a-vehicle), [vehicle.md](vehicle.md#place-reset-hold) |
 | Read the kart's state | 512 | [The 512 struct](#the-512-struct) |
 | Read or change the setup | 485–493 | [setup.md](setup.md#engine-calls) |
@@ -84,10 +85,10 @@ Vehicles are addressed by a handle. The engine resolves it with `0x1e90b0`; most
 
 | Id | Engine function | Arguments after the handle | Does |
 | -- | --------------- | -------------------------- | ---- |
-| 479 | `0x1ce460` | `(out handle, …)`, 14 arguments | Creates a vehicle: allocates a 229,600-byte object and enters it in the handle table (`0x1e8fc0`). Fails if the `id` in the kart's `.cfg` is not the one asked for. Called when a session builds its karts (`0x87260`, `0x8f2d0`) |
-| 480 | `0x1de140` | – | Destroys a vehicle |
+| 479 | `0x1ce460` | 14, see [spawning-karts.md](spawning-karts.md#creating-479) | Creates a vehicle: allocates a 229,600-byte object and enters it in the handle table (`0x1e8fc0`). Argument 12 is the `id` that the kart's `.cfg` must have, or null for no check. The game calls it when a session builds its karts (`0x87260`, `0x8f2d0`); a script can create karts of its own with it (observed). The first placement must then be 482: 481 crashes the game (observed) |
+| 480 | `0x1de140` | – | Destroys a vehicle. The game does not do this for a script's kart at the end of a session (observed), see [lifetimes.md](lifetimes.md#what-goes-stale) |
 | 481, 482 | `0x1da1d0`, `0x1db110` | `float x, float z, float yaw, float y` | Place the vehicle; 482 also resets it. See [Placing a vehicle](#placing-a-vehicle) |
-| 483, 484 | `0x1db4e0`, `0x1cdef0` | `int mode`; – | Hold the vehicle where it is; take it out of the simulation. See [vehicle.md](vehicle.md#place-reset-hold) |
+| 483, 484 | `0x1db4e0`, `0x1cdef0` | `int mode`; – | Hold the vehicle where it is; take it out of the simulation. 484 disables the kart's bodies and its collision and frees nothing: 512 then returns `1`, and `0` again after 481 (observed). See [vehicle.md](vehicle.md#place-reset-hold) |
 | 485, 486 | `0x1dc5d0`, `0x1dbc00` | `setup, file` | Read a setup file (708-byte struct), write one |
 | 487, 488 | `0x1dc2e0`, `0x1dc3d0` | `setup` | Write the setup into the vehicle; 488 also applies fuel, tyres, pressure, toe, camber and caster at once |
 | 489 | `0x1db790` | `out setup` | Reads the vehicle's current setup, 204 bytes. See [setup.md](setup.md#setup-record) |
@@ -117,7 +118,7 @@ Ids 494–498 are the kart's driver controls, as the game module sets them. The 
 
 ### Shared kart files (535–552)
 
-A session with many karts loads every kart, part and driver file once. Each loader returns a handle; the next calls build vehicles from those handles instead of files. The client loads while it connects (`0x87260`) and the server when an event starts (`0xa8de0`); `0x31320` and `0xb1b90` free. All of this is read, not observed.
+A session with many karts loads every kart, part and driver file once. Each loader returns a handle; the next calls build vehicles from those handles instead of files. The client loads while it connects (`0x87260`) and the server when an event starts (`0xa8de0`); `0x31320` and `0xb1b90` free. 479 does not need them. With the files of `c_kf1`, all of them except 550 returned `0`, and so did 528 and 532 for the vehicles of 551 and 552 (observed, see [spawning-karts.md](spawning-karts.md#preload-calls-535552)). 550 is read only.
 
 | Load, free | Engine functions | Load takes | Holds | Table |
 | ---------- | ---------------- | ---------- | ----- | ----- |
@@ -171,6 +172,7 @@ Engine calls 481 and 482 take the pose as four `float` in the order x, z, yaw, y
 - **x and z are the middle of the front axle.** The matrix lands about 0.51 m behind it (observed).
 - `yaw` is in degrees: `0` looks along +z, `90` along +x (observed).
 - `y` is only the height from which the ground is searched (`0x1e54f0`).
+- A vehicle that was never placed needs 482 first, see [spawning-karts.md](spawning-karts.md#recipe).
 - 481 clears motion and controls. It ends a hold by 483, and puts a kart that is in the pit or was taken out by 484 back into the simulation. Fuel, temperatures, damage, and dirt and wear of the tyres stay.
 - 482 first resets fuel, temperatures, damage and the kart's time, and makes the bodywork whole again. The game calls it when the track or setup screen opens (`0x1243d0`, `0x12c880`, `0xda5b0`), with the start pose from the track data (`0x146730`). 481 has no caller in the game module.
 
@@ -213,7 +215,7 @@ The engine raises game event 24 from its network layer, also in sessions without
 
 1. The engine's frame function `0x1aac80` calls `0x2fb2b0`, which calls `0x302450`, the client's tick.
 2. When the client's state is `7` (in the session), `0x302450` calls its callback with `19` and the elapsed milliseconds.
-3. The callback is `0x16f970`, which the game module registered through engine call 823. It turns `19` into game event 24, with the milliseconds as argument.
+3. The callback is `0x16f970`, which the game module registered through engine call 823. It turns `19` into game event 24, with the milliseconds as argument. `0x91b20` uses them only to move the brake bias (502) and the radiator cover (503) by 0.2 per second.
 
 While the session is paused, none of these calls comes.
 
@@ -371,6 +373,11 @@ Observed:
 
 This matches the code: the sender's client shows its own message itself, and the server does not send it back. That the server gets it was checked later: engine call 803 came once for each message (observed, see [network.md](network.md#runtime-check)).
 
+Between two games on one PC (observed, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14)):
+
+- A client's message reaches the server, but the server drops it while chat is off there (`0xE066B4` is not `0`). 822 returns `0` either way.
+- A message that the server sends with 802 raises 841 in the client.
+
 ## Sound (651–686)
 
 The engine wraps OpenAL in buffers, which hold samples, and sources, which play a buffer. Both are addressed by handles. Most calls return `1` for an unknown handle and `0` on success. What the game plays when, the sound files of karts and tracks, and OpenAL itself: [game-sound.md](game-sound.md).
@@ -427,7 +434,7 @@ OpenAL has only a limited number of voices. The sound update (`0x2ebe10`, from t
 | 673 | `0x2ea480` | 6 floats | Listener orientation: the forward vector, then the up vector |
 | 674 | `0x2ea460` | `(x, y, z)` | Listener velocity; the game passes the camera's |
 
-All three come from `0x7d3f0(camera matrix)`, which the track screens, the replay and the pit call with the matrix they send with 177 (see [Where the camera comes from](#where-the-camera-comes-from)). So the listener is at the camera. A script that replaces the camera through 177 does not move the listener; it would have to replace 672 and 673 as well (derived).
+All three come from `0x7d3f0(camera matrix)`, which the track screens, the replay and the pit call with the matrix they send with 177 (see [Where the camera comes from](#where-the-camera-comes-from)). So the listener is at the camera. A script that replaces the camera through 177 does not move the listener; it has to replace the arguments of 672, 673 and 674 as well (observed, see [script-camera-and-panels.md](script-camera-and-panels.md#the-sound-listener)).
 
 ### Files with several sounds, and music
 
@@ -590,19 +597,19 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 792 | `0x303530` | `(data, size)` | Sends a lap or result to the master server. Returns `1` if the server is not announced |
 | 820 | `0x309dd0` | `(int, data, size)` | Sends results of a challenge to the mirrored server |
 | 799 | `0x309a40` | `(client, out command, out data)` | Reads a command (game event 17; observed). `client` is `-1` after a poll |
-| 802 | `0x309c00` | `(text, client)` | Sends a chat message from the server; `-1` for all |
+| 802 | `0x309c00` | `(text, client)` | Sends a chat message from the server; `-1` for all (observed) |
 | 803 | `0x305ab0` | `(out from, out to, out text)` | Reads a chat message (game event 16; observed) |
 | 804, 805 | `0x305b00`, `0x305b40` | `(file)`; `(text)` | Opens the chat log; adds a line |
 | 806 | `0x309ce0` | `(out client, out kind, out command, out size, out data)` | The poll that a client wants to start (game event 15) |
 
-**Live feed and remote admin**, see [network.md](network.md#live-feed-and-remote-admin)
+**Live feed and remote admin.** Observed; messages, protocol and how to stop the feed: [result-exports.md](result-exports.md#live-feed)
 
 | Id | Engine function | Arguments | Does |
 | -- | --------------- | --------- | ---- |
-| 813 | `0x3065f0` | `(kind, int, text)` | Starts the live feed: kind `0` on a port with a password, `1` into a file. Port `0` is the game's plus 10 |
-| 814 | `0x3066e0` | `(out state, out flags)` | `2` while a tool listens, and what it asked for |
-| 815, 816 | `0x306c70`, `0x306d80` | `(data, size)` | Send a record: 815 for `MSG`, 816 for `DATA`, the classification and positions |
-| 817 | `0x307230` | `(port, password)` | Starts the remote admin. Port `0` is the game's plus 20 |
+| 813 | `0x3065f0` | `(0, port, password)` or `(1, flags, path)` | Starts the live feed over UDP or into a file. Port `0` is the game's plus 10. Flags: `1` positions, `2` contacts between karts, `4` (with `2`) also with walls. Returns `1` if the feed is already on or the file can't be opened |
+| 814 | `0x3066e0` | `(out state, out flags)` | State `1` waiting, `2` sending, and the flags in use. Returns `1` while the feed is off |
+| 815, 816 | `0x306c70`, `0x306d80` | `(data, size)` | Send a record: 815 for `MSG`, 816 for `DATA`, the classification and positions. Return `1` while the feed is off or before the tool's `START`. **Keep a record at 1,300 bytes or less:** over UDP, 1,450 bytes blocked the feed with 815 and hung the game with 816 |
+| 817 | `0x307230` | `(port, password)` | Starts the [remote admin](result-exports.md#remote-admin). Port `0` is the game's plus 20. Call it once: a second call with the same port breaks it, although it returns `0`; one with another port works |
 
 ## Game client (822–876)
 
@@ -675,14 +682,14 @@ Read, not observed.
 | 41, 42, 43 | `0x2e8150`, `0x2e8770`, `0x2e87f0` | `(file, section, key, value)` | Write a text, an `int`, a `float`. Each rewrites the whole file |
 | 44, 48 | `0x1bb2d0`, `0x1bbc80` | `(out handle, file)`; `(handle)` | Opens a parameter file (keys like `chassis/id`), at most 10 at once; closes it |
 | 45, 46, 47 | `0x1bb790`, `0x1bb940`, `0x1bbb90` | `(handle, out, key)` | Reads a text, an `int`, a `float`. Pass the finished key, without formats and of at most 111 characters |
-| 49–55, 56–60 | `0x16d2b0` … `0x1abf70` | | Write an HTML page; an XML file. See [content-files.md](content-files.md#report-writers) |
+| 49–55, 56–60 | `0x16d2b0` … `0x1abf70` | | Write an HTML page; an XML file (observed). Arguments: [content-files.md](content-files.md#report-writers); order and pitfalls: [result-exports.md](result-exports.md#own-reports-through-the-engine) |
 | 257 | `0x25ae60` | `(key, out text)` | The translated text for a key, up to 2,048 bytes |
 | 262, 263 | `0x268b30`, `0x268d70` | `(panel, flags, topmost)`; `(panel)` | Opens a panel; closes it. See [ui.md](ui.md) |
 | 266 | `0x2690c0` | `(panel, name, out widget)` | Finds a widget by name (165 sites, the most used call) |
 | 312–316 | `0x1e56c0` … `0x1e57a0` | `(world, …)` | Points, distances and sizes of the track. See [track-files.md](track-files.md#asking-the-running-game) |
 | 337, 369 | `0x1e5c10`, `0x1e51f0` | `(world, …)` | Set the wetness of the whole track; the weather. See [effects-and-weather.md](effects-and-weather.md) |
 | 417 | `0x1e6db0` | `(world, out list, out count, most, reader)` | Contacts of the karts, cleared per reader when read. The game uses both readers of worlds 1 and 2, so a script should not call it there; see [physics-worlds.md](physics-worlds.md#current-contacts) |
-| 419 | `0x1e6f80` | `(world, int mode)` | Switches the hit records on: `1` without walls, as the client does, `2` with them. Acts only while they are off. Read with 421, cleared with 422; see [physics-worlds.md](physics-worlds.md#hit-records) |
+| 419 | `0x1e6f80` | `(world, int mode)` | Switches the hit records on: `1` without walls, as the client does, `2` with them. Acts only while they are off. Read with 421, cleared with 422; see [physics-worlds.md](physics-worlds.md#hit-records). A script that switches them on in world 2 for the live feed must also write the mode to the `int` at `0x41040C`: otherwise the game never marks the records as read (`0x9b2f0`, `0xad9b0`). The game sets that `int` itself only at the start of an event (`0xa8de0`) |
 | 687 | `0x2f2bf0` | `(folder)` | Loads the `.dli` input plugins of a folder |
 | 690, 693, 694, 700 | `0x2f3d30`, `0x2f4dd0`, `0x2f4ee0`, `0x2f3cd0` | | DirectInput joysticks: name, raw value of an axis, its smallest and largest value while calibrating, number of joysticks |
 | 703, 704 | `0x2f9630`, `0x2f9610` | `(key 0–255)` | Key pressed this frame; key down. See [Keyboard](#keyboard) |
@@ -706,9 +713,10 @@ Read, not observed.
 | 3 | the frame function, with the elapsed milliseconds; the rest is kept in `0x621B60` | the kart that the setup screen shows (handle in `0x66D14C`), on an endless flat plane from engine call 310 |
 
 - In a session the client's tick (`0x302450`), once per frame, does three things in this order:
-  1. It raises game event 24, which sets the controls.
-  2. For every tick of 30 ms that has passed, it steps world 1 up to that tick (callback index `20`) and raises game event 25.
-  3. It steps world 1 by the remaining time (callback index `21`), so world 1 keeps up with real time.
+  1. It raises game event 24, which sets the controls (callback index `19`, with the elapsed ms and `0`).
+  2. For every tick of 30 ms that has passed, it steps world 1 up to that tick (index `20`, with the ms left of the tick and the network time) and raises game event 25.
+  3. It steps world 1 by the remaining time (index `21`, with the rest of the ms and `0`), so world 1 keeps up with real time.
+- Indices `20` and `21` return the ms that were not simulated. A script can scale time there or for the whole tick, see [live-conditions.md](live-conditions.md#slow-motion-and-pause).
 - After each step, the engine checks every vehicle of the world. When the vehicle's simulated time has passed another 10 ms, it calls the callback `0x16f600(world, 0, vehicle handle, time in 10 ms units)`. The callback stores these four values (they are what engine call 952 returns) and raises game event 4, the telemetry tick.
 - Engine call 834 stops the client's and the server's tick, and with them worlds 1 and 2, but not world 3.
 
@@ -719,6 +727,7 @@ Consequences (derived):
 
 ## Unknowns
 
+- Whether the other clients get a chat message that a client sends with 822. It was checked only between one client and the server.
 - What the blocks 404–416 and 423–478 belong to. The game never calls them.
 - Whether a kart placed with 481 in a session with other players causes trouble there. The server's code has no correction, but it was not tried.
 - The values that 74 reads from `0x976BE0` and `0x62496C`.
