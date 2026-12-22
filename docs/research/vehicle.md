@@ -111,7 +111,7 @@ Observed not to work:
 
 Engine call 512 is `(handle, out, index)` (`0x1de480`). It clears 5,716 bytes and fills them from the vehicle object. If the kart is not in the simulation it returns `1` and leaves the zeros.
 
-**Every kart slot holds a copy of this struct at `+0x85A4`**, refreshed by `0x28ef0` on every client tick and by the screens that draw karts. So the slot field for a struct offset is `0x85A4` + offset, for example speed at slot `+0x8614`. For a remote kart, only part of it is filled, see [Remote karts](#remote-karts). `0x85A0` in the slot is an `int` that says the data is fresh.
+**Every kart slot holds a copy of this struct at `+0x85A4`**, refreshed by `0x28ef0`: in the client tick, every 30 ms, and also in every frame while the pit, a track screen or the replay of the running session is shown (see [game-state.md](game-state.md#live-block)). So the slot field for a struct offset is `0x85A4` + offset, for example speed at slot `+0x8614`. For a remote kart, only part of it is filled, see [Remote karts](#remote-karts). `0x85A0` in the slot is an `int`: `1` while the kart is on the track (observed: `0` in the pit).
 
 ### The index
 
@@ -119,8 +119,8 @@ The index picks one of three independent readers. For each the vehicle collects,
 
 | Index | Used by |
 | ----- | ------- |
-| `0` | the client tick (`0x28ef0`) and the setup screen: the copy in the kart slot |
-| `1` | the driving screens and the replay screen |
+| `0` | the client tick, for the copy in the kart slot, and the setup screen (`0xda8c0`) |
+| `1` | the pit, track and replay screens, for the copy in the kart slot |
 | `2` | `RunTelemetry` (`0x11f7c0`) |
 | `-1` | the recording of trainer data (`0x365c0`) |
 
@@ -135,7 +135,7 @@ Motion and inputs:
 | `0x00` | f32 | mean steering torque since the last read: what the front tyres put on the steering column, Nm (`0x1d90c0`) |
 | `0x04`, `0x08` | f32 | mean slip ratio of the front, rear wheels |
 | `0x0C`, `0x10` | f32 | mean slip angle of the front, rear wheels, degrees |
-| `0x14` | int | `1`: filled |
+| `0x14` | int | `1`: filled, so the kart is on the track |
 | `0x18` | matrix | kart matrix (`0x24CC0`) |
 | `0x58` | f32 | steer, −1 to 1, right positive |
 | `0x5C` | f32 | the same as an angle of the steering wheel, degrees |
@@ -202,7 +202,7 @@ Chassis and parts:
 | `0x12E4`, `0x1324`, `0x13E4` | matrix | kart matrix, moved to a point of the chassis's `.geom` file: `driver`, `driver_eyes`, `stand_link` (`0x22F20`, `0x22F2C`, `0x22F38` in the vehicle). For `c_kf1` the first and third are the kart's origin; the eyes are 0.22 m behind and 0.73 m above it (observed) |
 | `0x14D4` | matrix | steering column |
 | `0x1514` | 4 × vec3 | steering rod ends: two at the column, two at the wheels |
-| `0x1544` | 2 × 88 bytes | front wheel geometry: matrix, then at `+0x40` caster and `+0x44` kingpin inclination in degrees, `+0x4C` and `+0x50` two offsets in metres (inferred: trail and scrub radius), `+0x54` the heading of the wheel's arm in degrees, measured the other way round: −9.6 where the spindle's heading was 10.7 (observed). `+0x48` is never written |
+| `0x1544` | 2 × 88 bytes | front wheel geometry: matrix, then at `+0x40` caster and `+0x44` kingpin inclination in degrees, `+0x4C` and `+0x50` caster and kingpin offset in metres (names from the game's debug display, `0x121100`), `+0x54` the heading of the wheel's arm in degrees, measured the other way round: −9.6 where the spindle's heading was 10.7 (observed). `+0x48` is never written |
 | `0x15F4` | 2 × (vec3, vec3) | the two chassis hinges (`0x24C28` in the vehicle): both vec3 are points in the world |
 | `0x1624` | 4 × vec3 | the chassis corners |
 
@@ -213,7 +213,7 @@ Driver:
 | Offset | Type | Content |
 | ------ | ---- | ------- |
 | `0x1364`, `0x1368` | int, f32 | tucked, and how far, 0–1. The second only means something while the first is `1`: it keeps counting down below 0 afterwards (observed: −40) |
-| `0x136C` | int | hand action: 1 and 2 shifting, 3–8 gestures, 9 front brake, 10 covering the airbox |
+| `0x136C` | int | hand action: 1 shifting up, 2 shifting down, 3–8 the [gestures](input.md#gestures), 9 front brake, 10 covering the airbox (`0x1d5a80`) |
 | `0x1370`, `0x1374`, `0x1378` | f32, int, f32 | its target, phase and blend |
 | `0x137C`–`0x1388` | as above | the other hand: 1 clutch, 2 covering the radiator |
 | `0x138C`, `0x1394`, `0x1398` | int, int, f32 | looking left (1) or right (2), phase, amount |
@@ -232,8 +232,8 @@ Distance, averages and details:
 | `0x148C` | f32 | engine damage, percent |
 | `0x1490` | f32 | amount of fuel in the mixture; the driving screen shows it as `Engine Mix` |
 | `0x1494` | 10 × f32 | damage of each gear |
-| `0x14BC`, `0x14C0`, `0x14C4` | f32 | statistics on disengaging gears: count, least and most torque (inferred). `±3.4e38` while there is none |
-| `0x14C8`, `0x14CC`, `0x14D0` | f32 | the same for engaging: count, least and most speed difference (inferred) |
+| `0x14BC`, `0x14C0`, `0x14C4` | int, f32, f32 | gears taken out since the kart was placed: count, and the least and most torque on the gear, each a mean over one shift (`0x1cf1b0`). `3.4e38` and `−3.4e38` while there is none |
+| `0x14C8`, `0x14CC`, `0x14D0` | int, f32, f32 | the same for gears put in, with the speed difference in the gearbox instead of the torque. More in [engine-and-drivetrain.md](engine-and-drivetrain.md#gearbox) |
 
 `0xB4`, `0x12E0` and `0x13A0` are never written; `0x1390` is always `0`.
 
@@ -339,7 +339,7 @@ All take the handle first. In the engine dispatcher's variable argument list, fl
 | -- | --- | --------- | ---- |
 | 481 | `0x1da1d0` | `x, z, yaw, y` | Stops the kart, puts it on the ground and into the simulation, in neutral, with distance and controls at 0. It also ends a hold by 483 (observed). The engine idles if the kart has a clutch and the `autoidle` aid is on, else it is off. Fuel, temperatures, damage and wear stay. `x`, `z` is **the middle of its front axle**: the matrix lands 0.517 m behind it (observed). `yaw` 0 looks along +z, 90 along +x (observed). `y` is only the height from which the ground is searched: with `1` the kart was on the ground as well (observed) |
 | 482 | `0x1db110` | the same | First resets the kart: fuel to the setup's amount, engine to its best temperature, cylinder to 2.5 times that, damage and simulated time to 0, the tread to air temperature (observed); lost parts back on, dirt off the tyres (read). Clears tyre wear only with the `autotyreschange` aid (`0x37B4C`), and not if the kart was created with argument 13 set |
-| 483 | `0x1db4e0` | `int mode` | `1` holds the kart where it is, with a force of up to 5,000 N on each axis; `2` leaves its height free (observed), as the setup screen does; `0` lets go. It still rolls a little and settles there: pushed to 5 m/s, it was back within 0.05 m a second later (observed) |
+| 483 | `0x1db4e0` | `int mode` | `1` holds the kart where it is, with a force of up to 5,000 N on each axis; `2` leaves its height free (observed), as the setup screen does; `0` lets go. While the kart is held, another mode does nothing: let go first, see [physics.md](physics.md#holding-a-kart). It still rolls a little and settles there: pushed to 5 m/s, it was back within 0.05 m a second later (observed) |
 | 484 | `0x1cdef0` | – | Disables the kart's bodies and collision. 512 then fails until 481 |
 
 ### Setup and tyres
@@ -350,50 +350,19 @@ All take the handle first. In the engine dispatcher's variable argument list, fl
 | 486 | `0x1dbc00` | `setup, file` | Writes a setup file |
 | 487 | `0x1dc2e0` | `setup` | Stores the choices, unchecked; picks the least worn tyre set when the tyre type changes. When they act: see below |
 | 488 | `0x1dc3d0` | `setup` | Stores the choices and applies fuel, tyres, pressure, toe, camber and caster at once, while driving too (observed for fuel and pressure). Doesn't look for the least worn set |
-| 489 | `0x1db790` | `out setup` | **Reads** the current setup. Fields the kart does not have (gears without a gearbox) and the notes keep what was in the buffer (observed) |
-| 490 | `0x1dd600` | `setup or 0, out` | Reads the kart's description: names and the range of every setup choice, 7,520 bytes |
+| 489 | `0x1db790` | `out setup` | **Reads** the current setup, the first 204 bytes of the struct below. Gears the kart does not have keep what was in the buffer, and so do the notes (observed) and the last `int` (read) |
+| 490 | `0x1dd600` | `setup or 0, out` | Reads the [kart description](setup.md#kart-description), 7,520 bytes: names and the range of every setup choice. It is not the setup |
 | 491 | `0x1dd650` | `out, int set` | Reads tyres and fuel, see below |
 | 492 | `0x1dd990` | `int set` | Sets the temperatures and wear of a tyre set to 0, also of the one in use: its tread is then at 0 °C (observed). Refused if the kart was created with argument 13 set (`0x37AE8`) |
 | 493 | `0x1dda60` | `int set, ptr` | Sets a tyre set's wear, 12 `f32`: three zones for each tyre (observed) |
 
 A `set` counts from 1.
 
-When a stored choice acts (read):
+Some stored choices act at once, others only when the kart is placed (481, 482) or reset (482): see [setup.md](setup.md#when-a-value-takes-effect).
 
-| When | Choices |
-| ---- | ------- |
-| at once | those the physics looks up in every step, such as steering ratio, ride height and track width spacers |
-| with 481 or 482 | gears, sprockets, idle, carburettor, radiator covering, brake bias, toe, camber, caster |
-| with 482 | fuel, tyre pressure, wing angle |
+The setup struct is 708 bytes: 51 `int`, the notes, and an `int` that says whether the garage lets left and right differ. Most values are steps into the ranges that 490 describes. All fields: [setup.md](setup.md#setup-record).
 
-The setup struct (489) is 708 bytes. All fields are `int` steps into the ranges that 490 describes, except the notes:
-
-| Offset | Content |
-| ------ | ------- |
-| `0x00` | fuel |
-| `0x04`, `0x08` | brake bias, brake leverage |
-| `0x0C`, `0x10` | steering ratio, Ackermann |
-| `0x14`, `0x18` | caster left, right |
-| `0x1C` | toe |
-| `0x20`, `0x24` | camber left, right |
-| `0x28`, `0x2C` | ride height front, rear |
-| `0x30`, `0x34` | track width spacers front, rear |
-| `0x38` | 10 gears |
-| `0x60`, `0x64` | front, rear sprocket |
-| `0x68`, `0x6C`, `0x70` | tyre type, tyre set, choice within the type |
-| `0x74` | pressure, 4 tyres |
-| `0x84`, `0x88` | front, rear hubs |
-| `0x8C` | rear axle |
-| `0x90`, `0x94`, `0x98` | front, middle, rear bar |
-| `0x9C`, `0xA0`, `0xA4` | front crash bar, side pod bars, rear crash bar |
-| `0xA8`, `0xAC` | floor pan, seat mount |
-| `0xB0`, `0xB4`, `0xB8` | seat forward, seat height, seat stays |
-| `0xBC`, `0xC0` | idle, carburettor |
-| `0xC4`, `0xC8` | radiator covering, wing angle |
-| `0xCC` | notes, text up to `0x2C0` |
-| `0x2C0` | one more `int`, saved in setup files too; meaning unknown |
-
-The kart slot holds a copy at `+0x9BF8`, refreshed with the 512 struct (observed after 488).
+The kart slot holds a copy of the first 204 bytes at `+0x9BF8`, refreshed with the 512 struct (observed after 488).
 
 #### Reading tyres and fuel (491)
 
@@ -426,7 +395,7 @@ The game sends these from `0x91b20`, most of them every frame, so a script that 
 | 507 | `0x1de080` | `int` | 1 starter, −1 kill switch |
 | 509 | `0x1de0e0` | `int` | Covers the airbox with the hand, only on karts with `airchoking` |
 | 510 | `0x1de110` | `int` | Covers the radiator with the hand |
-| 511 | `0x1e0c10` | `int what, int action, float amount` | `what` 0: hand gesture 3–8. `what` 2: look left (1), right (2), ahead (0) |
+| 511 | `0x1e0c10` | `int what, int action, float amount` | `what` 0: hand [gesture](input.md#gestures): 3 raise the arm, 4 complain, 5 win, 6 angry, 7 thumbs up, 8 wipe the visor. `what` 2: look left (1), right (2), ahead (0) |
 
 ### Driving aids
 
@@ -476,8 +445,8 @@ Fields of the kart slot that tell them apart:
 | `0x858C` | int | remote kart; `0` for a local one |
 | `0x8590` | int | connected |
 | `0x8594` | int | network id |
-| `0x8598` | int | pool 3 handle |
-| `0x9EBC` | int | pool 2 handle |
+| `0x8598` | int | pool 3 handle, for engine calls 529–534 |
+| `0x9EBC` | int | pool 2 handle, for engine calls 524–528 |
 
 For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, damage and wear stay 0**, because the game does not send them. All of this is read, not observed.
 
@@ -502,6 +471,5 @@ Not covered: remote karts, replays, karts on a server, an electric kart, a kart 
 ## Unknowns
 
 - Whether the game server accepts a client that changes its kart's motion, fuel or damage. In a session, the server also has the client's kart in pool 3.
-- Struct 512: the least and most values at `0x14BC`–`0x14D0`, and the offsets `+0x4C` and `+0x50` at `0x1544`, were only read; their meaning is inferred.
-- The last `int` of the setup struct, and what engine call 519 is for.
-- How the gestures 3–8 of 511 look: needs a person watching.
+- What engine call 519 is for.
+- How the hand actions look on the driver: their names come from the controls that start them. Needs a person watching.
