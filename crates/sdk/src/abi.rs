@@ -30,7 +30,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 8 };
+pub const VERSION: Version = Version { major: 0, minor: 9 };
 
 /// In place of a kart's number: no kart in particular.
 pub const NO_KART: i32 = i32::MIN;
@@ -122,15 +122,13 @@ pub enum Call {
     Unload = 0,
     /// Once per frame, with a [`Frame`].
     Frame = 1,
-    /// A command of the script was entered in the console, with a [`Command`].
-    Command = 2,
     /// Something happened in the game, with an [`Event`](crate::Event).
-    Event = 3,
+    Event = 2,
     /// The player's kart was simulated for another 10 ms, with a
     /// [`Telemetry`](crate::Telemetry).
-    Telemetry = 4,
+    Telemetry = 3,
     /// A hotkey of the script was pressed, with a [`Hotkey`].
-    Hotkey = 5,
+    Hotkey = 4,
 }
 
 /// The data of [`Call::Frame`].
@@ -139,18 +137,6 @@ pub enum Call {
 pub struct Frame {
     /// The time since the last frame, in seconds.
     pub elapsed: f32,
-}
-
-/// The data of [`Call::Command`].
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Command {
-    /// The command's name.
-    pub name: Str,
-    /// The words after it.
-    pub arguments: *const Str,
-    /// How many words.
-    pub count: usize,
 }
 
 /// How serious a log line is.
@@ -180,7 +166,7 @@ pub type List<T> = unsafe extern "C" fn(ScriptId, out: *mut T, room: usize) -> u
 pub struct Api {
     /// The interface of the hook. Stays the first field in every version.
     pub version: Version,
-    /// Writes a line into the log and the console. Works on every thread.
+    /// Writes a line into the log. Works on every thread.
     pub log: unsafe extern "C" fn(ScriptId, level: u32, text: Str),
     /// Copies the text of the script's last error, at most `size` bytes. Returns its length.
     pub last_error: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
@@ -188,8 +174,6 @@ pub struct Api {
     pub name: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
     /// Copies the path of the script's folder. As `last_error`.
     pub folder: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
-    /// Registers a command for the console, with a line of help.
-    pub register_command: unsafe extern "C" fn(ScriptId, name: Str, help: Str) -> Status,
     /// Copies the path of the open screen. As `last_error`.
     pub screen: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
     /// Whether the game is paused.

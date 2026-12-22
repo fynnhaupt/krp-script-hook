@@ -1,5 +1,5 @@
-//! The script that the tests of the hook load: it misbehaves on command. All commands but
-//! `shared` start with the script's name, so that several copies can run at once.
+//! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
+//! say, which a test puts into its folder: misbehaving too. Words in quotes stay together.
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
@@ -81,7 +81,7 @@ fn recurse(context: &mut Context) {
     // Keeps the number of levels, and so of lines in the log, small
     std::hint::black_box([0_u8; 4096]);
     context.log().info("deeper");
-    let _ = context.register_command("deeper", "");
+    let _ = context.register_hotkey(Key::F6);
     recurse(context);
     std::hint::black_box(context);
 }
@@ -641,18 +641,124 @@ fn change(context: &mut Context, kart: i32, arguments: &[String]) -> Option<Stri
     })
 }
 
+/// The words of a line; what is in quotes is one.
+fn words(line: &str) -> Vec<String> {
+    line.split('"')
+        .enumerate()
+        .flat_map(|(index, part)| match index % 2 {
+            0 => part.split_whitespace().map(str::to_owned).collect(),
+            _ => vec![part.to_owned()],
+        })
+        .collect()
+}
+
+impl TestScript {
+    /// Runs the lines of `commands.txt` in the script's folder, and removes the file first: a
+    /// crash must not come again.
+    fn run_commands(&mut self, context: &mut Context) {
+        let file = context.folder().join("commands.txt");
+        let Ok(lines) = std::fs::read_to_string(&file) else {
+            return;
+        };
+        if std::fs::remove_file(&file).is_err() {
+            return;
+        }
+        for line in lines.lines() {
+            let mut words = words(line).into_iter();
+            if let Some(name) = words.next() {
+                self.command(context, &name, &words.collect::<Vec<_>>());
+            }
+        }
+    }
+
+    fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
+        let log = context.log();
+        match name {
+            "say" => log.info(arguments.join("|")),
+            "name" => log.info(context.name()),
+            "frames" => log.info(format!("{} frames", self.frames)),
+            "panic" => panic!("on command"),
+            // SAFETY: none; the test wants the fault.
+            "fault" => unsafe { std::hint::black_box(8 as *mut u8).write_volatile(1) },
+            "overflow" => log.info(overflow(0).to_string()),
+            "recurse" => recurse(context),
+            // Without a path, a picture of four colours
+            "draw" => {
+                let picture = match arguments.first() {
+                    Some(path) => context.load_image(path),
+                    None => {
+                        let color = |red, green, blue| [red, green, blue, 255];
+                        let row = [color(255, 0, 0), color(0, 255, 0)];
+                        let next = [color(0, 0, 255), color(255, 255, 255)];
+                        context.create_image(2, 2, &[row, next].concat())
+                    }
+                };
+                match picture {
+                    Ok(picture) => self.picture = Some(picture),
+                    Err(error) => log.error(error.to_string()),
+                }
+            }
+            "take" => {
+                let focus = if arguments.is_empty() {
+                    Focus::EVERYTHING
+                } else {
+                    Focus::MOUSE
+                };
+                match context.take_input(focus) {
+                    Ok(()) => self.has_input = true,
+                    Err(error) => log.error(error.to_string()),
+                }
+            }
+            "release" => {
+                context.release_input();
+                self.has_input = false;
+                self.picture = None;
+            }
+            "hotkey" => {
+                for hotkey in arguments {
+                    let result = hotkey
+                        .parse()
+                        .and_then(|hotkey: Hotkey| context.register_hotkey(hotkey));
+                    log.info(format!("{hotkey}: {result:?}"));
+                }
+            }
+            "keys" => log.info(format!(
+                "{:?} {} {} {:?}",
+                context.key(Key::W),
+                context.control(Control::STEER),
+                context.control(Control::THROTTLE),
+                context.mouse(),
+            )),
+            "kart" => match context
+                .player_kart()
+                .and_then(|kart| change(context, kart.number, arguments))
+            {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "session" => match change_session(context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "replay" => match change_replay(context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "sound" => match change_sounds(&mut self.sounds, context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "world" => match change_world(&mut self.world, context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            _ => log.error(format!("there is no command {name}")),
+        }
+    }
+}
+
 impl Script for TestScript {
-    fn load(context: &mut Context) -> Result<Self> {
-        let name = context.name();
-        for command in [
-            "say", "frames", "panic", "fault", "overflow", "recurse", "draw", "take", "release",
-            "hotkey", "keys", "kart", "world", "sound", "replay", "session",
-        ] {
-            context.register_command(&format!("{name}-{command}"), "For the tests")?;
-        }
-        if let Err(error) = context.register_command("shared", "The first script gets it") {
-            context.log().warning(format!("shared: {error}"));
-        }
+    fn load(_context: &mut Context) -> Result<Self> {
         Ok(Self {
             frames: 0,
             picture: None,
@@ -663,6 +769,7 @@ impl Script for TestScript {
     }
 
     fn frame(&mut self, context: &mut Context) {
+        self.run_commands(context);
         self.frames += 1;
         if let Some(picture) = &self.picture {
             draw(context, picture);
@@ -693,90 +800,6 @@ impl Script for TestScript {
         context
             .log()
             .info(format!("{hotkey} in frame {}", self.frames));
-    }
-
-    fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
-        let log = context.log();
-        match name.rsplit('-').next() {
-            Some("say") => log.info(arguments.join("|")),
-            Some("frames") => log.info(format!("{} frames", self.frames)),
-            Some("panic") => panic!("on command"),
-            // SAFETY: none; the test wants the fault.
-            Some("fault") => unsafe { std::hint::black_box(8 as *mut u8).write_volatile(1) },
-            Some("overflow") => log.info(overflow(0).to_string()),
-            Some("recurse") => recurse(context),
-            // Without a path, a picture of four colours
-            Some("draw") => {
-                let picture = match arguments.first() {
-                    Some(path) => context.load_image(path),
-                    None => {
-                        let color = |red, green, blue| [red, green, blue, 255];
-                        let row = [color(255, 0, 0), color(0, 255, 0)];
-                        let next = [color(0, 0, 255), color(255, 255, 255)];
-                        context.create_image(2, 2, &[row, next].concat())
-                    }
-                };
-                match picture {
-                    Ok(picture) => self.picture = Some(picture),
-                    Err(error) => log.error(error.to_string()),
-                }
-            }
-            Some("take") => {
-                let focus = if arguments.is_empty() {
-                    Focus::EVERYTHING
-                } else {
-                    Focus::MOUSE
-                };
-                match context.take_input(focus) {
-                    Ok(()) => self.has_input = true,
-                    Err(error) => log.error(error.to_string()),
-                }
-            }
-            Some("release") => {
-                context.release_input();
-                self.has_input = false;
-                self.picture = None;
-            }
-            Some("hotkey") => {
-                for hotkey in arguments {
-                    let result = hotkey
-                        .parse()
-                        .and_then(|hotkey: Hotkey| context.register_hotkey(hotkey));
-                    log.info(format!("{hotkey}: {result:?}"));
-                }
-            }
-            Some("keys") => log.info(format!(
-                "{:?} {} {} {:?}",
-                context.key(Key::W),
-                context.control(Control::STEER),
-                context.control(Control::THROTTLE),
-                context.mouse(),
-            )),
-            Some("kart") => match context
-                .player_kart()
-                .and_then(|kart| change(context, kart.number, arguments))
-            {
-                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
-                None => log.error("wrong arguments"),
-            },
-            Some("session") => match change_session(context, arguments) {
-                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
-                None => log.error("wrong arguments"),
-            },
-            Some("replay") => match change_replay(context, arguments) {
-                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
-                None => log.error("wrong arguments"),
-            },
-            Some("sound") => match change_sounds(&mut self.sounds, context, arguments) {
-                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
-                None => log.error("wrong arguments"),
-            },
-            Some("world") => match change_world(&mut self.world, context, arguments) {
-                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
-                None => log.error("wrong arguments"),
-            },
-            _ => log.info("shared was called"),
-        }
     }
 
     fn event(&mut self, context: &mut Context, event: &Event) {

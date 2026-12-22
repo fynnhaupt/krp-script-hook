@@ -13,26 +13,25 @@ A script hook for [Kart Racing Pro](https://www.kartracing-pro.com): it loads in
 ## Install
 
 1. Download `krp_script_hook.dlo` from the [releases](https://github.com/fynnhaupt/krp-script-hook/releases) and put it into the `plugins` folder of Kart Racing Pro.
-2. Put each script into a folder of its own, named with one word: `scripts\<name>\<name>.dll` in the game's folder. Only use scripts you trust: a script can do anything a program can.
-3. Start the game. **F8** opens the console. `help` lists its commands; `start`, `stop` and `restart` control the scripts.
+2. Put each script into a folder of its own: `scripts\<name>\<name>.dll` in the game's folder. Only use scripts you trust: a script can do anything a program can.
+3. Start the game. All scripts start with it.
 
-The log and the settings, such as the console's key, are in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
+What the hook and the scripts report is in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook\log.txt`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
 
 ## Write a script
 
 ```rust
-use krp_script_hook_sdk::{Context, Result, Script, script};
+use krp_script_hook_sdk::{Color, Context, Result, Script, script};
 
 struct Hello;
 
 impl Script for Hello {
-    fn load(context: &mut Context) -> Result<Self> {
-        context.register_command("hello", "Says hello")?;
+    fn load(_context: &mut Context) -> Result<Self> {
         Ok(Self)
     }
 
-    fn command(&mut self, context: &mut Context, _name: &str, _arguments: &[String]) {
-        context.log().info("Hello!");
+    fn frame(&mut self, context: &mut Context) {
+        context.draw().text((40.0, 40.0), 60.0, Color::WHITE, "Hello!");
     }
 }
 

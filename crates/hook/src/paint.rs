@@ -219,14 +219,14 @@ pub struct Painter {
 pub struct Canvas<'a> {
     atlas: RefCell<&'a mut Atlas>,
     images: RefCell<&'a mut HashMap<u32, u32>>,
-    /// The console's font size
+    /// The font size of the hook's own texts
     size: i32,
     pub width: f32,
     pub height: f32,
 }
 
 impl Canvas<'_> {
-    /// The width of a character of the console's font.
+    /// The width of a character in the hook's own texts.
     pub fn character_width(&self) -> f32 {
         fonts::advance(Font::MONO, self.size, '0') as f32
     }
@@ -374,7 +374,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Text in the console's font.
+    /// Text of the hook itself.
     pub fn text(&self, x: f32, y: f32, text: &str, color: Color) {
         self.text_in(Font::MONO, (self.size, 1.0), (x, y), text, color);
     }

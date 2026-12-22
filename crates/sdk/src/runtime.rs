@@ -91,16 +91,6 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
             // SAFETY: this kind comes with a frame.
             context.elapsed = unsafe { &*data.cast::<abi::Frame>() }.elapsed;
             script.frame(&mut context);
-        } else if kind == Call::Command as u32 {
-            // SAFETY: this kind comes with a command, whose texts live until this returns.
-            let (name, arguments) = unsafe {
-                let command = &*data.cast::<abi::Command>();
-                let arguments: Vec<_> = (0..command.count)
-                    .map(|index| command.arguments.add(index).read().read())
-                    .collect();
-                (command.name.read(), arguments)
-            };
-            script.command(&mut context, &name, &arguments);
         } else if kind == Call::Event as u32 {
             // SAFETY: this kind comes with an event, which starts with its number. A newer hook may
             // send some that this version doesn't know.

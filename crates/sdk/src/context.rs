@@ -2,7 +2,7 @@ use std::ffi::c_char;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
-use crate::abi::{self, Api, ScriptId, Status, Str};
+use crate::abi::{self, Api, ScriptId, Status};
 use crate::data::{
     Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
     TrackPosition, Vec3,
@@ -47,17 +47,6 @@ impl Context {
         self.elapsed
     }
 
-    /// Adds a command to the console, with a line of help. Entering it calls
-    /// [`Script::command`](crate::Script::command).
-    ///
-    /// A name is one word. If another script has it, this fails with [`Error::Taken`].
-    pub fn register_command(&mut self, name: &str, help: &str) -> Result<()> {
-        // SAFETY: on the main thread, and the texts live until the call returns.
-        let status =
-            unsafe { (self.api.register_command)(self.script, Str::new(name), Str::new(help)) };
-        self.check(status)
-    }
-
     /// Asks to be called when a key is pressed, through
     /// [`Script::hotkey`](crate::Script::hotkey).
     ///
@@ -66,7 +55,7 @@ impl Context {
     /// the log says so. It doesn't know the keys that count only on some of the game's screens, such
     /// as the number keys in the replay. F1 and F6 are free by default.
     ///
-    /// Hotkeys rest while the player types into the console or a text field of the game. While the
+    /// Hotkeys rest while the player types into a text field of the game. While the
     /// script itself asks for [typed text](Self::typed_text), so do those that would write
     /// something, such as K, but not F6 or Ctrl+K.
     ///
@@ -83,8 +72,8 @@ impl Context {
         unsafe { (self.api.release_hotkey)(self.script, hotkey.into()) };
     }
 
-    /// The state of a key. All keys are up while the player types into the console or a text field
-    /// of the game, and while another script has all input. A key let go meanwhile never tells
+    /// The state of a key. All keys are up while the player types into a text field of the
+    /// game, and while another script has all input. A key let go meanwhile never tells
     /// `was_released`, so what lasts as long as a key is held should end when it isn't down.
     pub fn key(&self, key: Key) -> Button {
         // SAFETY: on the main thread.
@@ -101,8 +90,7 @@ impl Context {
     /// Takes the mouse or all input from the game until [`release_input`](Self::release_input),
     /// and shows a pointer. A script that has it already can change how much it takes.
     ///
-    /// One script has the input at a time; for others this fails with [`Error::Taken`]. The
-    /// console goes first: while it is open, nothing arrives here.
+    /// One script has the input at a time; for others this fails with [`Error::Taken`].
     pub fn take_input(&mut self, focus: Focus) -> Result<()> {
         // SAFETY: on the main thread.
         let status = unsafe { (self.api.take_input)(self.script, focus) };

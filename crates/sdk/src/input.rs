@@ -141,7 +141,7 @@ codes! {
         F6 = 64,
         /// F7
         F7 = 65,
-        /// F8, which opens the console unless the player has changed that.
+        /// F8
         F8 = 66,
         /// F9
         F9 = 67,

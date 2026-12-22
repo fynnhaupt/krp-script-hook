@@ -5,18 +5,17 @@
 //! `cdylib`:
 //!
 //! ```
-//! use krp_script_hook_sdk::{Context, Result, Script, script};
+//! use krp_script_hook_sdk::{Color, Context, Result, Script, script};
 //!
 //! struct Hello;
 //!
 //! impl Script for Hello {
-//!     fn load(context: &mut Context) -> Result<Self> {
-//!         context.register_command("hello", "Says hello")?;
+//!     fn load(_context: &mut Context) -> Result<Self> {
 //!         Ok(Self)
 //!     }
 //!
-//!     fn command(&mut self, context: &mut Context, _name: &str, arguments: &[String]) {
-//!         context.log().info(format!("Hello {}!", arguments.join(" ")));
+//!     fn frame(&mut self, context: &mut Context) {
+//!         context.draw().text((40.0, 40.0), 60.0, Color::WHITE, "Hello!");
 //!     }
 //! }
 //!
@@ -24,8 +23,9 @@
 //! ```
 //!
 //! Put the DLL into the game's folder as `scripts\hello\hello.dll`: the folder and the DLL have
-//! the same name, which is the script's name. In the game, F8 opens the console. `restart hello`
-//! loads a new build without restarting the game.
+//! the same name, which is the script's name. All scripts start with the game, so a new build
+//! needs a new start of the game. What goes wrong is in the log:
+//! `Documents\PiBoSo\Kart Racing Pro\krp-script-hook\log.txt`.
 //!
 //! For players' PCs that lack the Visual C++ runtime, link it into the DLL with this in
 //! `.cargo/config.toml`:
@@ -98,20 +98,12 @@ pub trait Script: Sized + 'static {
         let _ = context;
     }
 
-    /// A command from [`Context::register_command`] was entered in the console.
-    fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
-        let _ = (context, name, arguments);
-    }
-
     /// A hotkey from [`Context::register_hotkey`] was pressed.
     fn hotkey(&mut self, context: &mut Context, hotkey: Hotkey) {
         let _ = (context, hotkey);
     }
 
     /// Something happened in the game. Runs before the [`frame`](Self::frame) that shows it.
-    ///
-    /// A script that starts later doesn't hear what happened before; ask the [`Context`] in
-    /// [`load`](Self::load).
     fn event(&mut self, context: &mut Context, event: &Event) {
         let _ = (context, event);
     }
@@ -122,7 +114,7 @@ pub trait Script: Sized + 'static {
         let _ = (context, telemetry);
     }
 
-    /// The script is stopped, or the game closes. Isn't called after a crash. The hook removes
+    /// The script ends, as the game closes. Isn't called after a crash. The hook removes
     /// what the script registered by itself.
     fn unload(&mut self, context: &mut Context) {
         let _ = context;

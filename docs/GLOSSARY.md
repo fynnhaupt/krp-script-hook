@@ -60,7 +60,3 @@ _Avoid_: trainer (that is the game's own)
 **Panel**:
 A window with buttons and other widgets that the SDK draws for a script. Not a window of the game's own interface.
 _Avoid_: menu, dialog
-
-**Console**:
-The hook's window over the picture with the log and an input line for commands. Not the text window of a dedicated server.
-_Avoid_: terminal, chat

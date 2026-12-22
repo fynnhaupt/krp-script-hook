@@ -1,6 +1,6 @@
 use crate::abi::{Api, Level, ScriptId, Str};
 
-/// Writes into the hook's log and the console. Can be copied and sent to other threads.
+/// Writes into the hook's log. Can be copied and sent to other threads.
 #[derive(Clone, Copy)]
 pub struct Log {
     pub(crate) api: &'static Api,

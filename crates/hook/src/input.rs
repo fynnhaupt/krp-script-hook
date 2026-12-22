@@ -10,14 +10,13 @@ use std::cell::RefCell;
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Button, Control, Focus, Hotkey, Key, Mouse, SCREEN_HEIGHT};
 use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_INSERT, VK_PAUSE,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::game::{self, EngineCall};
-use crate::{ansi, keyboard, screen, window};
+use crate::{ansi, screen};
 
+/// Not `0` while a text field of the game has the focus.
+const TEXT_FOCUS: usize = 0x663610;
 const KEYS_DOWN: usize = 0x663620;
 const KEYS_PRESSED: usize = 0x663820;
 const KEYS_RELEASED: usize = 0x663920;
@@ -115,21 +114,10 @@ fn types_text(hotkey: Hotkey) -> bool {
     is_character && !hotkey.ctrl && !hotkey.alt
 }
 
-/// The scan code of a key that the console can have, as DirectInput counts them.
-fn scan_code(key: u16) -> i32 {
-    match key {
-        // Windows gives these the codes of the number pad
-        VK_INSERT => Key::INSERT.0,
-        VK_PAUSE => Key::PAUSE.0,
-        // SAFETY: only looks up the key.
-        _ => unsafe { MapVirtualKeyW(key.into(), MAPVK_VK_TO_VSC) as i32 },
-    }
-}
-
-/// Whether the player types into the console or a text field of the game.
+/// Whether the player types into a text field of the game.
 fn is_typing() -> bool {
-    // SAFETY: the callers are on the main thread, and `is_hooked` stands for a known game.
-    window::is_open() || (game::is_hooked() && unsafe { keyboard::is_text_focused() })
+    // SAFETY: static data.
+    game::is_hooked() && unsafe { game::read::<i32>(TEXT_FOCUS) } != 0
 }
 
 fn state(key: Key) -> Button {
@@ -201,7 +189,7 @@ pub fn release_hotkey(script: ScriptId, hotkey: Hotkey) {
     with(|input| input.hotkeys.retain(|taken| *taken != (script, hotkey)));
 }
 
-/// What the game or the console does with a hotkey, if anything.
+/// What the game does with a hotkey, if anything.
 pub fn used_by_game(hotkey: Hotkey) -> Option<String> {
     if let Some((_, use_)) = FIXED_KEYS
         .iter()
@@ -211,9 +199,6 @@ pub fn used_by_game(hotkey: Hotkey) -> Option<String> {
     }
     if !game::is_hooked() {
         return None;
-    }
-    if hotkey.key.0 == scan_code(window::console_key()) {
-        return Some("the console".to_owned());
     }
     (0..BINDING_COUNT)
         .map(|index| BINDINGS + BINDING_SIZE * index)
@@ -292,7 +277,7 @@ pub fn release(script: ScriptId) {
 }
 
 fn is_owner(script: ScriptId) -> bool {
-    with(|input| input.focus.is_some_and(|(owner, _)| owner == script)) && !window::is_open()
+    with(|input| input.focus.is_some_and(|(owner, _)| owner == script))
 }
 
 pub fn mouse(script: ScriptId) -> Option<Mouse> {
@@ -509,13 +494,6 @@ mod tests {
         assert!(types_text(Hotkey::new(Key::K)));
         assert!(!types_text(ctrl(Key::K)));
         assert!(!types_text(Hotkey::new(Key::F6)));
-    }
-
-    #[test]
-    fn knows_the_scan_codes_of_the_keys_for_the_console() {
-        assert_eq!(scan_code(0x77), Key::F8.0);
-        assert_eq!(scan_code(0x2D), Key::INSERT.0);
-        assert_eq!(scan_code(0x13), Key::PAUSE.0);
     }
 
     #[test]

@@ -38,17 +38,10 @@ struct Script {
     last_error: String,
 }
 
-struct Command {
-    script: ScriptId,
-    help: String,
-}
-
 #[derive(Default)]
 struct Host {
     scripts_folder: PathBuf,
-    copies_folder: PathBuf,
     scripts: BTreeMap<ScriptId, Script>,
-    commands: BTreeMap<String, Command>,
     /// How many calls into scripts are on the stack
     calls: u32,
     /// What happened while a script was called
@@ -59,7 +52,6 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
 }
 
-/// Unique over all starts, so nothing of a stopped script is taken for one of its successor
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 static API: Api = Api {
@@ -68,7 +60,6 @@ static API: Api = Api {
     last_error: api_last_error,
     name: api_name,
     folder: api_folder,
-    register_command: api_register_command,
     screen: api_screen,
     is_paused: api_is_paused,
     is_alone: api_is_alone,
@@ -179,50 +170,28 @@ static API: Api = Api {
     release_paints: api_release_paints,
 };
 
-/// The hook's own commands, with their help.
-const COMMANDS: [(&str, &str); 6] = [
-    ("clear", "Empties the console"),
-    ("help", "Lists all commands"),
-    ("restart", "[script]: loads a script anew, or all"),
-    ("scripts", "Lists the scripts"),
-    ("start", "<script>: starts a script from the scripts folder"),
-    ("stop", "<script>: stops a script"),
-];
-
 fn with<R>(run: impl FnOnce(&mut Host) -> R) -> R {
     HOST.with_borrow_mut(run)
 }
 
-/// Sets where the scripts are and where the hook puts the copies it loads.
-pub fn init(scripts_folder: &Path, copies_folder: &Path) {
-    with(|host| {
-        host.scripts_folder = scripts_folder.to_owned();
-        host.copies_folder = copies_folder.to_owned();
-    });
+/// Sets where the scripts are.
+pub fn init(scripts_folder: &Path) {
+    with(|host| host.scripts_folder = scripts_folder.to_owned());
 }
 
-/// The names of the scripts in the scripts folder. A name is one word, as the console's commands
-/// take it.
-pub fn installed() -> Vec<String> {
+/// The names of the folders in the scripts folder.
+fn installed() -> Vec<String> {
     let folder = with(|host| host.scripts_folder.clone());
     let Ok(entries) = fs::read_dir(&folder) else {
         return vec![];
     };
     let mut names: Vec<_> = entries
         .flatten()
+        .filter(|entry| entry.path().is_dir())
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_word(name) && dll(&folder, name).is_file())
         .collect();
     names.sort_unstable();
     names
-}
-
-fn is_word(name: &str) -> bool {
-    !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || c == '"')
-}
-
-fn dll(scripts_folder: &Path, name: &str) -> PathBuf {
-    scripts_folder.join(name).join(format!("{name}.dll"))
 }
 
 /// The names of the scripts that run.
@@ -235,15 +204,6 @@ pub fn running() -> Vec<String> {
     })
 }
 
-fn find(name: &str) -> Option<ScriptId> {
-    with(|host| {
-        host.scripts
-            .iter()
-            .find(|(_, script)| script.name.eq_ignore_ascii_case(name))
-            .map(|(id, _)| *id)
-    })
-}
-
 pub fn start_all() {
     for name in installed() {
         if let Err(error) = start(&name) {
@@ -253,32 +213,15 @@ pub fn start_all() {
 }
 
 /// Starts a script from the scripts folder.
-pub fn start(name: &str) -> Result<(), String> {
-    if !is_word(name) {
-        return Err(format!(
-            "{name:?} can't be a script: its name must be one word"
-        ));
-    }
-    // Also turns a name in another case into that of the folder
-    let Some(name) = installed()
-        .into_iter()
-        .find(|installed| installed.eq_ignore_ascii_case(name))
-    else {
-        return Err(format!(
-            "there is no script {name}: scripts\\{name}\\{name}.dll is missing"
-        ));
-    };
-    if find(&name).is_some() {
-        return Err(format!("{name} is already running"));
-    }
+fn start(name: &str) -> Result<(), String> {
     let id = NEXT_ID.fetch_add(1, Relaxed);
-    log::set_name(id, &name);
-    let (folder, descriptor) = load(&name, id)?;
+    log::set_name(id, name);
+    let (folder, descriptor) = load(name)?;
     with(|host| {
         host.scripts.insert(
             id,
             Script {
-                name: name.clone(),
+                name: name.to_owned(),
                 folder,
                 descriptor,
                 state: std::ptr::null_mut(),
@@ -307,23 +250,24 @@ pub fn start(name: &str) -> Result<(), String> {
     Err(format!("{name} did not start{reason}"))
 }
 
-/// Loads a copy of a script's DLL, so that the file can be replaced while the game runs.
-fn load(name: &str, id: ScriptId) -> Result<(PathBuf, Descriptor), String> {
-    let (scripts, copies) = with(|host| (host.scripts_folder.clone(), host.copies_folder.clone()));
-    let folder = scripts.join(name);
-    let copy = copies.join(format!("{name}-{id}.dll"));
-    fs::create_dir_all(&copies)
-        .and_then(|()| fs::copy(dll(&scripts, name), &copy))
-        .map_err(|error| format!("{name} can't be copied: {error}"))?;
+/// Loads a script's DLL.
+fn load(name: &str) -> Result<(PathBuf, Descriptor), String> {
+    let folder = with(|host| host.scripts_folder.join(name));
+    let dll = folder.join(format!("{name}.dll"));
+    if !dll.is_file() {
+        return Err(format!(
+            "{name} is no script: scripts\\{name}\\{name}.dll is missing"
+        ));
+    }
 
     // DLLs that the script brings along
     let wide_folder = wide(&folder);
-    let wide_copy = wide(&copy);
+    let wide_dll = wide(&dll);
     // SAFETY: both paths end with a zero.
     let module = guard::call(|| unsafe {
         AddDllDirectory(wide_folder.as_ptr());
         LoadLibraryExW(
-            wide_copy.as_ptr(),
+            wide_dll.as_ptr(),
             std::ptr::null_mut(),
             LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
         )
@@ -375,28 +319,14 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-/// Stops a script.
-pub fn stop(name: &str) -> Result<(), String> {
-    let id = find(name).ok_or_else(|| format!("{name} is not running"))?;
-    if call(id, Call::Unload, std::ptr::null()) {
-        let name = remove(id);
-        log::info(format!("stopped {name}"));
-    }
-    Ok(())
-}
-
 pub fn stop_all() {
-    for name in running() {
-        let _ = stop(&name);
+    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    for id in ids {
+        if call(id, Call::Unload, std::ptr::null()) {
+            let name = remove(id);
+            log::info(format!("stopped {name}"));
+        }
     }
-}
-
-/// Stops a script if it runs, and starts it anew.
-pub fn restart(name: &str) -> Result<(), String> {
-    if find(name).is_some() {
-        stop(name)?;
-    }
-    start(name)
 }
 
 /// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
@@ -417,9 +347,6 @@ fn remove(id: ScriptId) -> String {
     looks::remove(id);
     weather::release_light(id);
     weather::release_weather(id);
-    with(|host| {
-        host.commands.retain(|_, command| command.script != id);
-    });
     script.map(|script| script.name).unwrap_or_default()
 }
 
@@ -496,152 +423,6 @@ pub fn telemetry(telemetry: &Telemetry) {
     }
 }
 
-/// What the console has to do after a command.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Done,
-    Clear,
-}
-
-/// Runs a line from the console.
-pub fn run(line: &str) -> Outcome {
-    let words = split(line);
-    let Some((name, arguments)) = words.split_first() else {
-        return Outcome::Done;
-    };
-    let name = name.to_ascii_lowercase();
-    let result = match (name.as_str(), arguments) {
-        ("clear", []) => return Outcome::Clear,
-        ("help", []) => {
-            help();
-            Ok(())
-        }
-        ("scripts", []) => {
-            list();
-            Ok(())
-        }
-        ("start", [script]) => start(script),
-        ("stop", [script]) => stop(script),
-        ("restart", [script]) => restart(script),
-        ("restart", []) => {
-            stop_all();
-            start_all();
-            Ok(())
-        }
-        _ => run_script_command(&name, arguments),
-    };
-    if let Err(error) = result {
-        log::error(error);
-    }
-    Outcome::Done
-}
-
-fn run_script_command(name: &str, arguments: &[String]) -> Result<(), String> {
-    if let Some((name, help)) = COMMANDS.iter().find(|(command, _)| *command == name) {
-        return Err(format!("usage: {name} {help}"));
-    }
-    let script = with(|host| host.commands.get(name).map(|command| command.script))
-        .ok_or_else(|| format!("there is no command {name}; help lists them"))?;
-    let arguments: Vec<_> = arguments.iter().map(|word| Str::new(word)).collect();
-    let command = abi::Command {
-        name: Str::new(name),
-        arguments: arguments.as_ptr(),
-        count: arguments.len(),
-    };
-    call(script, Call::Command, (&raw const command).cast());
-    Ok(())
-}
-
-fn help() {
-    for (name, help) in COMMANDS {
-        log::info(format!("{name} {help}"));
-    }
-    let lines: Vec<_> = with(|host| {
-        host.commands
-            .iter()
-            .filter_map(|(name, command)| {
-                let script = &host.scripts.get(&command.script)?.name;
-                Some(format!("{name} {} ({script})", command.help))
-            })
-            .collect()
-    });
-    for line in lines {
-        log::info(line);
-    }
-}
-
-fn list() {
-    let running = running();
-    let installed = installed();
-    if installed.is_empty() {
-        let folder = with(|host| host.scripts_folder.display().to_string());
-        log::info(format!("there are no scripts in {folder}"));
-    }
-    for name in installed {
-        let state = if running.contains(&name) {
-            "running"
-        } else {
-            "stopped"
-        };
-        log::info(format!("{name}: {state}"));
-    }
-}
-
-/// Splits a line into words. Quotes keep words with spaces together.
-fn split(line: &str) -> Vec<String> {
-    let mut words = vec![];
-    let mut word: Option<String> = None;
-    let mut quoted = false;
-    for c in line.chars() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                word.get_or_insert_default();
-            }
-            c if c.is_whitespace() && !quoted => words.extend(word.take()),
-            c => word.get_or_insert_default().push(c),
-        }
-    }
-    words.extend(word);
-    words
-}
-
-/// What the last word of a line could become: names of commands, or of scripts after the hook's
-/// own commands that take one.
-pub fn completions(line: &str) -> Vec<String> {
-    let (before, word) = match line.rfind(' ') {
-        Some(space) => line.split_at(space + 1),
-        None => ("", line),
-    };
-    let candidates = match before.trim() {
-        "" => {
-            let mut names: Vec<_> = COMMANDS
-                .iter()
-                .map(|(name, _)| (*name).to_owned())
-                .collect();
-            names.extend(with(|host| {
-                host.commands.keys().cloned().collect::<Vec<_>>()
-            }));
-            names.sort_unstable();
-            names
-        }
-        "start" => {
-            let running = running();
-            let mut names = installed();
-            names.retain(|name| !running.contains(name));
-            names
-        }
-        "stop" => running(),
-        "restart" => installed(),
-        _ => vec![],
-    };
-    let word = word.to_ascii_lowercase();
-    candidates
-        .into_iter()
-        .filter(|name| name.to_ascii_lowercase().starts_with(&word))
-        .collect()
-}
-
 /// Runs a function of the interface for a script. A panic must not leave it: it would end the
 /// game.
 fn answer(id: ScriptId, run: impl FnOnce(&mut Host) -> Result<(), (Status, String)>) -> Status {
@@ -715,26 +496,6 @@ unsafe extern "C" fn api_folder(id: ScriptId, buffer: *mut c_char, size: usize) 
             script.folder.display().to_string()
         })
     }
-}
-
-unsafe extern "C" fn api_register_command(id: ScriptId, name: Str, help: Str) -> Status {
-    // SAFETY: the script passes valid texts.
-    let (name, help) = unsafe { (name.read().to_ascii_lowercase(), help.read()) };
-    answer(id, |host| {
-        if !is_word(&name) {
-            return Err((abi::FAILED, format!("{name:?} is not one word")));
-        }
-        if COMMANDS.iter().any(|(command, _)| *command == name) {
-            return Err((abi::FAILED, format!("{name} is a command of the hook")));
-        }
-        if let Some(owner) = host.commands.get(&name).map(|command| command.script)
-            && owner != id
-        {
-            return Err(taken(host, owner));
-        }
-        host.commands.insert(name, Command { script: id, help });
-        Ok(())
-    })
 }
 
 /// Answers a question about the game. A panic must not leave it: it would end the game.
@@ -1460,15 +1221,5 @@ mod tests {
         assert_eq!(waiting(), 2);
         frame(0.01);
         assert_eq!(waiting(), 0);
-    }
-
-    #[test]
-    fn quotes_keep_words_together() {
-        assert_eq!(
-            split(r#"say "two words" three"#),
-            ["say", "two words", "three"]
-        );
-        assert_eq!(split(r#"say """#), ["say", ""]);
-        assert_eq!(split("  "), Vec::<String>::new());
     }
 }

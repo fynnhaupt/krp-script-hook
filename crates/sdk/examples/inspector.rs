@@ -1,25 +1,45 @@
-//! Shows what a script can know about the game: it logs every event, and its commands print the
-//! state right now.
+//! Shows what a script can know about the game: it logs every event, and Ctrl+F1 opens a panel
+//! whose buttons write the state right now into the log.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example inspector`, and copy
 //! `target\release\examples\inspector.dll` to `scripts\inspector\inspector.dll` in the game's
 //! folder.
 
-use krp_script_hook_sdk::{Context, Event, Lap, Result, Script, Telemetry, Vec3, script};
+use krp_script_hook_sdk::{
+    Context, Event, Hotkey, Key, Lap, Panel, Result, Script, Telemetry, Vec3, script,
+};
 
-const COMMANDS: [(&str, &str); 7] = [
-    ("karts", "Lists the karts"),
-    ("kart", "[race number]: shows the state of a kart"),
-    ("session", "Shows the session"),
-    ("standings", "Shows the standings and laps"),
-    ("players", "Lists the players and drivers"),
-    ("track", "Shows the track and where the kart is on it"),
-    ("telemetry", "Shows what telemetry has come so far"),
+/// What the panel's buttons show.
+#[derive(Clone, Copy)]
+enum Question {
+    Karts,
+    Kart,
+    Session,
+    Standings,
+    Players,
+    Track,
+    Telemetry,
+}
+
+const BUTTONS: [(&str, Question); 7] = [
+    ("Karts", Question::Karts),
+    ("The player's kart", Question::Kart),
+    ("Session", Question::Session),
+    ("Standings and laps", Question::Standings),
+    ("Players and drivers", Question::Players),
+    ("Track, and where the kart is", Question::Track),
+    ("Telemetry so far", Question::Telemetry),
 ];
 
-#[derive(Default)]
 struct Inspector {
-    /// How often telemetry has come since the kart went on the track
+    panel: Panel,
+    is_open: bool,
+    telemetry: Collected,
+}
+
+/// The telemetry since the kart went on the track.
+#[derive(Default)]
+struct Collected {
     count: u32,
     last: Telemetry,
     top_speed: f32,
@@ -48,11 +68,8 @@ fn point(point: Vec3) -> String {
 }
 
 impl Inspector {
-    fn kart(context: &Context, arguments: &[String]) -> Option<String> {
-        let number = match arguments.first() {
-            Some(number) => number.parse().ok()?,
-            None => context.player_kart()?.number,
-        };
+    fn kart(context: &Context) -> Option<String> {
+        let number = context.player_kart()?.number;
         let state = context.kart_state(number)?;
         let surfaces = state.wheels.map(|wheel| wheel.surface);
         Some(format!(
@@ -95,42 +112,17 @@ impl Inspector {
         }
         Some(lines)
     }
-}
 
-impl Script for Inspector {
-    fn load(context: &mut Context) -> Result<Self> {
-        for (name, help) in COMMANDS {
-            context.register_command(name, help)?;
-        }
-        Ok(Self::default())
-    }
-
-    fn event(&mut self, context: &mut Context, event: &Event) {
+    fn answer(&self, context: &Context, question: Question) {
         let log = context.log();
-        match event {
-            Event::Entered => *self = Self::default(),
-            Event::Lap(done) => return log.info(format!("{} did {}", done.number, lap(done))),
-            _ => {}
-        }
-        log.info(format!("{event:?}"));
-    }
-
-    fn telemetry(&mut self, _context: &mut Context, telemetry: &Telemetry) {
-        self.count += 1;
-        self.last = *telemetry;
-        self.top_speed = self.top_speed.max(telemetry.state.speed);
-    }
-
-    fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
-        let log = context.log();
-        let lines = match name {
-            "karts" => context
+        let lines = match question {
+            Question::Karts => context
                 .karts()
                 .iter()
                 .map(|kart| format!("{kart:?}"))
                 .collect(),
-            "kart" => Self::kart(context, arguments).into_iter().collect(),
-            "session" => {
+            Question::Kart => Self::kart(context).into_iter().collect(),
+            Question::Session => {
                 let mut lines = vec![format!(
                     "screen {}, paused: {}, alone: {}",
                     context.screen(),
@@ -140,7 +132,7 @@ impl Script for Inspector {
                 lines.extend(context.session().map(|session| format!("{session:?}")));
                 lines
             }
-            "standings" => context
+            Question::Standings => context
                 .standings()
                 .iter()
                 .flat_map(|standing| {
@@ -150,7 +142,7 @@ impl Script for Inspector {
                         .collect::<Vec<_>>()
                 })
                 .collect(),
-            "players" => {
+            Question::Players => {
                 let players = context.players();
                 let drivers = context.drivers();
                 players
@@ -159,13 +151,13 @@ impl Script for Inspector {
                     .chain(drivers.iter().map(|driver| format!("{driver:?}")))
                     .collect()
             }
-            "track" => Self::track(context).unwrap_or_default(),
-            _ => vec![format!(
+            Question::Track => Self::track(context).unwrap_or_default(),
+            Question::Telemetry => vec![format!(
                 "{} times in {:.2} s, {:.1} % of the lap done, top speed {:.2} m/s",
-                self.count,
-                self.last.time,
-                self.last.lap_position * 100.0,
-                self.top_speed
+                self.telemetry.count,
+                self.telemetry.last.time,
+                self.telemetry.last.lap_position * 100.0,
+                self.telemetry.top_speed
             )],
         };
         if lines.is_empty() {
@@ -174,6 +166,67 @@ impl Script for Inspector {
         for line in lines {
             log.info(line);
         }
+    }
+}
+
+impl Script for Inspector {
+    fn load(context: &mut Context) -> Result<Self> {
+        context.register_hotkey(Hotkey {
+            ctrl: true,
+            ..Hotkey::new(Key::F1)
+        })?;
+        Ok(Self {
+            panel: Panel::new("Write into the log"),
+            is_open: false,
+            telemetry: Collected::default(),
+        })
+    }
+
+    fn hotkey(&mut self, context: &mut Context, _hotkey: Hotkey) {
+        self.is_open = !self.is_open;
+        if !self.is_open {
+            self.panel.close(context);
+        }
+    }
+
+    fn frame(&mut self, context: &mut Context) {
+        if !self.is_open {
+            return;
+        }
+        let mut clicked = None;
+        let shown = self.panel.show(context, |ui| {
+            for (name, question) in BUTTONS {
+                if ui.button(name) {
+                    clicked = Some(question);
+                }
+            }
+        });
+        self.is_open = shown.unwrap_or_else(|error| {
+            context
+                .log()
+                .warning(format!("the panel can't open: {error}"));
+            false
+        });
+        if let Some(question) = clicked {
+            self.answer(context, question);
+        }
+    }
+
+    fn event(&mut self, context: &mut Context, event: &Event) {
+        let log = context.log();
+        match event {
+            Event::Entered => self.telemetry = Collected::default(),
+            Event::Lap(done) => return log.info(format!("{} did {}", done.number, lap(done))),
+            _ => {}
+        }
+        log.info(format!("{event:?}"));
+    }
+
+    fn telemetry(&mut self, _context: &mut Context, telemetry: &Telemetry) {
+        let collected = &mut self.telemetry;
+        collected.count += 1;
+        collected.last = *telemetry;
+        collected.top_speed = collected.top_speed.max(telemetry.state.speed);
     }
 }
 

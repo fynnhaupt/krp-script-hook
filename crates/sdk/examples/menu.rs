@@ -1,4 +1,4 @@
-//! A menu that opens with F6: it changes a text over the picture.
+//! A menu that opens with Ctrl+F6: it changes a text over the picture.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example menu`, and copy
 //! `target\release\examples\menu.dll` to `scripts\menu\menu.dll` in the game's folder.
@@ -17,7 +17,10 @@ struct Menu {
 
 impl Script for Menu {
     fn load(context: &mut Context) -> Result<Self> {
-        context.register_hotkey(Key::F6)?;
+        context.register_hotkey(Hotkey {
+            ctrl: true,
+            ..Hotkey::new(Key::F6)
+        })?;
         Ok(Self {
             panel: Panel::new("Text over the picture"),
             is_open: false,

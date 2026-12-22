@@ -1,48 +1,35 @@
-//! The smallest useful script: a command that greets, and one that counts frames.
+//! The smallest useful script: F6 greets the driver over the picture, with the frame rate.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example hello`, and copy
 //! `target\release\examples\hello.dll` to `scripts\hello\hello.dll` in the game's folder.
 
-use krp_script_hook_sdk::{Context, Result, Script, script};
+use krp_script_hook_sdk::{Color, Context, Hotkey, Key, Result, Script, script};
 
 struct Hello {
-    frames: u32,
-    seconds: f32,
+    is_shown: bool,
+    /// Smoothed, or the number would flicker
+    frame_time: f32,
 }
 
 impl Script for Hello {
     fn load(context: &mut Context) -> Result<Self> {
-        context.register_command("hello", "[name]: says hello")?;
-        context.register_command("fps", "Shows the frame rate since the last time")?;
-        context
-            .log()
-            .info("Hello from a script! Try the commands hello and fps");
+        context.register_hotkey(Key::F6)?;
+        context.log().info("Hello from a script! Press F6");
         Ok(Self {
-            frames: 0,
-            seconds: 0.0,
+            is_shown: false,
+            frame_time: 0.0,
         })
     }
 
-    fn frame(&mut self, context: &mut Context) {
-        self.frames += 1;
-        self.seconds += context.elapsed();
+    fn hotkey(&mut self, _context: &mut Context, _hotkey: Hotkey) {
+        self.is_shown = !self.is_shown;
     }
 
-    fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
-        let log = context.log();
-        if name == "hello" {
-            let who = if arguments.is_empty() {
-                "driver".to_owned()
-            } else {
-                arguments.join(" ")
-            };
-            log.info(format!("Hello {who}!"));
-        } else {
-            log.info(format!(
-                "{:.0} frames per second",
-                self.frames as f32 / self.seconds
-            ));
-            (self.frames, self.seconds) = (0, 0.0);
+    fn frame(&mut self, context: &mut Context) {
+        self.frame_time += (context.elapsed() - self.frame_time) * 0.05;
+        if self.is_shown {
+            let text = format!("Hello! {:.0} frames per second", 1.0 / self.frame_time);
+            context.draw().text((40.0, 40.0), 40.0, Color::WHITE, &text);
         }
     }
 }
