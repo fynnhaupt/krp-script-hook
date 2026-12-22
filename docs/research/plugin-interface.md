@@ -3,6 +3,7 @@
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). The drawing was checked at runtime, see [Runtime check: drawing](#runtime-check-drawing), and so were the [input plugins](#input-plugins-dli); the callback data in [plugin-data.md](plugin-data.md).
+- Second source: PiBoSo's public examples [`krp_example.c`](http://www.kartracing-pro.com/downloads/krp_example.c) (`.dlo`, interface version `9` and data version `6`, the ones `release14` asks for) and [`input_int.c`](http://www.kartracing-pro.com/downloads/input_int.c) (`.dli`, version `3`), fetched 2026-12-22. They give field names and units, but `release14` differs from the first in some callbacks; see [shipped-plugins.md](shipped-plugins.md#where-the-public-example-and-release14-differ).
 
 Kart Racing Pro loads plugins itself: DLLs with the extension `.dlo` from the `plugins` folder next to `kart.exe`. A plugin exports C functions by name; the game resolves them with `GetProcAddress` and calls them on game events. This is the natural entry point for the hook: no injection is needed.
 
@@ -29,7 +30,7 @@ The game module's init (game event 0, `0x11d400`) calls engine call 924 with `("
 Every other export is optional; a missing one is a null pointer, and the engine skips the plugin for that callback.
 
 - `Startup`'s argument is the global at `0x66D200`, the user data folder: the game builds `%sprofiles\%s\profile.ini` and `%sexports` from it.
-- `Startup`'s return value sets the telemetry rate (see `RunTelemetry`): `1`, `2`, `3`, else (`0`).
+- `Startup`'s return value sets the telemetry rate: `0` 100 Hz, `1` 50 Hz, `2` 20 Hz, `3` 10 Hz (see `RunTelemetry`). `-1` switches the plugin off: the game unloads it.
 - `Startup` runs before `DrawInit`, `Draw`, `TrackCenterline` and `Spectate*` are resolved.
 
 Then, still in `Plugins_LoadPlugin`:
@@ -87,49 +88,70 @@ The game module triggers each callback through an engine call (see [game-state.m
 | `RaceVehicleData` | 947 | `0x19b110` | `(void* data, int size)`, size `0x20` (32) |
 | `Draw` | 948 | `0x19b370` | `(int state, int* quadCount, void** quads, int* stringCount, void** strings)` |
 | `TrackCenterline` | 949 | `0x19b7e0` | `(int segmentCount, void* segments, void* raceData)` |
-| `SpectateVehicles` | 950 | `0x19b870` | `(int, void*, int, void*)`, returns `int` |
-| `SpectateCameras` | 951 | `0x19b910` | `(int, void*, int, void*)`, returns `int` |
+| `SpectateVehicles` | 950 | `0x19b870` | `(int count, const Entry* karts, int current, int* select)`, returns `int` |
+| `SpectateCameras` | 951 | `0x19b910` | `(int count, const char* names, int current, int* select)`, returns `int` |
 | `Shutdown` | — | `0x19b190` | `()` |
 
-- **`RunTelemetry`:** the game module passes a counter, and the engine calls a plugin only when `counter % divisor == 0`. The counter is the vehicle's simulated time in 10 ms units (engine call 952, see [engine-calls.md](engine-calls.md#physics-step)). The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. That makes 50, 20, 10 or 100 calls per second of simulated time (derived). `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). Built in `0x11f7c0` (game event 4).
+- **`RunTelemetry`:** the game module passes a counter, and the engine calls a plugin only when `counter % divisor == 0`. The counter is the vehicle's simulated time in 10 ms units (engine call 952, see [engine-calls.md](engine-calls.md#physics-step)). The divisor comes from the plugin's telemetry rate: `1` → 2, `2` → 5, `3` → 10, else 1. That makes 50, 20, 10 or 100 calls per second of simulated time; PiBoSo's example names the same rates. `time` is in seconds: the game module divides a millisecond count by `1000.0` (`0x11fc83`). `pos` is the [track position](#track-position). Built in `0x11f7c0` (game event 4).
 - **`RaceHoleshot`:** resolved at load, but engine call 943 is a default case of the engine dispatcher's switch, and no game module code issues it.
-- **`SpectateVehicles`, `SpectateCameras`:** the engine stops at the first plugin that returns `1` and returns `1` to the game module.
+- **`SpectateVehicles`, `SpectateCameras`:** only the replay screen (`0xf7390`) calls them, every frame, see [below](#spectatevehicles-and-spectatecameras). The engine stops at the first plugin that returns `1` and returns `1` to the game module.
 - **`Shutdown`:** `Plugins_Shutdown` (`0x19b190`) calls every plugin's `Shutdown`, frees its sprites and fonts (`0x199e10`), calls `FreeLibrary`, and empties `g_plugins`. Its only caller is `0x1aac60`, which runs at shutdown (`0x1aaeb0`) and in the frame function's reload step, which `release14` never takes. So a plugin is loaded once and shut down once; see [hook-points.md](hook-points.md#lifetime-and-threads).
 
 ### `RunTelemetry` data (176 bytes)
 
-Built in `0x11f7c0` for the vehicle of the local kart. Nearly every value comes from engine call 512 with index `2`: a 5,716-byte struct, called "512 struct" here (see [engine-calls.md](engine-calls.md)). All fields are 4 bytes. The names are read from the code's conversions and from the order; they are not taken from a header (inferred).
+Built in `0x11f7c0` for the vehicle of the local kart. Nearly every value comes from engine call 512 with index `2`: a 5,716-byte struct, called "512 struct" here (see [vehicle.md](vehicle.md#the-512-struct)). All fields are 4 bytes. The names and units agree with `SPluginsKartData_t` in PiBoSo's [`krp_example.c`](http://www.kartracing-pro.com/downloads/krp_example.c); what was also observed is in [shipped-plugins.md](shipped-plugins.md#what-they-settle).
 
 | Offset | Content | Source |
 | ------ | ------- | ------ |
 | `0x00` | engine speed in RPM (`int`) | 512 struct `0xA4` × 60 |
-| `0x04` | a temperature (`float`) | 512 struct `0xC8` or `0xC4`, chosen by the first `int` of engine call 490's buffer |
-| `0x08` | a second temperature (`float`) | 512 struct `0xCC` |
-| `0x0C` | gear (`int`) | 512 struct `0xB8` |
-| `0x10` | fuel (`float`) | 512 struct `0xC0` |
-| `0x14` | speed (`float`) | 512 struct `0x70` |
-| `0x18`–`0x20` | position x, y, z | 512 struct `0x24`, `0x34`, `0x44`: the fourth column of a 3×4 matrix at `0x18` |
-| `0x24`–`0x2C` | velocity x, y, z | 512 struct `0x64`–`0x6C` |
-| `0x30`–`0x38` | acceleration x, y, z | 512 struct `0x13C0`–`0x13C8` |
-| `0x3C`–`0x5C` | orientation, 3×3 `float`, row-major | the matrix at 512 struct `0x18` |
+| `0x04` | cylinder head temperature in °C (`float`); for an electric kart, the motor temperature | 512 struct `0xC4`; `0xC8` if the first `int` of engine call 490's buffer, the electric flag, is set |
+| `0x08` | water temperature in °C (`float`) | 512 struct `0xCC` |
+| `0x0C` | gear (`int`), `0` neutral | 512 struct `0xB8` |
+| `0x10` | fuel in litres (`float`) | 512 struct `0xC0` |
+| `0x14` | speed in m/s (`float`) | 512 struct `0x70` |
+| `0x18`–`0x20` | position x, y, z in the world, in metres: a reference point on the chassis, not the centre of gravity | 512 struct `0x24`, `0x34`, `0x44`: the fourth column of a 3×4 matrix at `0x18` |
+| `0x24`–`0x2C` | velocity x, y, z of the centre of gravity, in world axes, m/s | 512 struct `0x64`–`0x6C` |
+| `0x30`–`0x38` | acceleration of the centre of gravity along the kart's axes (right, up, forward), in g, without gravity; the mean of the last 5 physics steps of 2 ms | 512 struct `0x13C0`–`0x13C8`: slot 2 of the [running averages](vehicle.md#running-averages-513) |
+| `0x3C`–`0x5C` | rotation from kart to world, 3×3 `float`, row-major: the columns are the kart's right, up and forward directions | the matrix at 512 struct `0x18` |
 | `0x60`–`0x68` | yaw, pitch, roll in degrees | from the matrix (`0x2c9310`): `atan2` and `asin` |
 | `0x6C`–`0x74` | yaw, pitch and roll rate in degrees per second | 512 struct `0x78`, `0x74`, `0x7C`, × 57.2958 |
-| `0x78` | steering | 512 struct `0x5C`: the vehicle's steer value × a factor from a table |
-| `0x7C`–`0x88` | throttle, brake, front brake, clutch | 512 struct `0x8C`–`0x98`. These come from other vehicle fields than the ones engine calls 495–498 set (inferred: the inputs after the engine's processing) |
-| `0x8C`–`0x98` | speed of each of the four wheels | 512 struct, per wheel (188 bytes from `0xF4`): angular speed at `+0x8C` × radius at `+0x94` |
-| `0x9C`–`0xA8` | material under each wheel (`int`) | `0` for none, else the wheel's material index + 1. Observed: `1` asphalt, `4` concrete, `5` grass, `6` sand, `7` kerb, `8` soil; see [track-files.md](track-files.md#surfaces) |
-| `0xAC` | steering torque (`float`): the mean since the last call, see [input.md](input.md#from-the-tyres-to-the-force). The unit N·m is inferred | 512 struct `0x00` |
+| `0x78` | angle of the steering wheel in degrees, negative to the left | 512 struct `0x5C`: the vehicle's steer value (−1…1) × the angle at full lock |
+| `0x7C`–`0x88` | throttle, brake, front brake, clutch, `0` to `1`; clutch `0` is engaged | 512 struct `0x8C`–`0x98`. These come from other vehicle fields than the ones engine calls 495–498 set (inferred: the inputs after the engine's processing) |
+| `0x8C`–`0x98` | speed of each wheel in m/s: front left, front right, rear left, rear right | 512 struct, per wheel (188 bytes from `0xF4`): angular speed at `+0x8C` × radius at `+0x94` |
+| `0x9C`–`0xA8` | material under each wheel (`int`), same order | `0` without contact, else the surface + 1, but asphalt, both other asphalts and paint (surfaces `0`, `1`, `2`, `8`) all give `1`: `0x1de480` merges them. Table of the values: [track-files.md](track-files.md#surfaces). To tell the asphalts apart, use engine call 314 |
+| `0xAC` | steering torque in Nm (`float`): the mean since the game's last read for this callback, see [input.md](input.md#from-the-tyres-to-the-force) | 512 struct `0x00` |
 
 ### `RaceTrackPosition` entry (24 bytes)
 
-Built in `0xf7390` from the kart slots (see [game-state.md](game-state.md)):
+Built from the kart slots by the track screens (`0x121100`, `0x125380`) and the replay screen (`0xf7390`) (see [game-state.md](game-state.md)):
 
 | Offset | Content |
 | ------ | ------- |
 | `0x00` | race number (`int`) |
 | `0x04`, `0x08`, `0x0C` | position x, y, z (`float`) |
 | `0x10` | yaw in degrees (`float`, `atan2` of the orientation) |
-| `0x14` | track position as a fraction of the lap (`float`) |
+| `0x14` | [track position](#track-position) (`float`) |
+
+### Track position
+
+`RunTelemetry`'s `pos` and `RaceTrackPosition`'s `0x14` are a fraction of the lap from `0` to `1`, counted from the **start/finish line**, not from the start of the centre line (`0x11f88d`, `0xf7390`):
+
+`(position on the centre line − start/finish line) ÷ track length`, plus `1` if negative
+
+The line's position is the `float` at `0x5BC534`, in metres; for a replay from a file it comes from the file. `TrackCenterline` does not give it to a player who joins an event; see [shipped-plugins.md](shipped-plugins.md#the-lines-and-pos), also for the runtime check.
+
+### `SpectateVehicles` and `SpectateCameras`
+
+A plugin that returns `1` after writing an index to `*select` switches the kart or the camera that the replay screen shows (read, the effect was not tried). With any other result the game ignores `*select`.
+
+| Argument | `SpectateVehicles` | `SpectateCameras` |
+| -------- | ------------------ | ----------------- |
+| `count` | number of karts | number of cameras |
+| second | array of 104-byte entries: race number (`int`), driver's name (`char[100]`) | the names, one after the other, each zero-terminated; the first is the automatic camera |
+| `current` | index of the watched kart, `-1` for none | index of the camera |
+| `select` | index to switch to, from `0` | index to switch to, from `0` |
+
+Observed: engine calls 950 and 951 came in a replay with 1 kart and 13 camera names, the first `Auto`. Details: [replays.md](replays.md#spectate-callbacks), and what each camera index means: [camera.md](camera.md#spectatecameras).
 
 ### `DrawInit`
 
@@ -191,7 +213,7 @@ Observed:
 
 ## Input plugins (`.dli`)
 
-A second plugin type supplies game controllers. The game ships one, `plugins\xinput64.dli`. The game module's init (game event 0, `0x11d400`) calls engine call 687 (`0x2f2bf0`) with `"plugins"`, which loads every `plugins\*.dli`. A script can call 687 again with another folder, at any time (observed). What the game does with the controllers, and how to bind them: [input.md](input.md).
+A second plugin type supplies game controllers. PiBoSo publishes its structs in [`input_int.c`](http://www.kartracing-pro.com/downloads/input_int.c), for version `3`, without rumble; they match the offsets below. The game ships one, `plugins\xinput64.dli`. The game module's init (game event 0, `0x11d400`) calls engine call 687 (`0x2f2bf0`) with `"plugins"`, which loads every `plugins\*.dli`. A script can call 687 again with another folder, at any time (observed). What the game does with the controllers, and how to bind them: [input.md](input.md).
 
 ### Exports
 
@@ -218,7 +240,7 @@ Each file goes through `0x2f29f0`, which unloads it when a check fails:
 | Offset | Content |
 | ------ | ------- |
 | `0x00` | type name, `char[100]`: matched, ignoring case, with `controller/name` … `name4` in `controllers\*.cfg` |
-| `0x64` | unique id, `char[40]`: identifies the controller and is stored in the player's bindings. At most 36 characters and no space, because `controls.txt` is read with `%36s`. `xinput64.dli` uses a fixed GUID text per slot |
+| `0x64` | unique id (UUID), `char[37]` and 3 bytes of padding: identifies the controller and is stored in the player's bindings. At most 36 characters and no space, because `controls.txt` is read with `%36s`. `xinput64.dli` uses a fixed GUID text per slot |
 | `0x8C` | id (`int`), passed back to `GetControllerData` and `SetControllerRumble` |
 | `0x90` | number of axes (`int8`), up to 6 |
 | `0x92` | six axes, each three `int16`: minimum, maximum, center |
@@ -281,4 +303,4 @@ Runtime check (2026-12-22, `release14`). A test `.dli` with one virtual controll
 ## Unknowns
 
 - Some fields of the callback structs: see the unknowns in [plugin-data.md](plugin-data.md).
-- When the callbacks are sent: traced for most of them in [game-events.md](game-events.md), but not yet checked at runtime.
+- Whether the replay screen follows a plugin's answer to `SpectateVehicles` and `SpectateCameras`: only read in the code.

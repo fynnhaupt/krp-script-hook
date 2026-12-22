@@ -21,7 +21,7 @@ How keys, mouse, wheels and gamepads become the driver's controls, how the game 
 
 Three traps:
 
-- **Do not call 512 with index `1` or `2`.** Three fields of its struct are kept once per index and cleared by reading: the steering torque (`0x00`), the steering rate (`0x60`) and the last gear shift (`0xBC`). Index `1` feeds the force feedback and the kart slot, `2` feeds `RunTelemetry`. An index above `2` clears nothing and gives `0` in these three (observed); the rest of the struct is the same. See [Force feedback](#force-feedback).
+- **Do not call 512 with index `0`, `1` or `2`: use `-1`.** Three fields of its struct are kept once per index and cleared by reading: the steering torque (`0x00`), the steering rate (`0x60`) and the last gear shift (`0xBC`). Index `0` feeds the client's tick, `1` the track screens with the force feedback, `2` `RunTelemetry`. Any other index clears nothing and gives `0` in these three (observed); the rest of the struct is the same. See [Force feedback](#force-feedback).
 - **687 does not connect stored bindings.** A control that is already bound to a controller of the new `.dli`, for example from `controls.txt`, stays dead. See [Stored bindings](#stored-bindings).
 - **735 needs a whole 184-byte struct**, 733 a table of 256 bytes, and 512 a buffer of 5,716 bytes. A shorter buffer corrupts the game's memory.
 
@@ -374,8 +374,11 @@ These keys are asked for with 703 and 704 and cannot be changed:
 | F5 | shows and hides a panel, in multiplayer on track | `0x125380` |
 | F2, F4 | vote yes, vote no (engine call 863 with `2`, `1`) | `0x12c060` |
 | Ctrl+C | copies an id text to the clipboard (inferred) | `0xe5a30` |
-| R | not read further | `0x118fc0` |
-| Ctrl+K, Ctrl+B | debug functions, not read further | `0x121100` |
+| F7 | changes the network overlay, only with `netcode` in `global.ini` `[debug]` | `0x1aac80` |
+| R | in the kart viewer: loads all parts of the shown kart and driver again (`0x116c60`) | `0x118fc0` |
+| C; W, A, S, D, Q, Z | in the home screen, the viewer and the pit's photo screen: switches between orbit and free camera; moves the free camera, see [camera.md](camera.md#menu-cameras) | `0x32c30` |
+| number pad, Tab and others | in the replay screen, see [replays.md](replays.md#keys) | `0xf7390` |
+| Ctrl+K, Ctrl+B | only while the [debug overlay](profile-and-config.md#globalini) shows, in a test session: **overwrites** `registration.bin` in the folder of the kart (K) or of its bodywork kit (B) with 16 new bytes, and writes a code for it to `kart.txt` or `bodywork.txt` | `0x121100` (`0x1206e0`, `0x120c00`) |
 | Ctrl+G, Ctrl+D | save debug files, only with the debug switches `0x66D164` and `0x66C808` | `0x123cd0` |
 
 ### Files
@@ -487,6 +490,7 @@ There is no other steering aid in the game module. The engine limits the steerin
 | `2` head | `0` ahead, `1` left, `2` right; the amount goes from `0.1` to `1` | action `0x24AE8`, amount `0x24AEC`, phase `0x24AF0` |
 
 - An arm gesture starts only when none is running and the driver is not tucked. Only `3` lasts as long as it is sent; the others play once.
+- The field `0x24AD8` holds more than these: the engine itself sets `1` and `2` for the hand that shifts up and down, `9` for the front brake and `10` for covering the airbox (`0x1d5a80`; for the last, see [engine-and-drivetrain.md](engine-and-drivetrain.md#hand-over-the-air-box)). While one of them runs, no gesture starts.
 - Tucking, and the gestures `5`, `6` and `8`, keep the head from turning.
 - The amount comes from the look angle of the camera (`0x66C884`, degrees): half at 60°, full at 150°.
 - Observed: while a key bound to `CTRL_RAISEARM` was held, `0x24AD8` was `3`; after it was let go, it went back to `0`.
@@ -497,10 +501,10 @@ There is no other steering aid in the game module. The engine limits the steerin
 
 1. In every 2 ms physics step, the engine works out the torque of the steered wheels about the steering axis, and adds it to three sums in the vehicle object (`0x1d90c0`): the sums at `0x24F60`, `0x24F64`, `0x24F68`, the number of steps at `0x24F6C`, `0x24F70`, `0x24F74`.
 2. Engine call 512 with index `0`, `1` or `2` returns one mean, at `0x00` of its struct, and clears that sum (`0x1de3e0`). Observed: the count of index `0` went from 3 to 0 and the other two stayed; with index `7`, none changed and the torque was `0`. The steering rate at `0x60` works the same way: the mean, over the same steps, of the change of the value of 494 per second (`0x1d42f0`).
-3. Once per frame, `0x28ef0` calls 512 with index `1` for the kart slots, and stores the whole struct at slot `0x85A4`. See [Kart slot](#kart-slot).
+3. `0x28ef0` calls 512 for the kart slots and stores the whole struct at slot `0x85A4`: once per frame from the track screens with index `1`, and from the client's tick (`0x93290`) with index `0`. See [Kart slot](#kart-slot).
 4. The track screens (`0x121100`, `0x125380`) send 730 with −torque × `ff_scale`. `ff_scale` comes from `[cockpit]` in the kart's `.ini` (default 1; of the shipped karts only `c_mini60` has another, 2). Observed: torque `-23.02` at the slot, force `23.02` in the control.
 
-The game itself calls the value the steering torque, in a debug text of `0x121100`. The unit N·m is inferred. While the game is paused (835 returns `1`), no force is sent.
+The game itself calls the value the steering torque, in a debug text of `0x121100`. It is in Nm, by PiBoSo's public plugin example (see [shipped-plugins.md](shipped-plugins.md#what-they-settle)). While the game is paused (835 returns `1`), no force is sent.
 
 ### From the force to the wheel
 
@@ -553,11 +557,11 @@ Observed: a simulated Escape on track set it to `1`, and stopped 494–511, 516�
 
 ## Kart slot
 
-For a kart that is simulated on this computer, the bytes from `0x85A4` of its slot (see [game-state.md](game-state.md)) are a copy of the 512 struct, taken with index `1` once per frame. For the other players' karts, `0x28ef0` fills these fields from network data instead (`0x27910`). A field of the 512 struct at offset `n` is at `0x85A4 + n` in the slot:
+For a kart that is simulated on this computer, the bytes from `0x85A4` of its slot (see [game-state.md](game-state.md)) are a copy of the 512 struct, refreshed by `0x28ef0` in every frame of the track screens and in the client's tick. For the other players' karts, `0x28ef0` fills these fields from network data instead (`0x27910`). A field of the 512 struct at offset `n` is at `0x85A4 + n` in the slot:
 
 | Slot | 512 struct | Content |
 | ---- | ---------- | ------- |
-| `0x85A4` | `0x00` | steering torque |
+| `0x85A4` | `0x00` | steering torque in Nm |
 | `0x85B8` | `0x14` | the struct is filled |
 | `0x85BC` | `0x18` | pose matrix |
 | `0x85FC` | `0x58` | steering, −1…1 |
@@ -570,7 +574,7 @@ For a kart that is simulated on this computer, the bytes from `0x85A4` of its sl
 | `0x8660` | `0xBC` | a shift since the last frame: `1` up, `2` down, `3` failed, else `0` |
 | `0x8698` | `0xF4` | first of the four wheels |
 
-So a script can read all of this from the slot, without calling 512.
+So a script can read all of this from the slot, without calling 512. All fields of the struct: [vehicle.md](vehicle.md#fields).
 
 ## Runtime checks
 
@@ -599,6 +603,5 @@ Not covered: everything that needs a real device. That is DirectInput joysticks,
 ## Unknowns
 
 - How the force feedback and the settings above feel on a wheel, and whether the rev lights work on other wheels than Logitech's. Only a person with the hardware can tell.
-- The unit of the steering torque.
 - The value of a pulse when several run on one motor was read, but only one was tried.
-- The fixed keys of the replay screen (`0xf7390`) and of the camera function `0x32c30`, and what R, Ctrl+K and Ctrl+B do.
+- How the gestures look: only a person can watch them.
