@@ -1,8 +1,5 @@
-//! Commands for what goes on around the kart:
-//!
-//! - `day 60` lets a day pass every 60 seconds, `day 0` gives the light back.
-//! - `rain`, `clouds` and `sun` change the weather, `rain off` gives it back.
-//! - `race 3` starts a race over 3 laps from a test session, `race off` ends it.
+//! A panel for what goes on around the kart. Ctrl+F2 opens it: it lets the day pass, changes
+//! the weather, and turns a test session into a race.
 //!
 //! While N is held, time goes at half speed.
 //!
@@ -11,80 +8,122 @@
 //! game's folder.
 
 use krp_script_hook_sdk::{
-    Conditions, Context, Error, Event, Key, Light, Result, Script, SessionPlan, Weather, script,
+    Conditions, Context, Event, Hotkey, Key, Light, Panel, Result, Script, SessionPlan, Weather,
+    script,
 };
 
 struct DayAndNight {
+    panel: Panel,
+    is_open: bool,
     hour: f32,
-    /// How long a day takes in seconds, while the script holds the light
-    day: Option<f32>,
+    /// The script holds the light, and the day passes
+    is_passing: bool,
+    /// How long a day takes, in seconds
+    day: f32,
+    laps: f32,
 }
 
-fn number(arguments: &[String]) -> Result<f32> {
-    let text = arguments.first().map_or("", String::as_str);
-    text.parse()
-        .map_err(|_| Error::new(format!("{text:?} is not a number")))
+/// What the player has clicked in this frame.
+#[derive(Default)]
+struct Clicks {
+    day: bool,
+    weather: Option<Conditions>,
+    own_weather: bool,
+    race: bool,
+    end: bool,
 }
 
 impl DayAndNight {
-    fn run(&mut self, context: &mut Context, name: &str, arguments: &[String]) -> Result<()> {
-        let is_off = arguments.first().is_some_and(|word| word == "off");
-        match name {
-            "day" => {
-                let day = number(arguments)?;
-                self.day = (day > 0.0).then_some(day);
-                if self.day.is_none() {
-                    context.release_light();
+    fn fulfil(&self, context: &mut Context, clicks: &Clicks) -> Result<()> {
+        if clicks.day && !self.is_passing {
+            context.release_light();
+        }
+        if let Some(conditions) = clicks.weather {
+            context.hold_weather(&Weather::new(conditions))?;
+        }
+        if clicks.own_weather {
+            context.release_weather();
+        }
+        if clicks.race {
+            context.start_session(&SessionPlan::race(self.laps.round() as i32))?;
+        }
+        if clicks.end {
+            context.end_session();
+        }
+        Ok(())
+    }
+
+    fn show(&mut self, context: &mut Context) {
+        let mut clicks = Clicks::default();
+        let shown = self.panel.show(context, |ui| {
+            clicks.day = ui.checkbox("Let the day pass", &mut self.is_passing);
+            ui.slider("Seconds for a day", &mut self.day, 10.0..=600.0);
+            ui.space();
+            for (name, conditions) in [
+                ("Rain", Conditions::RAIN),
+                ("Clouds", Conditions::CLOUDY),
+                ("Sun", Conditions::CLEAR),
+            ] {
+                if ui.button(name) {
+                    clicks.weather = Some(conditions);
                 }
-                Ok(())
             }
-            "race" if is_off => {
-                context.end_session();
-                Ok(())
-            }
-            "race" => context.start_session(&SessionPlan::race(number(arguments)? as i32)),
-            _ if is_off => {
-                context.release_weather();
-                Ok(())
-            }
-            "rain" => context.hold_weather(&Weather::new(Conditions::RAIN)),
-            "clouds" => context.hold_weather(&Weather::new(Conditions::CLOUDY)),
-            _ => context.hold_weather(&Weather::new(Conditions::CLEAR)),
+            clicks.own_weather = ui.button("The session's own weather");
+            ui.space();
+            ui.slider("Laps", &mut self.laps, 1.0..=20.0);
+            clicks.race = ui.button("Start a race");
+            clicks.end = ui.button("End it");
+        });
+        self.is_open = shown.unwrap_or_else(|error| {
+            context
+                .log()
+                .warning(format!("the panel can't open: {error}"));
+            false
+        });
+        if let Err(error) = self.fulfil(context, &clicks) {
+            context.log().error(error.to_string());
         }
     }
 }
 
 impl Script for DayAndNight {
     fn load(context: &mut Context) -> Result<Self> {
-        context.register_command("day", "Lets a day pass in so many seconds; 0 stops it")?;
-        context.register_command("race", "Starts a race over so many laps; off ends it")?;
-        for name in ["rain", "clouds", "sun"] {
-            context.register_command(name, "Changes the weather; off gives it back")?;
-        }
+        context.register_hotkey(Hotkey {
+            ctrl: true,
+            ..Hotkey::new(Key::F2)
+        })?;
         Ok(Self {
+            panel: Panel::new("Day and night"),
+            is_open: false,
             hour: 12.0,
-            day: None,
+            is_passing: false,
+            day: 60.0,
+            laps: 3.0,
         })
     }
 
-    fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
-        if let Err(error) = self.run(context, name, arguments) {
-            context.log().error(error.to_string());
+    fn hotkey(&mut self, context: &mut Context, _hotkey: Hotkey) {
+        self.is_open = !self.is_open;
+        if !self.is_open {
+            self.panel.close(context);
         }
     }
 
     fn event(&mut self, _context: &mut Context, event: &Event) {
         if matches!(event, Event::Closed) {
-            self.day = None;
+            self.is_passing = false;
         }
     }
 
     fn frame(&mut self, context: &mut Context) {
-        if let Some(day) = self.day {
-            self.hour = (self.hour + 24.0 * context.elapsed() / day) % 24.0;
+        if self.is_open {
+            self.show(context);
+        }
+        if self.is_passing {
+            self.hour = (self.hour + 24.0 * context.elapsed() / self.day) % 24.0;
             if let Err(error) = context.hold_light(&Light::at_hour(self.hour)) {
                 context.log().error(error.to_string());
-                self.day = None;
+                self.is_passing = false;
             }
         }
         let slows = context.key(Key::N);

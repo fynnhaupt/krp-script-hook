@@ -3,8 +3,6 @@
 mod ansi;
 mod camera;
 mod chat;
-pub mod config;
-pub mod console;
 pub mod events;
 mod fonts;
 mod game;
@@ -12,7 +10,6 @@ pub mod guard;
 pub mod host;
 mod input;
 mod karts;
-mod keyboard;
 pub mod log;
 mod looks;
 mod objects;
@@ -35,15 +32,13 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-use config::Config;
-use console::Console;
 use game::EngineCall;
 use paint::Painter;
 
@@ -55,10 +50,7 @@ const NOTICE_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct Hook {
-    console: Console,
     painter: Painter,
-    /// How many lines of the log the console has
-    seen: usize,
     last_frame: Option<Instant>,
 }
 
@@ -127,26 +119,9 @@ fn draw_in_world() {
 }
 
 fn frame() {
-    // SAFETY: the game makes engine calls on its main thread, and only a known version gets here.
-    unsafe { keyboard::update() };
     let now = Instant::now();
-    let (elapsed, lines) = HOOK.with_borrow_mut(|hook| {
-        let last = hook.last_frame.replace(now).unwrap_or(now);
-        let lines: Vec<_> = window::take_keys()
-            .into_iter()
-            .filter_map(|key| hook.console.key(key, host::completions))
-            .collect();
-        ((now - last).as_secs_f32(), lines)
-    });
-    for line in lines {
-        log::info(format!("> {line}"));
-        if host::run(&line) == host::Outcome::Clear {
-            HOOK.with_borrow_mut(|hook| {
-                hook.seen = log::since(usize::MAX).1;
-                hook.console.clear();
-            });
-        }
-    }
+    let last = HOOK.with_borrow_mut(|hook| hook.last_frame.replace(now));
+    let elapsed = (now - last.unwrap_or(now)).as_secs_f32();
     // Nothing was shown since the last frame if the window is minimized
     screen::clear();
     scene::clear();
@@ -167,7 +142,7 @@ fn frame() {
 }
 
 fn on_swap(dc: HDC) {
-    protect("the console", || {
+    protect("drawing over the picture", || {
         // SAFETY: the game is about to swap the buffers of its window, on its main thread.
         unsafe {
             let window = WindowFromDC(dc);
@@ -175,7 +150,7 @@ fn on_swap(dc: HDC) {
             let mut area = RECT::default();
             GetClientRect(window, &mut area);
             screen::set_size(area.right as f32, area.bottom as f32);
-            let pointer = input::pointer().filter(|_| !window::is_open());
+            let pointer = input::pointer();
             if screen::has_items() || pointer.is_some() {
                 HOOK.with_borrow_mut(|hook| {
                     hook.painter.paint(dc, |canvas| {
@@ -186,18 +161,6 @@ fn on_swap(dc: HDC) {
                     });
                 });
                 screen::clear();
-            }
-            if window::is_open() {
-                HOOK.with_borrow_mut(|hook| {
-                    let (lines, seen) = log::since(hook.seen);
-                    hook.seen = seen;
-                    hook.console.push(lines);
-                    let suggestions = host::completions(&hook.console.input());
-                    let Hook {
-                        console, painter, ..
-                    } = hook;
-                    painter.paint(dc, |canvas| overlay::console(canvas, console, &suggestions));
-                });
             }
         }
     });
@@ -219,23 +182,6 @@ fn on_swap_with_notice(dc: HDC) {
             }
         });
     });
-}
-
-fn on_toggle(open: bool) {
-    // SAFETY: the window's messages come on the main thread, and only a known version gets here.
-    unsafe { keyboard::block(open) };
-}
-
-/// The folder for the copies of the scripts' DLLs that this game loads.
-fn copies_folder() -> PathBuf {
-    let folder = std::env::temp_dir().join("krp-script-hook");
-    // Those of earlier games. A DLL that another game still uses can't be deleted
-    if let Ok(entries) = fs::read_dir(&folder) {
-        for entry in entries.flatten() {
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
-    folder.join(std::process::id().to_string())
 }
 
 fn start(user_data_folder: &Path) -> Result<(), String> {
@@ -263,21 +209,18 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
         return Ok(());
     }
 
-    let config = Config::load(&folder.join("config.toml")).unwrap_or_else(|error| {
-        log::error(format!("config.toml is not used: {error}"));
-        Config::default()
-    });
     replay::init(user_data_folder);
-    window::init(config.console_key()?, on_toggle);
 
     let game = std::env::current_exe().map_err(|error| error.to_string())?;
     let game_folder = game.parent().unwrap_or(Path::new(""));
-    host::init(&game_folder.join("scripts"), &copies_folder());
+    host::init(&game_folder.join("scripts"));
     // SAFETY: the game calls `Startup` on its main thread, and its version is known.
     unsafe {
         game::hook_engine_calls(on_engine_call);
         if !game::hook_swap(on_swap) {
-            log::error("the console can't be shown: the game doesn't import SwapBuffers");
+            log::error(
+                "nothing can be drawn over the picture: the game doesn't import SwapBuffers",
+            );
         }
     }
     host::start_all();
