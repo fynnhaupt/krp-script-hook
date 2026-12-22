@@ -204,7 +204,7 @@ To see the karts, use the screen `mtrackm`: `call 0x11a5d0 s:mtrackm 1` in the p
 
 It runs the client's real code from the decrypted packet on. Everything before that is made up:
 
-- the server's side: in which order and when it really sends these packets, how it thins out kart data when the bandwidth is short, and its contact log;
+- the server's side: in which order and when it really sends these packets, how it thins out kart data when the bandwidth is short (now [measured](network.md#which-karts-the-server-sends)), and its contact log;
 - how late and how irregular packets are on a real connection, and whether the clocks of client and server drift;
 - what the other player sees of a contact;
 - admission: license, passwords, checksums;

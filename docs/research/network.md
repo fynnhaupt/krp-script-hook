@@ -266,11 +266,45 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 ### How fresh the values are
 
 - A client sends its kart once per tick, so about 33 times per second.
-- The server sends every client the other karts, the near ones first. The bandwidth is the smaller of the server's `bandwidth` and the client's own setting. When it does not cover all karts, far ones come only every 2nd, 3rd or 4th tick, and the farthest not at all. Distance is measured from the kart or camera the client watches.
+- The server sends every client the other karts, the near ones first. When the bandwidth does not cover all karts, far ones come less often and the farthest not at all: see [Which karts the server sends](#which-karts-the-server-sends).
 - The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples (observed), or the two samples are more than 300 ms apart.
 - It shows the kart at the present network time, so the picture doesn't lag. With simulated data up to 170 ms old, a steadily driving kart was 2 to 3 cm off, and one braking at 8 m/s² up to about 10 cm (observed): [numbers](two-clients.md#smoothing).
 - With two games on one PC, the shown pose had no visible delay and was a few centimetres off, more when braking (observed, see [two-drivers.md](two-drivers.md#how-exact-the-shown-pose-is)).
 - Between two samples a remote kart's values are therefore an estimate. Don't use them for exact timing: lap and split times come from the server ([Session messages](#session-messages)).
+
+### Which karts the server sends
+
+Once per tick the server (`0x307780`) makes one datagram of kart data per client:
+
+1. **Order.** It lists all karts on the track except the client's own, sorted by distance. The distance is measured from the kart the client watches, or from the reported camera position when he watches none (call 837).
+2. **Budget.** Each client has a number at `+0x48` of its record (`0x9A26A0`, 4,568 bytes each): kart states per second, in effect. `0` means no limit. It is the smaller of the server's `bandwidth` and the client's own setting, or the other one if one of them is `0`. The client in the server's own process always has `0`.
+3. **Shares.** The budget is split into places that are filled in the order of distance: first some karts in every tick, then some in every 2nd, every 3rd and every 4th tick (table). **A kart beyond the last place is not sent at all.**
+4. **Size.** What is due goes into one datagram of at most 1,400 bytes. It ends at the first kart that does not fit; that one is still due in the next tick. An intact kart takes 64 bytes (54 packed), so about 21 fit; a damaged one took 79.
+
+| `bandwidth` | Budget (`0xDA9D0`) | Places in every tick | Every 2nd | Every 3rd | Every 4th | Karts in all |
+| ----------- | ------ | -- | -- | -- | -- | -- |
+| `-1` | 0 | all | | | | all |
+| `0` very low | 56 | 0 | 1 | 2 | 2 | 5 |
+| `1` low | 64 | 0 | 1 | 2 | 3 | 6 |
+| `2` medium | 128 | 1 | 1 | 3 | 5 | 10 |
+| `3` high | 192 | 1 | 3 | 4 | 7 | 15 |
+| `4` very high | 384 | 3 | 5 | 8 | 13 | 29 |
+
+The places are worked out from the code. With three drivers, the host lowered the budget of one guest in its own memory, and the ticks between two samples were counted (observed; "near" was 12 m away, "far" 24 m):
+
+| Budget | Near kart | Far kart |
+| ------ | --------- | -------- |
+| 0 | every tick | every tick |
+| 128 | every tick | every 2nd |
+| 64, 56, 40 | every 2nd | every 3rd |
+| 20 | every 3rd | every 4th |
+| 17 | every 3rd | **never** |
+| 10 | every 4th | **never** |
+| 5 | never | never |
+
+That is what the code gives for two karts. A kart that is not sent is gone in that client's game (slot `0x85B8` is `0`). When the guest's call 837 named a point next to the far kart, the two karts changed places at once, and with a budget of 10 or 17 the near kart was the one that vanished (observed).
+
+**For a script:** with the default `2` a client gets the 10 nearest karts only. A camera at another place of the track needs call 837 to name that place, else the karts there can be missing.
 
 ## Client calls
 
@@ -396,7 +430,7 @@ A poll lasts 15 s, and the next one can start 60 s after the last one started. Y
 | `[race]` | `testing_day`, `quick_race`, `practice_length` (`20`), `qualify_length` (`20`), `warmup_length` (`20`), `series_maxdrivers`, `grid_edit`, `start` (`0` by category, `1` standing, `2` rolling), `warmup_lap` (`1`), `qualifyheats_length`, `secondchance_length`, `prefinal_length` (`-1`: from the race length), `race_length` (`10`), `race_use_laps`, `raceover_length` (`3`), `force_start`, `force_quit`, `restart_delay` (`300` s), `resume`, `pause`, `pause_session`, `save`, `save_session`, `save_directory` |
 | `[challenge]` | `type`, `length` (`20`), `start`, `warmup_lap` (`1`), `laps` (`20`), `max_tries`, `max_time`; for a super server |
 
-- `bandwidth` is a class: `-1` no limit, `0` very low, `1` low, `2` medium, `3` high, `4` very high.
+- `bandwidth` is a class: `-1` no limit, `0` very low, `1` low, `2` medium, `3` high, `4` very high. What each one gives: [Which karts the server sends](#which-karts-the-server-sends).
 - With `race_use_laps` off, `race_length` is a percentage of the kart's race distance, and the laps follow from the track's length.
 - `qualifyheats_length` and `secondchance_length` have no effect in `release14`: game event 5 (`0xa8de0`) sets both to `0`.
 - The whitelist file has `[booking] enable` and sections `[entry0]`, `[entry1]`, … with `guid` or `steamid`, `race_number`, `name`, `name_prefix`, `kart_id`, `spectator` and `extra`. The blacklist file has the same sections with `guid` or `steamid`. With `booking` on, listed players keep a place and others may join; off, only listed players may.
