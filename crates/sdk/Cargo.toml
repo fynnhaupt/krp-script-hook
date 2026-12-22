@@ -46,6 +46,10 @@ crate-type = ["cdylib"]
 name = "highlights"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "server_hello"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

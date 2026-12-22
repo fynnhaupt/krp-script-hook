@@ -35,6 +35,8 @@
 //! rustflags = ["-C", "target-feature=+crt-static"]
 //! ```
 //!
+//! Scripts for a dedicated server are a kind of their own, see [`server`].
+//!
 //! # Threads
 //!
 //! The hook calls a script on the game's main thread, and only there can the game be called. That
@@ -69,6 +71,7 @@ mod panel;
 mod replay;
 #[doc(hidden)]
 pub mod runtime;
+pub mod server;
 mod session;
 mod sound;
 mod world;

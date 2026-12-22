@@ -37,7 +37,7 @@ fn message(payload: &(dyn Any + Send)) -> &str {
 }
 
 /// Each script's DLL has a Rust runtime of its own, so this catches only the script's panics.
-fn log_panics(log: Log) {
+pub(crate) fn log_panics(log: Log) {
     panic::set_hook(Box::new(move |info| {
         let place = info
             .location()
@@ -57,9 +57,9 @@ unsafe extern "C" fn load<S: Script>(
 ) -> Status {
     // SAFETY: the hook's functions stay as long as the game runs.
     let api = unsafe { &*api };
-    let log = Log { api, script: id };
-    log_panics(log);
     let mut context = context(api, id, 0.0);
+    let log = context.log();
+    log_panics(log);
     guard(log, || match S::load(&mut context) {
         Ok(script) => {
             let boxed = Box::new(State { script, api, id });
@@ -80,9 +80,8 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
     let state = state.cast::<State<S>>();
     // SAFETY: `load` made the state, and the hook calls a script only once at a time.
     let State { script, api, id } = unsafe { &mut *state };
-    let log = Log { api, script: *id };
     let mut context = context(api, *id, 0.0);
-    guard(log, || {
+    guard(context.log(), || {
         if kind == Call::Unload as u32 {
             script.unload(&mut context);
             // SAFETY: this is the last call, and `load` made the box.
@@ -121,7 +120,7 @@ fn context(api: &'static Api, script: ScriptId, elapsed: f32) -> Context {
 }
 
 /// Only the runtime a panic came from can catch it, so this can't be left to the hook.
-fn guard(log: Log, run: impl FnOnce() -> Status) -> Status {
+pub(crate) fn guard(log: Log, run: impl FnOnce() -> Status) -> Status {
     panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|payload| {
         if !LOGGED.replace(false) {
             log.error(format!("panicked: {}", message(&*payload)));
