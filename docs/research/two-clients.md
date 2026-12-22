@@ -226,7 +226,8 @@ From the [runtime check with simulated drivers](#runtime-check-simulated-drivers
 | Kart data stops | the kart drives on for 800 ms after the newest sample, then `0x85B8` and the live block are `0`. `0x85A0` stays `1`: **test `0x85B8`** before you use a pose |
 | Driver leaves (`0x2D`) | player list entry cleared; `0x8590`, `0x8594` and `0x8598` are `0`. The slot stays in use, and so do its models. **No plugin callback** |
 | Entry removed (`9`/`8`) | `RaceRemoveEntry`; slot `+0x8` becomes `1`, the slot stays |
-| Same race number joins again | gets its old slot back, with a new body; `RaceAddEntry` again |
+| Later, once the [instant replay](replays.md) no longer reaches back to the driver's last moment | models and slot are freed: engine call 395, one tick later 528 with the slot's `0x9EBC`, then the slot is `0`. It took 262 s with ten karts moving. The replay's memory is fixed in size, so fewer karts mean a longer wait (read) |
+| Same race number joins again before that | gets its old slot back, with a new body; `RaceAddEntry` again |
 
 A real server sends `9`/`8` right after a driver left only if he has no result (`0x131090`, read). So a script that waits for `RaceRemoveEntry` misses drivers who have done a lap: watch `0x8590` or the player list instead.
 
@@ -288,6 +289,8 @@ Observed, besides the section above:
 - **Made-up laps** of 54.000 s for the other driver and 55.500 s for the player gave `RaceSplit` and `RaceLap`, the order 77, 2 and a gap of `1500` ms in `RaceClassification`.
 - **An own camera** at engine call 177 followed the remote kart.
 - **Swapped looks:** helmet, and the whole look of another kart, see [live-swaps.md](live-swaps.md#the-whole-look-0x737f0-and-0x64380).
+
+- **A driver who left** at 445.7 s with his entry removed: `RaceRemoveEntry` at once, slot unchanged until 707.3 s, then freed within one second. The replay's start had by then moved past the time he left.
 
 Not covered: polls, remote karts in the rain or on another track, more than ten karts, a slot table that is full, a remote driver changing the kart, sound (nobody listened).
 
