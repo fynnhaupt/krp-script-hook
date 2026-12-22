@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime.
+- Source: static analysis in IDA Pro (Hex-Rays). What the runtime check in [network.md](network.md#runtime-check) saw is marked "observed".
 
 How the engine drives the game module: the game events (`0x3beb0`, see [game-state.md](game-state.md)), where they come from, and the game module's screens, which issue most plugin callbacks.
 
@@ -18,13 +18,13 @@ The game events come in groups, by what raises them:
 | 5–23 | the game server | callback `0x16f6f0`, registered through engine call 767 |
 | 24–44 | the game client | callback `0x16f970`, registered through engine call 823 |
 
-The server and client callbacks receive a callback index from the network code and translate it to a game event (server index `0` → event 5, …; client index `19` → event 24, …). A few indices raise no event and step a physics world instead: server index `13` steps world 2, and client indices `20` and `21` step world 1.
+The server and client callbacks receive a callback index from the network code and translate it to a game event (server index `0` → event 5, …; client index `19` → event 24, …). Some indices also step a physics world: server index `13` steps world 2 and then raises event 7, client index `20` steps world 1 and then raises event 25, and client index `21` only steps world 1. [network.md](network.md#client-events) lists every index with the event's arguments.
 
-Only the client raises game event 24, and it ran in the runtime check (see [engine-calls.md](engine-calls.md#runtime-check-overriding-the-controls)). If that session was a single-player one, single-player sessions run through the same client, and most likely through a local server too (inferred; not checked).
+Single-player sessions run through the same client and a server in the same process, so events 5–44 also come when nobody else is there (read; observed for a test session). See [network.md](network.md#alone-or-online).
 
 ## Game events
 
-Meanings are read from what the handler does and from the strings it uses. Those marked "inferred" have no other confirmation; a blank means not yet known.
+Meanings are read from what the handler does and from the strings it uses. Those marked "inferred" have no other confirmation. Arguments and return values of events 5–44: see [network.md](network.md#client-events).
 
 | Event | Handler | Meaning |
 | ----- | ------- | ------- |
@@ -34,35 +34,41 @@ Meanings are read from what the handler does and from the strings it uses. Those
 | 3 | `0x11f460` | User interface event: with argument `1` it updates the menu input mode, otherwise it calls the callback registered for the UI panel the event names (see [UI panels](#ui-panels)) |
 | 4 | `0x11f7c0` | Telemetry tick for one vehicle: builds `RunTelemetry`'s data |
 | 5 | `0xa8de0` | Server: loads the track (`tracks\…\*.roc`, `.lyt`, …) (inferred: event start) |
-| 6 | `0xac7e0` | Server |
-| 7 | `0xad9b0` | Server: session state (`WAITING`, `PRACTICE %d`, `QUALIFY %d`, `CLASSIFICATION`, …) |
-| 8 | `0xa01f0` | Server: a client connects (`Connection: %s GUID: %s`), its entry and kart are loaded |
-| 9 | `0xa39d0` | Server |
+| 6 | `0xac7e0` | Server: before each physics step, moves the karts' collision bodies in world 2 to the poses the clients reported |
+| 7 | `0xad9b0` | Server: tick, every 30 ms. Reads the karts' states, feeds the timing, advances the session, writes the live feed (`CLASSIFICATION`, `TRACKPOSITION`, `CONTACT`) and the replay |
+| 8 | `0xa01f0` | Server: a client wants in (`Connection: %s GUID: %s`). Checks it, creates its entry and loads its kart |
+| 9 | `0xa39d0` | Server: compares the client's karts and bodyworks with its own |
 | 10 | `0xa7300` | Server: a client disconnects or is dropped (`Drop (Connection Timeout)`, …) |
-| 11 | `0xa8130` | Server |
-| 12 | `0xa4280` | Server: an entry's kart, chassis, engine and tyres are loaded (inferred: entry update) |
-| 13 | `0xa6bf0` | Server |
+| 11 | `0xa8130` | Server: sends a loading client the whole state of the event |
+| 12 | `0xa4280` | Server: a spectator wants to drive. Checks it and loads its kart (`Spectator Join: …`) |
+| 13 | `0xa6bf0` | Server: that change is done; sends the setup rules and used tyres |
 | 14 | `0xb1b90` | Server: writes the results (`…-entries.html`, `.xml`, `.ini`) and frees the event's karts (inferred: event end) |
-| 15 | `0xb2430` | Server |
+| 15 | `0xb2430` | Server: decides whether a poll may run and who may vote |
 | 16 | `0xad610` | Server: chat message (`> %s (%s):`) |
-| 17–20, 22, 23 | `0xb27d0` … `0xb5de0` | Server |
-| 21 | `0xb3d80` | Server: event or challenge data (`EVENT`, `CHALLENGE`, `RACE`, `PRACTICE`) |
+| 17 | `0xb27d0` | Server: a command from an admin or a passed poll: start a session, grid order, disqualify, reset the track surface |
+| 18 | `0xb2950` | Server: a kart's static data (its setup part) changed |
+| 19 | `0xb2a30` | Server: a client sent a block of the track surface |
+| 20 | `0xb2b30` | Server: data from a client: tyre wear, or a challenge result (`CHALLENGEDATA`) |
+| 21 | `0xb3d80` | Server: the live feed starts; writes the event, entries, session and laps so far (`EVENT`, `ENTRY`, `BESTLAP`, …) |
+| 22 | `0xb5eb0` | Server: a block of the track surface from the server it mirrors (inferred) |
+| 23 | `0xb5de0` | Server: a session message from the server it mirrors (inferred) |
 | 24 | `0x91b20` | Client: sets the local kart's controls, once per frame (see [engine-calls.md](engine-calls.md#where-the-controls-are-set)) |
 | 25 | `0x93290` | Client: tick, every 30 ms of network time, after world 1 has been stepped; issues `RaceClassification` |
-| 26 | `0x8e2b0` | Client |
-| 27, 28, 36 | `0x8e3c0`, `0x8e410`, `0x8e460` | Client: loads an entry's kart files (`karts\…`, `chassis\…`, `engines\…`, `tyres\…`) |
+| 26 | `0x8e2b0` | Client: the server has sent everything needed for loading |
+| 27, 28, 36 | `0x8e3c0`, `0x8e410`, `0x8e460` | Client: a client connects (27), has finished loading (28), changes from spectator to driver (36). 27 and 36 load the kart's files |
 | 29–33, 37, 38 | `0x8e2d0` … `0x8e540` | Client: messages shown to the player: chat (29, see [engine-calls.md](engine-calls.md#chat)), polls, shared setups, disconnects, ejections, bans, ping warnings (`CC_…` strings) |
-| 34 | `0x8f2d0` | Client: session start. Creates the karts in physics world 1 (engine call 479) and one vehicle in world 3, and sends `EventInit` and `RaceAddEntry` |
-| 35, 40, 41 | `0x91370`, `0x91390`, `0x913e0` | Client |
-| 39 | `0x84230` | Client: back to the kart selection (`home/bike_choose`) |
+| 34 | `0x8f2d0` | Client: the server's answer to the player's own entry; the handler runs only for `0`, accepted. Creates the kart in physics world 1 (engine call 479) and one vehicle in world 3, and sends `EventInit` and `RaceAddEntry` |
+| 35 | `0x91370` | Client: the player's change from spectator to driver is done; clears `0x67AD0C` |
+| 39 | `0x84230` | Client: the server starts another event; back to the kart selection (`home/bike_choose`) |
+| 40 | `0x91390` | Client: a kart's static data (its setup part) changed |
+| 41 | `0x913e0` | Client: a block of the track surface changed |
+| 42 | | Client: request for a data check. No case in `0x3beb0`, which returns `1` |
 | 43 | `0x91430` | Client: session data (`practice%d`, `qualify%d`, `prefinal`, …); from here come `RaceSession`, `RaceSessionState`, `RaceLap`, `RaceSplit`, `RaceSpeed`, `RaceCommunication`, `RaceRemoveEntry`, `RunLap` and `RunSplit` |
 | 44 | `0x962f0` | Client: leaves the session. Destroys the karts (engine call 480), saves trainers, sends `RaceDeinit` and `EventDeinit` |
-| 45 | `0x37dd0` | Engine init, before game event 0: reads `global.ini`, `kart.ini`, `usage.ini`, the `mods` folder |
+| 45 | `0x37dd0` | Dedicated server: init. Reads `server.ini`, starts the server and announces it to the master server. See [network.md](network.md#dedicated-server) |
 | 46 | `0x3b2d0` | Frame on a dedicated server |
-| 47 | `0x3ba90` | Dedicated server settings (`restart`, `whitelist`, `booking`, `entry%d`), from `0x1a7d30` and `0x1a7dc0` |
-| 48 | `0x3bd70` | Shutdown: writes `usage.ini` |
-
-Event 42 has no case in `0x3beb0` and returns `1`.
+| 47 | `0x3ba90` | Dedicated server: a line typed in the console, or sent by a remote admin; from `0x1a7d30` and `0x1a7dc0`. See [network.md](network.md#dedicated-server) |
+| 48 | `0x3bd70` | Dedicated server: shutdown. Stops the server (engine call 771) and frees the content lists |
 
 ## Screens
 
@@ -87,6 +93,19 @@ The screens that matter for plugins:
 | `replay` | `0xf6d40` | `0xf7390` | `0xfe110` | frame: `RaceTrackPosition`, `RaceVehicleData`, `Draw`, `SpectateVehicles`, `SpectateCameras` |
 | `setup` | `0xda5b0` | `0xda8c0` | `0xda920` | |
 
+### Callbacks around the screens
+
+Four callbacks are sent when a session is set up, from these functions:
+
+| Function | When | `EventInit` | `RaceEvent` | `TrackCenterline` | `RaceAddEntry` |
+| -------- | ---- | ----------- | ----------- | ----------------- | -------------- |
+| `0x87260` | the `connection` screen while the client loads (engine call 828 gives `3`); it also works off the events queued in that time, see [network.md](network.md#client-events) | yes | yes | yes | yes |
+| `0x8f2d0` | game event 34: the player's own entry was accepted | yes | | | yes |
+| `0x7fc00`, `0x820d0` | game events 27 and 36: another client connects, or changes from spectator to driver | | | | yes |
+| `0xef5a0` | entering the `replay` screen (`0xf6d40`) | | yes | yes | yes |
+
+At the start of a test session they came in the order `RaceEvent`, `RaceSession`, `EventInit`, `RaceAddEntry` twice, `RaceCommunication`, all while the `connection` screen was open (observed).
+
 ## UI panels
 
 `0x11f640(out handle, panel name, callback)` loads a UI panel (a `uidef`) and records its callback in a table of 50 entries at `0x66C4E0` (handle, callback; 16 bytes each). Game event 3 calls the callback of the panel the UI event belongs to.
@@ -102,9 +121,12 @@ The track screens register these panels:
 
 So the HUD callbacks (`Draw` and the two before it) run while the engine draws the HUD panel, through game event 3 (inferred).
 
+Game event 3 has two sources, and its argument tells them apart (`0x11f460`):
+
+- `0`, from `0x16f420`: an event of a panel. The callback reads panel, event, value and widget name from the engine, looks the panel up in the table and calls its callback with these four.
+- `1`, from `0x16f530`: the engine asks for the state of the menu input. The answer goes back as four values.
+
 ## Unknowns
 
-- The meaning of the server and client events marked blank.
-- Which UI events reach game event 3, and how often a HUD panel's callback runs.
+- How often a HUD panel's callback runs, and what each UI event number means.
 - Where the screen switches come from in each case. Traced from the start to the track for a test session: see [launch.md](launch.md#from-the-start-to-the-track).
-- `EventInit`, `RaceEvent` and `TrackCenterline` are also sent from `0x87260` and `0xef5a0`, which belong to the `connection` and `replay` screens; when those run is not traced.
