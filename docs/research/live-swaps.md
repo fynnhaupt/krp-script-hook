@@ -1,0 +1,302 @@
+# Swapping looks in a running session
+
+- Game version: `release14` (string returned by `0x3be60`)
+- Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
+- Source: static analysis of the Hex-Rays pseudocode and disassembly, the files in the game's `.pkz` archives, and a [runtime check](#runtime-check) that repainted and swapped the parts of the player's kart on the track.
+
+How a script changes the paint, bodywork, helmet, suit, dash or the whole look of a loaded kart without a new session. The file formats are in [model-files.md](model-files.md), the content folders in [content-files.md](content-files.md), the kart slots in [game-state.md](game-state.md#kart-slots).
+
+Statements without a mark were read from the code. "Observed" was seen in the running game, "inferred" is a conclusion.
+
+## What a script can do
+
+All of this worked while the kart stood on the track (observed):
+
+| Goal | Way | Cost |
+| ---- | --- | ---- |
+| Other paint, suit or helmet paint, shipped or own, from any path | [Engine call 158](#repainting-with-158) on each part | under 1 ms to about 50 ms per part |
+| A picture (`.tga`, `.bmp`, `.jpg`, `.dds`) or generated pixels on a part | Write a `.pnt` and use 158, or [upload with OpenGL](#uploading-pixels-directly) | |
+| Other bodywork, number plate or dash | [`0x65E60`](#one-part-0x65e60) | 0.1–0.3 s |
+| Other helmet, or the look of another kart | [`0x737F0`, then `0x64380`](#the-whole-look-0x737f0-and-0x64380) | 0.8–1.9 s, the game stands still |
+
+- **Only the look changes.** The physics vehicle, and with it power, weight and gears, stays the one that was loaded. So do the slot's id strings, and what other players see (inferred: nothing in these functions sends anything).
+- The swapped look survives a drive, the trip to the pit and going out again (observed). The pit shows it too, on the stand.
+- Nothing restores the look by itself. Call the same function with the values from the slot.
+- The local kart has **two sets of models**, one for the outside and one for the cockpit view. Repaint both.
+- Call from the game's main thread, outside of drawing. The check called from engine call 868, which comes once per frame before the screen's own function.
+
+## The parts of a kart
+
+The graphics object of a kart starts at slot offset `0x198` and is `0x80F8` bytes long. It begins with the outside models; the cockpit models follow at `+0x2F10` in the same layout. Handles are `int`s for the engine calls on models; `0` is none.
+
+| Part | Offset in the object | Slot offset, outside | Slot offset, cockpit |
+| ---- | -------------------- | -------------------- | -------------------- |
+| Chassis | `0x0` | `0x198` | `0x30A8` |
+| Tyres, 4 | `0x10` | `0x1A8` | `0x30B8` |
+| Carriers of the tyres' ambient shadows, 4 | `0x20` | `0x1B8` | `0x30C8` |
+| Rims, 4 | `0x30` | `0x1C8` | `0x30D8` |
+| Engine | `0xE4` | `0x27C` | `0x318C` |
+| Intake | `0x198` | `0x330` | `0x3240` |
+| Fuel tank | `0x368` | `0x500` | `0x3410` |
+| Seat | `0x36C` | `0x504` | `0x3414` |
+| Front bumper with nassau panel | `0x370` | `0x508` | `0x3418` |
+| Sidepods | `0x374` | `0x50C` | `0x341C` |
+| Rear bumper | `0x378` | `0x510` | `0x3420` |
+| Driver with suit | `0x870` | `0xA08` | `0x3918` |
+| Helmet | `0x874` | `0xA0C` | `0x391C`; `0` on the local kart, the view has no helmet (observed) |
+| Dash | `0x928` | `0xAC0` | `0x39D0` |
+
+More fields of the object:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x858`–`0x868` | flags for tank, seat, engine, intake, dash; `0` on the local kart (observed), see [What not to use](#what-not-to-use) |
+| `0x86C` | driver loaded |
+| `0x890`, `0x894`, `0x898` | texture numbers of visor, suit and name |
+| `0x1B8`, `0x1C8` | texture numbers of tyre side and tread, 4 each |
+| `0x2F08` | cockpit models loaded |
+| `0x2F0C` | cockpit models shown now |
+| `0x5E18`, `0x5E1C` | shadow group, ambient shadow group |
+| `0x5E20`, `0x5E30` | tyre and brake sounds loaded, engine sounds loaded |
+| `0x80F4` | hidden |
+
+A third kart is loaded beside those: the showroom's, with its graphics object at `0x8E9350` (observed: front bumper handle at `0x8E96C0`). It stays loaded while driving. That matters for [restoring textures](#shared-textures).
+
+Remote karts and karts of a replay have only the outside set.
+
+## Repainting with 158
+
+`158(model, paints)` (`0x291300`) goes through the textures of a loaded model and replaces each one whose name is in the paint.
+
+```
+158(handle, "bodyworks/paints/na/official2009.pnt")
+158(handle, "C:/any folder/own.pnt")
+```
+
+- `paints` is one path or up to 10, separated by `|`. A path may be absolute, or start in the game folder, where archives count too (both observed). It is a file path, not the id of a paint.
+- The paint's textures may have another size than the original (observed: 512² on 1024² and 2048²).
+- Textures that the paint lacks **keep what they show**. The number plate stays, because no paint contains `w_plate` (observed).
+- For the same reason `""` restores nothing: it returned 0 and changed nothing (observed).
+- **To restore**, send the original paint again (observed). A texture that came from the model file itself, like a plain helmet, has no paint to go back to: load the part again, or keep an own `.pnt` with the original pixels.
+- Only this one model changes. After 158 on the outside front bumper, the cockpit view still showed the old one (observed).
+
+Where the game's paints are, from the ids in the slot. Mods have the same folders below their own root:
+
+| Paint | Slot offset of the id | File |
+| ----- | --------------------- | ---- |
+| Bodywork paint, id begins with `*` | `0x70` | `bodyworks/paints/<the kit's paint folder>/<id without *>.pnt` |
+| Paint of one kart | `0x70` | `karts/<kart>/paints/<id>.pnt` |
+| Suit | `0x114` | `driver/paints/<id>.pnt` |
+| Helmet | `0xF4` | `driver/helmets/<helmet>/paints/<id>.pnt` |
+| Dash | `0x174` | `dashes/<dash>/paints/<id>.pnt` |
+| Intake | `0xB4` | `intakes/<intake>/paints/<id>.pnt` |
+
+With an empty suit id, the suit comes from the bodywork paint, which has a texture `driver`. The game gives the bodywork paint to every part of the kart, so send it to all of them.
+
+### Names of textures
+
+`99(out number, model, name)` tells whether a model has a texture: `0` and the number from 1, or `1` (observed). All names of a model are in memory, see [Textures in memory](#textures-in-memory). The default kart (`c_kf1`, bodywork `na`) has these among others:
+
+| Part | Texture |
+| ---- | ------- |
+| Front bumper | `FRONT_NA2_BODY` |
+| Sidepods | `SIDEPOD_NA2_BODY` |
+| Fuel tank | `TANK_KG1` |
+| Driver | `driver`; the name on the suit is `w_name` |
+| Helmet | `helmet`, `visor` |
+| Bumpers and sidepods | `w_plate`, the number plate |
+
+### Writing an own paint
+
+The format is in [model-files.md](model-files.md#pnt-paints). Three things matter here:
+
+- **Rows go from bottom to top**: the first row in the file is the bottom row of the picture (observed with an asymmetric picture against a `.tga`).
+- **Give each picture its own key.** The engine keeps textures by name, size and the 16-byte key (`0x2825E0`), and does not look at new pixels if it has that key already. A paint with new pixels under the key of the shipped one changed nothing; the same pixels with an MD5 of their own as key appeared (observed). So to update a file again and again, hash the pixels.
+- The engine writes a compressed copy of a loaded paint into `Documents\PiBoSo\Kart Racing Pro\cache\textures` (observed, also for own paints). It finds the copy again through the path and the key.
+
+A script that makes many different pictures leaves many such files. It can remove its own again: the texture names and keys are in them.
+
+### Pictures and textures that change all the time
+
+Calls 100–111 draw text and pictures, but only into textures whose name begins with `W_`, such as `w_plate` and `w_name`; see [model-files.md](model-files.md). On other textures 100, 105 and 110 return 1, and 111 crashes. For those use a paint or the next way.
+
+## Uploading pixels directly
+
+For pixels that a script makes itself, without a file. The texture's OpenGL name is in memory, so OpenGL can fill it (observed):
+
+1. Find the texture struct, see below. The name is at `+212`, valid if `+200` is `1`.
+2. Remember the bound texture: `glGetIntegerv(0x8069)`.
+3. `glBindTexture`, then `glTexImage2D` with your size, `GL_RGBA8`, `GL_RGBA`, `GL_UNSIGNED_BYTE`, bottom row first.
+4. Upload all smaller levels too, or set `GL_TEXTURE_MAX_LEVEL` (`0x813D`) to `0`, as in the check.
+5. Bind the old texture again: the engine remembers what it bound.
+
+The engine's own reader opens pictures from any path, loose or packed. The check used it with a 24-bit `.tga`:
+
+| Function | Arguments | Purpose |
+| -------- | --------- | ------- |
+| `0x2CB0F0` | `(image, path, 1)` | reads `.tga`, `.bmp`, `.jpg` or `.dds`, returns 0. `image` is 24 bytes: width `+0`, height `+4`, kind `+20` |
+| `0x2CB430` | `(image, target, 0, 1, 2)` | converts to RGBA with the bottom row first; `target` holds width · height · 4 bytes |
+| `0x2CBA20` | `(image)` | frees the image |
+| `0x1BF9D0`, `0x1BFA20` | `(size)`, `(pointer)` | the game's allocate and free |
+
+### Textures in memory
+
+`0x1C0910([0x975990], handle)` returns the model, or null; the first argument is the pointer stored at `0x975990`. The first `int` of that table is the number of loaded models (observed: 71 on the test track).
+
+| Model offset | Type | Content |
+| ------------ | ---- | ------- |
+| `536` | `int` | number of textures |
+| `544` | pointer | records of 72 bytes; each starts with a pointer to the texture struct |
+
+| Texture offset | Type | Content |
+| -------------- | ---- | ------- |
+| `0` | `char[100]` | name |
+| `100` | `int` | flags; `0x40` for `W_` textures |
+| `104`, `108` | `int` | width, height |
+| `128` | `int` | `0` plain, `1`–`3` compressed (DXT) |
+| `132` | 16 bytes | key |
+| `200` | `int` | uploaded |
+| `204`, `208` | `int` | uploaded size, can be smaller through the graphics settings |
+| `212` | `int` | OpenGL name |
+| `216` | `int` | how many models use it |
+
+Don't keep the pointer: a repaint frees the struct when nobody else uses it.
+
+### Shared textures
+
+Models with the same paint share one texture struct. The front bumper's was used by 3 models: the outside, the cockpit and the showroom kart (observed).
+
+- An upload therefore shows on all of them at once, also on other karts with the same paint (inferred for these).
+- 158 with the original paint **doesn't undo an upload** while another model still holds the texture: it finds the key and takes the changed one. Repainting outside and cockpit away and back did not help either, because the showroom kart held it. After doing the same with all three, the original was back (observed).
+- Simplest is to give the parts an own paint with an own key first, and upload into that one. Then 158 with the original paint restores everything (inferred).
+
+## One part: `0x65E60`
+
+The showroom uses it when the player picks another part. It frees the old models itself. Swapping back and forth 12 times left the number of loaded models at 71 (observed).
+
+| No. | Argument | Content |
+| --- | -------- | ------- |
+| 1 | pointer | graphics object, slot + `0x198` |
+| 2 | `int` | kart number |
+| 3 | `int` | bodywork number, or `-1` to keep the bodywork |
+| 4 | string | bodywork paint, as in the slot (`*Official`) |
+| 5 | string or `0` | intake; `0` keeps it |
+| 6 | string | intake paint |
+| 7 | string | text of the number plate |
+| 8 | `int` | plate background, slot offset `0x90` |
+| 9 | string or `0` | dash |
+| 10 | string | dash paint |
+| 11 | `int` | flags, see below |
+
+- Observed with flags `0`: bodywork `tk` with number 77 and dash `mychron5` on `c_kf1`, in both views; then only the dash `unipro`, with `-1` for the bodywork. The displays worked.
+- A bodywork swap covers front bumper, sidepods, rear bumper and fuel tank, and draws the plates again. That is also the way to another number.
+- Without flag 4, always pass a dash: the code sets up the display with argument 9 even when it is `0`.
+- A paint that begins with `*` belongs to a bodywork, so with `-1` it is not found.
+- **Each bodywork swap leaves its shadow entries behind.** A kart's shadow groups take 20 entries each. After a full load they held 13 and 8; a swap added 4 and 3, so they were full after two and four swaps (observed). Later parts then cast no shadow (read; not seen in the pictures). The full load below starts with new groups (observed). Use it now and then.
+
+The numbers come from the ids. Both functions return 0, or 1 for an unknown id:
+
+| Function | Arguments |
+| -------- | --------- |
+| `0x15220` | `(int *out, kart id)` |
+| `0x2ABF0` | `(int *out, bodywork id)` |
+
+The numbers depend on the installed content, so look them up each time.
+
+## The whole look: `0x737F0` and `0x64380`
+
+`0x737F0(object)` frees everything: models, sounds and shadow groups. `0x64380` loads a kart into the empty object. **It does not free the old one**, so always call both, in this order and in the same frame. The showroom does the same (`0x116C60`).
+
+| No. | Argument of `0x64380` | From the slot |
+| --- | --------------------- | ------------- |
+| 1 | graphics object | slot + `0x198` |
+| 2, 3 | kart number, bodywork number | ids at `0x30`, `0x50` |
+| 4 | bodywork paint | `0x70` |
+| 5, 6 | intake, intake paint | `0x94`, `0xB4` |
+| 7, 8 | helmet, helmet paint | `0xD4`, `0xF4` |
+| 9 | suit paint | `0x114` |
+| 10 | font of the name on the suit | `0x134` |
+| 11 | text of the number plate | number at `0xC`, as text |
+| 12 | plate background, `int` | `0x90` |
+| 13 | driver name | `0x10` |
+| 14, 15 | dash, dash paint | `0x154`, `0x174` |
+| 16 | flags | `0` for the local kart, `4` for others |
+
+| Flag | Leaves out |
+| ---- | ---------- |
+| `1` | sounds |
+| `2` | shadows |
+| `4` | cockpit models |
+| `8` | driver |
+| `0x10` | the real models: loads stand-ins |
+| `0x20` | texture layers |
+
+Observed on `c_kf1`, standing on the track, in both views:
+
+- Helmet paint `red` and dash `unipro` with everything else the same.
+- The full look of `t_kz1` with bodywork `tk`: chassis, wheels, engine, suit, steering wheel and bodywork.
+- Back to the original. All handles were the same numbers as before, and the count of models was 71 each time.
+
+A script that changes the ids in the slot as well will find its look again whenever the game reloads the kart from the slot (read; see below). It would also change what other parts of the game read there, so leave them alone in multiplayer.
+
+## What not to use
+
+- **`0x72DE0`**, the repaint of a remote kart, takes the arguments of `0x64380` without the flags. It is made for karts that a connection has prepared (`0x6C170`). On the local kart in a test session it returned 0 and changed nothing. After filling in the missing names, and in another run after calling `0x6C170`, it crashed the game (all observed; the reason was not looked for).
+- **`int` at slot offset `0x8290`**, the waiting reload: with `2`, the game runs `0x64380` with flag 4 from the strings in the slot, the next time the local kart is off the track. It did so in the pit of a test session within 3 seconds and set the field to `0` (observed). But the old models are not freed: the count went from 71 to 94, by the 23 outside models, and the cockpit is no longer loaded. Not for the local kart. `1` runs `0x72DE0`, and `0x9ECC` does the same for the stand (read).
+- **`0x7FC00`, `0x820D0`** (a new or changed entry from the network) and **`0x87260`** (the steps of a connection) read their input from network data. The first two reuse a slot that already has the race number, so they don't change its look.
+
+## Loose files against packed ones
+
+From the code only; nothing was put into the game folder. For the order in which a file is looked for, see [content-files.md](content-files.md).
+
+Every loader below opens its files with `0x1BC200`, which takes a loose file before a packed one. So **a loose file at the same path below the game folder overrides the packed one for the user interface, sounds and textures** alike:
+
+| Files | Read by |
+| ----- | ------- |
+| `.tga`, `.bmp`, `.jpg`, `.dds` | `0x2CBF20`, `0x2CC620`, `0x2CCFC0`, `0x2CD530` |
+| Paints | `0x282D00`, `0x282B20` |
+| Models with the textures inside them, animations | `0x28BCA0`, `0x28A850`, `0x28E8E0`; `0x294EF0`, `0x28F750` |
+| Fonts | `0x2A41E0` |
+| Dialogs, texts, `.ui` | `0x265960`, `0x266300`, `0x266920` |
+| Sounds (`.wav`) | `0x2ECB30` |
+| Parameter files, `.ini` | `0x1BB2D0`, `0x2E7D80` |
+
+The textures of karts are inside `.edf` and `.pnt` files, so there the whole file has to be replaced.
+
+**These files are not part of the comparison when joining a server.** It covers the checksums of the parts ([content-files.md](content-files.md#matching-between-players)) and three numbers for the track. Neither contains the user interface, sounds, pictures, paints or models. The checksums are read through the same function, so for a `.cfg` or `.geom` a loose copy is what counts, and a changed one is a mismatch.
+
+The track's three numbers come from engine call 358 (`0x1E57D0`): two from the loaded terrain, the third a sum over terrain, the layout's objects (`.lyt`, `0x1E3A60`) and the `.roc` file (`0x1E4300`).
+
+## Runtime check
+
+Runtime check (2026-12-22, `release14`), with the probe on the test track, `c_kf1` standing at (-95.7, 0, -30), in a test session. The camera was put in front of the kart by replacing the matrix of engine call 177. All results are from screenshots, unless they are numbers. The own paint had four coloured quarters, a white block and a black edge.
+
+| Tried | Observed |
+| ----- | -------- |
+| 99 with five names of parts, and with an unknown one | 0 and number 1; 1 and number 0 |
+| 158 with the own paint, absolute path, on front bumper, sidepods, tank, driver, helmet | All five in the new colours, plates unchanged; 4–8 ms each |
+| Then 158 with `""` on the first four | 0, no change |
+| Then `official2009.pnt`, then `official.pnt` on them | The second shipped paint; then the original look |
+| 158 with new pixels and the shipped key, then with a new key | No change; then the new pixels |
+| 158 on the outside front bumper, cockpit view | Cockpit unchanged. 158 on the cockpit's front bumper and driver changed it |
+| 158 with `driver/helmets/sk6/paints/bluered.pnt` on the helmet | The shipped helmet paint |
+| `.tga` read with the engine and uploaded into `FRONT_NA2_BODY` | On the front bumper, colours right, no OpenGL error |
+| 158 with the original paint after that | Still the uploaded picture, until all three users of the texture were repainted away and back |
+| `0x737F0` and `0x64380` three times: helmet paint and dash; `t_kz1` with `tk`; the original | As asked, in both views; 1.0, 1.9 and 0.8 s; 71 models each time |
+| `0x65E60` with bodywork, number and dash; with a dash only | As asked, in both views; 71 models |
+| Then 3.5 s of full throttle, pit, track again | The kart drove at 40 km/h; the swapped look in the pit and on the track |
+| `0x65E60` 12 times, `tk` and `na` in turn | Looks as before, 71 models |
+| Entries of the shadow groups after a full load and after each of four swaps | 13, 17, 20, 20, 20 and 8, 11, 14, 17, 20 |
+| `0x8290` = 2 in the pit | Back to 0; models from 71 to 94 |
+| `0x72DE0` | Nothing changed; two crashes, see above |
+
+Not covered: remote karts and karts of a replay, multiplayer, sounds after a swap (nobody listened), a paint from a mod folder, the other picture formats than `.tga`, own suit files, loose files in the game folder and joining a server.
+
+## Unknowns
+
+- Whether engine, tyres and brakes sound right after a swap to another kart. Only a person can hear it.
+- Whether the shadow of a part is missing once the group is full. The pictures showed no difference.
+- Whether the same swaps work on a remote kart, and what the network does to them. The functions take any graphics object; use flag 4 there (inferred).
+- Whether the cockpit camera and the wheels sit right on a kart whose size differs much from the loaded one: they come from the physics vehicle, not from the look. `t_kz1` on `c_kf1` looked right.
+- Why `0x72DE0` crashed.
+- A loose file in the game folder overriding a packed one, and a server accepting it, at runtime.
