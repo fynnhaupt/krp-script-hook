@@ -90,12 +90,25 @@ pub struct Origins {
     pub kart: Option<usize>,
     /// The local kart's slot (`slot`).
     pub slot: Option<usize>,
+    /// The first of the kart slots (`slot1` to `slot50`).
+    pub slots: usize,
+    /// Memory of the probe's own to build structs in (`scratch`).
+    pub scratch: usize,
 }
 
 /// Numbers from here on are addresses already, not RVAs.
 const ABSOLUTE: i64 = 0x1000_0000;
 
-/// Works out an address: an RVA, `kart`, `slot` or a pointer to follow in `[…]`, then offsets.
+pub const SLOT_SIZE: usize = 0x9ED8;
+
+fn numbered_slot(name: &str, slots: usize) -> Option<usize> {
+    let number: usize = name.strip_prefix("slot")?.parse().ok()?;
+    (1..=50)
+        .contains(&number)
+        .then(|| slots + SLOT_SIZE * (number - 1))
+}
+
+/// Works out an address: an RVA, `kart`, `slot`, `slot1`, `scratch` or a pointer to follow in `[…]`, then offsets.
 /// Examples: `0x60BDB8`, `kart+0x24CC0`, `[[0x95A090]+0x8]+0x10`.
 pub fn address(expression: &str, origins: &Origins) -> Option<usize> {
     let (start, mut rest) = if let Some(inner) = expression.strip_prefix('[') {
@@ -115,6 +128,8 @@ pub fn address(expression: &str, origins: &Origins) -> Option<usize> {
         let start = match &expression[..end] {
             "kart" => origins.kart?,
             "slot" => origins.slot?,
+            "scratch" => origins.scratch,
+            name if name.starts_with("slot") => numbered_slot(name, origins.slots)?,
             digits => match number(digits)? {
                 value if value >= ABSOLUTE => value as usize,
                 value => origins.base.checked_add_signed(value as isize)?,
@@ -142,6 +157,8 @@ pub enum Type {
     I16,
     I32,
     I64,
+    U32,
+    U64,
     F32,
     F64,
     Text,
@@ -154,6 +171,8 @@ impl Type {
             "i16" => Self::I16,
             "i32" => Self::I32,
             "i64" => Self::I64,
+            "u32" => Self::U32,
+            "u64" => Self::U64,
             "f32" => Self::F32,
             "f64" => Self::F64,
             "text" => Self::Text,
@@ -165,8 +184,8 @@ impl Type {
         match self {
             Self::I8 | Self::Text => 1,
             Self::I16 => 2,
-            Self::I32 | Self::F32 => 4,
-            Self::I64 | Self::F64 => 8,
+            Self::I32 | Self::U32 | Self::F32 => 4,
+            Self::I64 | Self::U64 | Self::F64 => 8,
         }
     }
 
@@ -174,8 +193,8 @@ impl Type {
         Some(match self {
             Self::I8 => (number(value)? as i8).to_le_bytes().to_vec(),
             Self::I16 => (number(value)? as i16).to_le_bytes().to_vec(),
-            Self::I32 => (number(value)? as i32).to_le_bytes().to_vec(),
-            Self::I64 => number(value)?.to_le_bytes().to_vec(),
+            Self::I32 | Self::U32 => (number(value)? as i32).to_le_bytes().to_vec(),
+            Self::I64 | Self::U64 => number(value)?.to_le_bytes().to_vec(),
             Self::F32 => value.parse::<f32>().ok()?.to_le_bytes().to_vec(),
             Self::F64 => value.parse::<f64>().ok()?.to_le_bytes().to_vec(),
             Self::Text => [value.as_bytes(), &[0]].concat(),
@@ -199,6 +218,8 @@ impl Type {
             Self::I16 => values!(i16),
             Self::I32 => values!(i32),
             Self::I64 => values!(i64),
+            Self::U32 => values!(u32),
+            Self::U64 => values!(u64),
             Self::F32 => values!(f32),
             Self::F64 => values!(f64),
             Self::Text => {
@@ -230,6 +251,8 @@ mod tests {
             base: 0x1_4000_0000,
             kart: Some(0x5000),
             slot: None,
+            slots: 0x1000,
+            scratch: 0x2000,
         }
     }
 
@@ -242,6 +265,7 @@ mod tests {
     #[test]
     fn offsets_add_up() {
         assert_eq!(address("kart+0x20-4+2", &origins()), Some(0x501E));
+        assert_eq!(address("slot2+4", &origins()), Some(0x1000 + 0x9ED8 + 4));
     }
 
     #[test]
@@ -256,7 +280,9 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_refused() {
         assert_eq!(read(8, 4), None);
-        for expression in ["", "slot", "bike", "[0x10", "0x10+", "0x10+z"] {
+        for expression in [
+            "", "slot", "slot0", "slot51", "bike", "[0x10", "0x10+", "0x10+z",
+        ] {
             assert_eq!(address(expression, &origins()), None, "{expression:?}");
         }
     }

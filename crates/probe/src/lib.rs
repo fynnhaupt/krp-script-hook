@@ -10,6 +10,7 @@ mod game;
 mod memory;
 
 use std::arch::naked_asm;
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -60,7 +61,24 @@ static PROBE: Mutex<Probe> = Mutex::new(Probe {
     last_watch: Duration::ZERO,
     last_poll: Duration::ZERO,
     samples: vec![],
+    queue: VecDeque::new(),
+    busy: false,
+    resume: Duration::ZERO,
+    holds: vec![],
 });
+/// Set while a command from `after` runs again, which would fill the log every frame.
+static QUIET: AtomicBool = AtomicBool::new(false);
+/// Arguments to replace, by engine call and position; see [`Command::Set`].
+static SETS: Mutex<Vec<(usize, usize, u64)>> = Mutex::new(vec![]);
+static ANY_SETS: AtomicBool = AtomicBool::new(false);
+struct After {
+    id: usize,
+    command: String,
+    ran: bool,
+    due: bool,
+}
+static AFTERS: Mutex<Vec<After>> = Mutex::new(vec![]);
+static ANY_AFTERS: AtomicBool = AtomicBool::new(false);
 const ENGINE_CALLS: usize = 953;
 /// How often each engine call came since `counts` last logged them.
 static COUNTS: [AtomicU32; ENGINE_CALLS] = [const { AtomicU32::new(0) }; ENGINE_CALLS];
@@ -71,6 +89,9 @@ static CALLBACKS: Mutex<String> = Mutex::new(String::new());
 static LOG_CALLBACKS: AtomicBool = AtomicBool::new(false);
 
 fn log(line: &str) {
+    if QUIET.load(Relaxed) {
+        return;
+    }
     let Some(session) = SESSION.get() else { return };
     let file = OpenOptions::new()
         .create(true)
@@ -137,6 +158,28 @@ unsafe fn call(function: usize, first: &[u64], arguments: &[Argument]) -> bool {
                 };
                 address as u64
             }
+            Argument::Read(expression) => {
+                // SAFETY: as above.
+                let value = unsafe { address(expression) }
+                    .and_then(|address| memory::read(address, 4)?.try_into().ok())
+                    .map(i32::from_le_bytes);
+                let Some(value) = value else { return false };
+                value as u64
+            }
+            Argument::Floats(floats) => {
+                let mut buffer = vec![0_u128; floats.len().div_ceil(4)];
+                // SAFETY: the buffer has room for all floats.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        floats.as_ptr(),
+                        buffer.as_mut_ptr().cast(),
+                        floats.len(),
+                    );
+                }
+                let pointer = buffer.as_mut_ptr() as u64;
+                buffers.push((0, buffer));
+                pointer
+            }
             Argument::Text(text) => {
                 let mut buffer = vec![0_u128; text.len() / 16 + 1];
                 // SAFETY: the buffer is longer than the text, which leaves the final zero.
@@ -171,6 +214,12 @@ unsafe fn call(function: usize, first: &[u64], arguments: &[Argument]) -> bool {
 }
 
 struct Probe {
+    /// The commands of the last batch that are still to run
+    queue: VecDeque<String>,
+    /// Until the last batch is done, so that a `wait` at its end counts too
+    busy: bool,
+    resume: Duration,
+    holds: Vec<(String, Vec<u8>)>,
     samples: Vec<Sample>,
     screen: String,
     watch: Duration,
@@ -202,6 +251,18 @@ impl Probe {
                 unsafe { log_values(&sample.address, sample.kind, sample.count) };
             }
         }
+        for (expression, bytes) in &self.holds {
+            // SAFETY: as above.
+            if let Some(address) = unsafe { address(expression) } {
+                // SAFETY: whoever sent the command answers for the value.
+                unsafe { memory::write(address, bytes) };
+            }
+        }
+        if self.busy {
+            // SAFETY: as above.
+            unsafe { self.run_queue(now) };
+            return;
+        }
         if now - self.last_poll < POLL_INTERVAL {
             return;
         }
@@ -213,11 +274,35 @@ impl Probe {
         if fs::remove_file(&path).is_err() {
             return;
         }
-        for line in commands.lines().filter(|line| !line.trim().is_empty()) {
-            // SAFETY: as above.
-            let done = unsafe { self.run(line) };
+        let lines = commands.lines().filter(|line| !line.trim().is_empty());
+        self.busy = true;
+        self.queue.extend(lines.map(str::to_owned));
+        // SAFETY: as above.
+        unsafe { self.run_queue(now) };
+    }
+
+    /// Runs the waiting commands up to the next `wait`.
+    ///
+    /// # Safety
+    /// As for [`Probe::frame`].
+    unsafe fn run_queue(&mut self, now: Duration) {
+        if now < self.resume {
+            return;
+        }
+        while let Some(line) = self.queue.pop_front() {
+            if let Some(Command::Wait(ms)) = Command::parse(&line) {
+                self.resume = now + Duration::from_millis(ms);
+                return;
+            }
+            if line.starts_with("engine") || line.starts_with("call ") {
+                // The last line in the log if the call crashes the game
+                log(&format!("RUN {line}"));
+            }
+            // SAFETY: guaranteed by the caller.
+            let done = unsafe { self.run(&line) };
             log(&format!("{} {line}", if done { "OK" } else { "REFUSED" }));
         }
+        self.busy = false;
         log("DONE");
     }
 
@@ -292,6 +377,45 @@ impl Probe {
                         .collect();
                     log(&format!("COUNTS {}", counts.join(" ")));
                 }
+                Some(Command::Hold(None)) => self.holds.clear(),
+                Some(Command::Hold(Some(hold))) => self.holds.push(hold),
+                Some(Command::Set(set)) => {
+                    let Ok(mut sets) = SETS.lock() else {
+                        return false;
+                    };
+                    match set {
+                        None => sets.clear(),
+                        Some((id, number @ 1..=9, argument)) => {
+                            let value = match argument {
+                                Argument::Value(value) => value,
+                                Argument::Address(expression) => match address(&expression) {
+                                    Some(address) => address as u64,
+                                    None => return false,
+                                },
+                                _ => return false,
+                            };
+                            sets.retain(|(i, n, _)| (*i, *n) != (id, number));
+                            sets.push((id, number, value));
+                        }
+                        Some(_) => return false,
+                    }
+                    ANY_SETS.store(!sets.is_empty(), Relaxed);
+                }
+                Some(Command::After(after)) => {
+                    let Ok(mut afters) = AFTERS.lock() else {
+                        return false;
+                    };
+                    match after {
+                        None => afters.clear(),
+                        Some((id, command)) => afters.push(After {
+                            id,
+                            command,
+                            ran: false,
+                            due: false,
+                        }),
+                    }
+                    ANY_AFTERS.store(!afters.is_empty(), Relaxed);
+                }
                 Some(Command::Callbacks(name)) => {
                     let Ok(mut callbacks) = CALLBACKS.lock() else {
                         return false;
@@ -322,6 +446,20 @@ struct Registers {
 }
 
 impl Registers {
+    /// Replaces an argument, counted from 1 after the id. A variadic `double` comes in both
+    /// kinds of register.
+    fn set(&mut self, number: usize, value: u64) {
+        match number {
+            1 => self.rdx = value,
+            2 => self.r8 = value,
+            3 => self.r9 = value,
+            _ => self.stack[number - 4] = value,
+        }
+        if number <= 3 {
+            self.xmm[number][0] = value;
+        }
+    }
+
     /// The arguments after the id, each as the bits it came in. A `float` arrives as a `double`,
     /// so both readings are logged. Those beyond the call's own arguments are leftovers.
     fn log(&self) {
@@ -376,18 +514,55 @@ unsafe extern "C" fn trampoline() {
     )
 }
 
+/// Runs the commands that wait for the engine call before this one, and notes those that wait for
+/// this one.
+///
+/// # Safety
+/// Must run on the main thread of the hooked game.
+unsafe fn run_afters(id: usize) {
+    // Both are taken while a command runs, whose own calls into the game may lead here again
+    let (Ok(mut afters), Ok(mut probe)) = (AFTERS.try_lock(), PROBE.try_lock()) else {
+        return;
+    };
+    for after in afters.iter_mut() {
+        if std::mem::take(&mut after.due) {
+            QUIET.store(after.ran, Relaxed);
+            // SAFETY: guaranteed by the caller.
+            let done = unsafe { probe.run(&after.command) };
+            if !after.ran {
+                let result = if done { "OK" } else { "REFUSED" };
+                log(&format!("{result} after {} {}", after.id, after.command));
+            }
+            QUIET.store(false, Relaxed);
+            after.ran = true;
+        }
+        after.due = after.id == id;
+    }
+}
+
 /// # Safety
 /// Only the trampoline may call this, with the registers it saved.
 unsafe extern "C" fn on_engine_call(registers: *mut Registers) {
     // SAFETY: the trampoline passes its own stack frame.
     let registers = unsafe { &mut *registers };
     let id = registers.rcx as u32 as usize;
+    if ANY_AFTERS.load(Relaxed) {
+        // SAFETY: the game makes engine calls on its main thread only.
+        unsafe { run_afters(id) };
+    }
     if id < ENGINE_CALLS {
         COUNTS[id].fetch_add(1, Relaxed);
         let left = TRACES[id].load(Relaxed);
         if left != 0 {
             TRACES[id].store(left - 1, Relaxed);
             registers.log();
+        }
+    }
+    if ANY_SETS.load(Relaxed)
+        && let Ok(sets) = SETS.try_lock()
+    {
+        for (_, number, value) in sets.iter().filter(|(set, ..)| *set == id) {
+            registers.set(*number, *value);
         }
     }
     match registers.rcx as u32 {

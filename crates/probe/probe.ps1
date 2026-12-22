@@ -25,7 +25,10 @@ crates\probe\probe.ps1 stop -Name b
 start   Builds and installs the probe, starts a test session and waits for the pit.
         -Kart and -Track pick the kart and the track. -Minimized keeps the window out
         of the way and leaves the focus where it is; screenshots are black then.
-        -Settings sets what docs\research\launch.md lists under [settings], such as temperature=30.
+        -Settings sets what docs\research\launch.md lists under [settings], such as temperature=30,
+        and with a section in front any other key, such as kart.paint=red.
+        -Join <address> joins a server instead of starting a test session.
+        -Timeout is how many seconds the game may take to the pit.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
 stop    Closes the game, and removes the probe with the last one.
 track   Builds the test track with Blender and installs it into the game's mods folder, as three
@@ -45,6 +48,8 @@ param(
     [string]$Track = 'essay',
     [switch]$Minimized,
     [string[]]$Settings = @(),
+    [string]$Join = '',
+    [int]$Timeout = 90,
     [int]$Seconds = 75,
     [int]$Speed = 11
 )
@@ -91,13 +96,14 @@ function Start-Steam {
 # not hand itself back to Steam; it still needs Steam to run.
 function Start-Game {
     $file = Split-Path $parameters -Leaf
+    $mode = if ($Join) { "-directconnect $Join" } else { '-testing' }
     # Unlike Start-Process, this can open a window minimized without giving it the focus
     $shell = New-Object -ComObject WScript.Shell
     $shell.CurrentDirectory = $game
     $style = if ($Minimized) { 7 } else { 1 }
     $before = $env:SteamAppId
     $env:SteamAppId = $appId
-    try { $shell.Run("`"$game\kart.exe`" -testing -set profile $testProfile -set params $file", $style, $false) | Out-Null }
+    try { $shell.Run("`"$game\kart.exe`" $mode -set profile $testProfile -set params $file", $style, $false) | Out-Null }
     finally { $env:SteamAppId = $before }
     $find = { Get-CimInstance Win32_Process -Filter "Name = 'kart.exe'" | Where-Object { $_.CommandLine -like "* $file*" } }
     if (-not (Wait-Until $find 5)) { throw 'The game did not start.' }
@@ -110,6 +116,16 @@ function Install-Probe([string]$Dll) {
     if ((Test-Path $plugin) -and (Get-FileHash $plugin).Hash -eq (Get-FileHash $Dll).Hash) { return }
     if (Test-AnyGame) { throw 'The probe has changed. Stop the other games first.' }
     Copy-Item $Dll $plugin
+}
+
+# The game reads the first section of a name only, so keys are gathered by section
+function Get-Parameters {
+    $sections = [ordered]@{ kart = @("kart_id=$Kart"); track = @("track_id=$Track"); settings = @() }
+    foreach ($setting in $Settings) {
+        $section, $key = if ($setting -match '^(\w+)\.(\w+=.*)$') { $Matches[1], $Matches[2] } else { 'settings', $setting }
+        $sections[$section] = @($sections[$section]) + $key
+    }
+    foreach ($section in $sections.Keys) { "[$section]"; $sections[$section]; '' }
 }
 
 function Read-Log { if (Test-Path $log) { @(Get-Content $log) } else { @() } }
@@ -169,10 +185,10 @@ try {
             New-Item -ItemType Directory -Force $folder | Out-Null
             Remove-Item $log, $position, "$folder\commands.txt" -ErrorAction SilentlyContinue
             Install-Probe "$root\target\release\krp_script_hook_probe.dll"
-            Set-Content $parameters '[kart]', "kart_id=$Kart", '', '[track]', "track_id=$Track", '', '[settings]', $Settings -Encoding Ascii
+            Set-Content $parameters (Get-Parameters) -Encoding Ascii
             Start-Steam
             Start-Game
-            $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' -or -not (Get-Game) } 45
+            $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/' -or -not (Get-Game) } $Timeout
             $inPit = $inPit -and (Get-Game)
             Show-Log
             if (-not $inPit) {
@@ -182,11 +198,12 @@ try {
         }
         'send' {
             if (-not (Get-Game)) { throw 'The game is not running.' }
+            $waiting = ($Commands -match '^wait \d+$' -replace '\D' | Measure-Object -Sum).Sum
             $done = @((Read-Log) -match ' DONE$').Count
             # Renamed into place, so the probe never reads half a file
             [IO.File]::WriteAllLines("$folder\commands.tmp", $Commands)
             Move-Item "$folder\commands.tmp" "$folder\commands.txt" -Force
-            $answered = Wait-Until { @((Read-Log) -match ' DONE$').Count -gt $done -or -not (Get-Game) } 15
+            $answered = Wait-Until { @((Read-Log) -match ' DONE$').Count -gt $done -or -not (Get-Game) } (15 + $waiting / 1000)
             Show-Log
             if (-not $answered) { throw 'The probe did not answer.' }
         }

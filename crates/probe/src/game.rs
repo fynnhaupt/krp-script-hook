@@ -5,7 +5,7 @@ use std::ffi::{CStr, c_char, c_int};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use crate::memory::Origins;
+use crate::memory::{Origins, SLOT_SIZE};
 
 const DISPATCHER_POINTER: usize = 0x60BDB8;
 const DISPATCHER: usize = 0x16FD90;
@@ -111,7 +111,7 @@ pub unsafe fn kart() -> String {
         if !(1..=50).contains(&number) {
             return "no kart".to_owned();
         }
-        let slot = SLOTS + 0x9ED8 * (number as usize - 1);
+        let slot = SLOTS + SLOT_SIZE * (number as usize - 1);
         let float = |offset| read::<f32>(slot + offset);
         format!(
             "on-track={} x={:.2} y={:.2} z={:.2} data={:?}",
@@ -163,6 +163,12 @@ unsafe fn dispatcher() -> Dispatch {
     unsafe { std::mem::transmute(ORIGINAL.load(Relaxed)) }
 }
 
+#[repr(align(16))]
+struct Scratch(std::cell::UnsafeCell<[u8; 0x10000]>);
+// SAFETY: only the game's main thread reads and writes it, through addresses.
+unsafe impl Sync for Scratch {}
+static SCRATCH: Scratch = Scratch(std::cell::UnsafeCell::new([0; 0x10000]));
+
 /// Where address expressions start from; see [`crate::memory::address`].
 ///
 /// # Safety
@@ -175,7 +181,7 @@ pub unsafe fn origins() -> Origins {
         let number: i32 = read(LOCAL_SLOT);
         let slot = (1..=50)
             .contains(&number)
-            .then(|| SLOTS + 0x9ED8 * (number as usize - 1));
+            .then(|| SLOTS + SLOT_SIZE * (number as usize - 1));
         let find: unsafe extern "C" fn(u32) -> usize = std::mem::transmute(base + FIND_VEHICLE);
         Origins {
             base,
@@ -183,11 +189,13 @@ pub unsafe fn origins() -> Origins {
                 .map(|slot| find(read(slot + 4)))
                 .filter(|kart| *kart != 0),
             slot: slot.map(|slot| base + slot),
+            slots: base + SLOTS,
+            scratch: SCRATCH.0.get() as usize,
         }
     }
 }
 
-pub const MAX_ARGUMENTS: usize = 12;
+pub const MAX_ARGUMENTS: usize = 16;
 
 /// Calls any function with raw arguments and returns `rax`.
 ///
@@ -199,11 +207,11 @@ pub unsafe fn call(address: usize, arguments: &[u64]) -> i64 {
     for (slot, argument) in all.iter_mut().zip(arguments) {
         *slot = f64::from_bits(*argument);
     }
-    let [a, b, c, d, e, f, g, h, i, j, k, l] = all;
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = all;
     // SAFETY: guaranteed by the caller. Arguments beyond the function's own are ignored.
     unsafe {
         let function: AnyFunction = std::mem::transmute(address);
-        function(a, b, c, d, e, f, g, h, i, j, k, l)
+        function(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p)
     }
 }
 
