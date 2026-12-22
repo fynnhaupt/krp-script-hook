@@ -442,7 +442,7 @@ So the OpenAL source that plays a handle right now is the first `int` of that vo
 - OpenAL gets gain × master volume.
 - The z axis of positions and velocities is **negated** for OpenAL. A script that places its own OpenAL source must do the same.
 
-**Device rebuild.** After a change of the display mode, `0x1aaf60` closes the device and context, opens them again and fills all buffers from memory. Handles stay valid; OpenAL names, the device and the context a script kept do not. Loops go on, one-shots are stopped. Observed by setting the flag that starts it, `0x3EF4C4`, to `1`: device and context were new, and an engine source kept its handle and played on.
+**Device rebuild.** After a change of the display mode, `0x1aaf60` closes the device and context, opens them again and fills all buffers from memory. Handles stay valid; OpenAL names, the device and the context a script kept do not. Loops go on, one-shots are stopped. Observed with a real change of the mode (engine call 61, to 1024 × 576): the device at `0x625808` was new, the pointers behind the buffer and source handles stayed the same, and 662 still returned `1` for a looping source. What else a mode change replaces is in [lifetimes.md](lifetimes.md#change-of-the-display-mode).
 
 ### Details of the basic calls
 
@@ -459,7 +459,9 @@ These add to [engine-calls.md](engine-calls.md#sound-651686):
 
 ## Where the files are looked up
 
-All of these files are opened with `0x1bc200`, which tries a plain file first and the `.pkz` archive after that. So a loose `effects\sounds\<name>.wav` in the game folder should win over the one in `effects.pkz` (derived; not tried, and not checked against what a server verifies). An engine or kart of one's own brings its own `sfx.cfg` and samples.
+All of these files are opened with `0x1bc200`, which tries a plain file first and the `.pkz` archive after that. So a loose `effects\sounds\<name>.wav` in the game folder should win over the one in `effects.pkz` (derived; not tried). An engine or kart of one's own brings its own `sfx.cfg` and samples.
+
+Sounds and `sfx.cfg` are **not part of the comparison when joining a server**, so a changed sound should not keep a player out (read; not tried on a server). What is compared is in [content-files.md](content-files.md#matching-between-players); more on loose files in [live-swaps.md](live-swaps.md#loose-files-against-packed-ones).
 
 ## Runtime check
 
@@ -476,6 +478,7 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, karts
 - **Wind.** At 10.48 m/s, gain 0.2362 and pitch 0.8957, as calculated.
 - **Impacts.** Hitting the concrete wall at about 33 m/s played the fourth concrete sample at once, and the scrape sample. The next hit, at about 19 m/s, played the fourth as well.
 - **Single contacts.** A hit at 12.5 m/s played the third of four concrete samples at gain 0.7071; a scrape at 5 m/s had gain 0.5 and pitch 0.8409, as calculated. Material 5 played the `armco` set, 7 the `wirefence` set, 11 and a pair without a kart nothing.
+- **Device rebuild.** Setting `0x3EF4C4` to `1` gave a new device and context, and an engine source kept its handle and played on. Engine call 61 with 1024 × 576 did the same to a silent looping source of the probe's own.
 - **Muting.** With the kart's volume at 0, the engine's gains were 0 and the wind's was not. With `aero_volume` at 0 the wind's was 0. With `speed_factor` at 0 the rolling gain was 0. With `0x6B0CFC` at 0, driving into the wall sent no 658; set back to 1 with the kart still at the wall, the scrape started.
 - **Replacing.** After 668 into a new buffer and 658 on an engine source, the OpenAL source was playing the new buffer at gain 0.0002083 (0.2083 × master 0.001) and the game's pitch.
 - **One-shots.** A one-shot at gain 0.0005 still counted as playing after 9 s, got a voice when raised to 0.5 and had ended 2 s later. With buffer flags 3 it did not play at 0.0005, and 653 and 663 changed 662 at once at 0.5.
@@ -485,10 +488,9 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, karts
 - **`.env`.** 679 loaded a file with one environment and two boxes: the effect existed, the defaults were as listed, the axes were half the size. Which reverb was in use could not be read from OpenAL.
 - **Ogg.** 681 opened a 4 s Vorbis file from an absolute path. After 684 with 0.5 and 682, 685 returned `1` and the OpenAL source had gain 0.0005. A second 681 returned `1`. About 6 s after the start, 685 returned `0`. 686 freed the voice.
 
-Not covered: anything audible (nobody listened), multiplayer and replays, a real gear change, slide or limiter cut while driving, `.ssc` and `.env` files loaded by a track, the `music` folder, loose files in the game folder, and a device rebuild by a real change of the display mode.
+Not covered: anything audible (nobody listened), multiplayer and replays, a real gear change, slide or limiter cut while driving, `.ssc` and `.env` files loaded by a track, the `music` folder, and loose files in the game folder.
 
 ## Unknowns
 
 - How replaced or muted sounds, reverb and flag bit 1 sound to a player.
 - What the game uses the Theora part of 681 for.
-- Whether servers accept loose sound files in the game folder.
