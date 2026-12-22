@@ -37,19 +37,28 @@
 //! # Crashes
 //!
 //! If a script panics or accesses memory it must not, the hook switches it off and removes what it
-//! registered, and the game goes on. That needs the default `panic = "unwind"`, and it covers only what
-//! the hook calls: a bad memory access in a thread of your own still ends the game.
+//! registered, and the game goes on. That needs the default `panic = "unwind"`, and it covers only
+//! what the hook calls: a bad memory access in a thread of your own still ends the game.
+//!
+//! # Asking and listening
+//!
+//! A [`Context`] answers questions about the game as it is right now, such as
+//! [`Context::kart_state`]. Outside a session the answers are empty. [`Script::event`] tells what
+//! happens. Karts and drivers go by their race number, which can change when a driver leaves and
+//! comes back.
 
 #![warn(missing_docs)]
 
 pub mod abi;
 mod context;
+mod data;
 mod error;
 mod log;
 #[doc(hidden)]
 pub mod runtime;
 
 pub use context::Context;
+pub use data::*;
 pub use error::{Error, Result};
 pub use log::Log;
 
@@ -68,6 +77,20 @@ pub trait Script: Sized + 'static {
     /// A command from [`Context::register_command`] was entered in the console.
     fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
         let _ = (context, name, arguments);
+    }
+
+    /// Something happened in the game. Runs before the [`frame`](Self::frame) that shows it.
+    ///
+    /// A script that starts later doesn't hear what happened before; ask the [`Context`] in
+    /// [`load`](Self::load).
+    fn event(&mut self, context: &mut Context, event: &Event) {
+        let _ = (context, event);
+    }
+
+    /// The player's kart was simulated for another 10 ms: 100 times per second while it is on the
+    /// track, several times in a frame if the frame is long, and not at all during a pause.
+    fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {
+        let _ = (context, telemetry);
     }
 
     /// The script is stopped, or the game closes. Isn't called after a crash. The hook removes

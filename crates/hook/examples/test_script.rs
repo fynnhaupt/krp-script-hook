@@ -1,7 +1,7 @@
 //! The script that the tests of the hook load: it misbehaves on command. All commands but
 //! `shared` start with the script's name, so that several copies can run at once.
 
-use krp_script_hook_sdk::{Context, Result, Script, script};
+use krp_script_hook_sdk::{Context, Event, Result, Script, Telemetry, script};
 
 struct TestScript {
     frames: u32,
@@ -52,6 +52,14 @@ impl Script for TestScript {
             Some("recurse") => recurse(context),
             _ => log.info("shared was called"),
         }
+    }
+
+    fn event(&mut self, context: &mut Context, event: &Event) {
+        context.log().info(format!("{event:?}"));
+    }
+
+    fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {
+        context.log().info(format!("{:.2} s", telemetry.time));
     }
 
     fn unload(&mut self, context: &mut Context) {

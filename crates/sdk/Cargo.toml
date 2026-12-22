@@ -10,6 +10,10 @@ repository.workspace = true
 name = "hello"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "inspector"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

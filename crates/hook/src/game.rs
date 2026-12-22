@@ -22,6 +22,7 @@ pub const VERSION: &str = "release14";
 const TIME_STAMP: u32 = 0x68E2_7CCB;
 const VERSION_FUNCTION: usize = 0x3BE60;
 const DISPATCHER_POINTER: usize = 0x60BDB8;
+const ENGINE_DISPATCHER: usize = 0x16FD90;
 
 /// The image base of `kart.exe`.
 pub fn base() -> usize {
@@ -207,6 +208,22 @@ pub unsafe fn hook_engine_calls(on_engine_call: fn(&mut EngineCall) -> bool) {
     // SAFETY: as above.
     let (replaced, _) = unsafe { Replaced::new(place, krp_engine_call as *const () as usize) };
     DISPATCH.set(Some(replaced));
+}
+
+/// Whether the hook runs in a game whose memory it can read.
+pub fn is_hooked() -> bool {
+    ENGINE_BEFORE.load(Relaxed) != 0
+}
+
+/// The engine dispatcher itself, so the hook's own calls don't come back to it. The first argument
+/// is the engine call's id; a `float` goes as a `double`.
+///
+/// # Safety
+/// Only in a game that [`is_hooked`]. The arguments of a call must be the ones that the engine
+/// call takes, and only the main thread may call.
+pub unsafe fn engine() -> unsafe extern "C" fn(c_int, ...) -> c_int {
+    // SAFETY: the caller has checked the version, which has the function there.
+    unsafe { std::mem::transmute(base() + ENGINE_DISPATCHER) }
 }
 
 /// Takes all hooks out.

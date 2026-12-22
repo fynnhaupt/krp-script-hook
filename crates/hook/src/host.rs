@@ -12,12 +12,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
+use krp_script_hook_sdk::{
+    Driver, Event, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing,
+    Telemetry, TrackInfo, TrackPosition, Vec3,
+};
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
     AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
 };
 
-use crate::{guard, log};
+use crate::{guard, log, state};
 
 struct Script {
     name: String,
@@ -38,6 +42,10 @@ struct Host {
     copies_folder: PathBuf,
     scripts: BTreeMap<ScriptId, Script>,
     commands: BTreeMap<String, Command>,
+    /// How many calls into scripts are on the stack
+    calls: u32,
+    /// What happened while a script was called
+    events: Vec<Event>,
 }
 
 thread_local! {
@@ -54,6 +62,21 @@ static API: Api = Api {
     name: api_name,
     folder: api_folder,
     register_command: api_register_command,
+    screen: api_screen,
+    is_paused: api_is_paused,
+    is_alone: api_is_alone,
+    karts: api_karts,
+    kart_state: api_kart_state,
+    session: api_session,
+    standings: api_standings,
+    drivers: api_drivers,
+    laps: api_laps,
+    players: api_players,
+    track: api_track,
+    centre_line: api_centre_line,
+    ground: api_ground,
+    track_position: api_track_position,
+    track_pose: api_track_pose,
 };
 
 /// The hook's own commands, with their help.
@@ -165,7 +188,7 @@ pub fn start(name: &str) -> Result<(), String> {
     });
     let mut state = std::ptr::null_mut();
     // SAFETY: the script gets the hook's own functions and a place for its state.
-    let result = guard::call(|| unsafe { (descriptor.load)(&API, id, &mut state) });
+    let result = counted(|| guard::call(|| unsafe { (descriptor.load)(&API, id, &mut state) }));
     if result == Ok(abi::OK) {
         with(|host| {
             if let Some(script) = host.scripts.get_mut(&id) {
@@ -288,6 +311,14 @@ fn remove(id: ScriptId) -> String {
     })
 }
 
+/// Counts a call into a script while it runs. The call must come back even if the script crashes.
+fn counted<R>(call: impl FnOnce() -> R) -> R {
+    with(|host| host.calls += 1);
+    let result = call();
+    with(|host| host.calls -= 1);
+    result
+}
+
 /// Calls a script; `false` if it crashed and is gone.
 fn call(id: ScriptId, kind: Call, data: *const c_void) -> bool {
     let Some((call, state)) = with(|host| {
@@ -297,7 +328,7 @@ fn call(id: ScriptId, kind: Call, data: *const c_void) -> bool {
         return false;
     };
     // SAFETY: the state is the script's own, and callers pass the data that fits the kind.
-    let result = guard::call(|| unsafe { call(state, kind as u32, data) });
+    let result = counted(|| guard::call(|| unsafe { call(state, kind as u32, data) }));
     let reason = match result {
         Ok(abi::PANICKED) => "a panic".to_owned(),
         Err(fault) => fault.to_string(),
@@ -308,12 +339,43 @@ fn call(id: ScriptId, kind: Call, data: *const c_void) -> bool {
     false
 }
 
+fn call_all<T>(kind: Call, data: &T) {
+    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    for id in ids {
+        call(id, kind, (&raw const *data).cast());
+    }
+}
+
 /// Calls every script once.
 pub fn frame(elapsed: f32) {
-    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
-    let frame = abi::Frame { elapsed };
-    for id in ids {
-        call(id, Call::Frame, (&raw const frame).cast());
+    for event in with(|host| std::mem::take(&mut host.events)) {
+        call_all(Call::Event, &event);
+    }
+    call_all(Call::Frame, &abi::Frame { elapsed });
+}
+
+pub fn has_scripts() -> bool {
+    with(|host| !host.scripts.is_empty())
+}
+
+/// Tells every script what happened. If a script made it happen, which it did in a call that is
+/// still running, this waits for the next frame: a script can't be called twice at a time.
+pub fn event(event: Event) {
+    let waits = with(|host| {
+        let waits = host.calls > 0 || !host.events.is_empty();
+        if waits {
+            host.events.push(event);
+        }
+        waits
+    });
+    if !waits {
+        call_all(Call::Event, &event);
+    }
+}
+
+pub fn telemetry(telemetry: &Telemetry) {
+    if with(|host| host.calls == 0) {
+        call_all(Call::Telemetry, telemetry);
     }
 }
 
@@ -559,9 +621,113 @@ unsafe extern "C" fn api_register_command(id: ScriptId, name: Str, help: Str) ->
     })
 }
 
+/// Answers a question about the game. A panic must not leave it: it would end the game.
+fn ask<R>(empty: R, question: impl FnOnce() -> R) -> R {
+    if !guard::has_stack() {
+        return empty;
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(question)).unwrap_or(empty)
+}
+
+/// # Safety
+/// `out` must be a place for a `T`.
+unsafe fn give<T>(out: *mut T, question: impl FnOnce() -> Option<T>) -> Status {
+    match ask(None, question) {
+        Some(answer) => {
+            // SAFETY: guaranteed by the caller.
+            unsafe { out.write(answer) };
+            abi::OK
+        }
+        None => abi::NOTHING,
+    }
+}
+
+/// # Safety
+/// `out` must have room for `room` things.
+unsafe fn give_list<T>(out: *mut T, room: usize, question: impl FnOnce() -> Vec<T>) -> usize {
+    let items = ask(vec![], question);
+    let count = items.len();
+    for (index, item) in items.into_iter().take(room).enumerate() {
+        // SAFETY: guaranteed by the caller.
+        unsafe { out.add(index).write(item) };
+    }
+    count
+}
+
+unsafe extern "C" fn api_screen(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| state::screen()) }
+}
+
+unsafe extern "C" fn api_is_paused(_id: ScriptId) -> bool {
+    ask(false, state::is_paused)
+}
+
+unsafe extern "C" fn api_is_alone(_id: ScriptId) -> bool {
+    ask(false, state::is_alone)
+}
+
+/// Makes the functions that only pass a question on. In all of them the script passes a place for
+/// what it asks for.
+macro_rules! questions {
+    ($($name:ident($($argument:ident: $kind:ty),*) -> $answer:ty = $question:path;)*) => {
+        $(unsafe extern "C" fn $name(
+            _id: ScriptId,
+            $($argument: $kind,)*
+            out: *mut $answer,
+        ) -> Status {
+            // SAFETY: the script passes a place for the answer.
+            unsafe { give(out, || $question($($argument),*)) }
+        })*
+    };
+}
+
+macro_rules! lists {
+    ($($name:ident($($argument:ident: $kind:ty),*) -> $item:ty = $question:path;)*) => {
+        $(unsafe extern "C" fn $name(
+            _id: ScriptId,
+            $($argument: $kind,)*
+            out: *mut $item,
+            room: usize,
+        ) -> usize {
+            // SAFETY: the script passes a place with this much room.
+            unsafe { give_list(out, room, || $question($($argument),*)) }
+        })*
+    };
+}
+
+questions! {
+    api_kart_state(number: i32) -> KartState = state::kart_state;
+    api_session() -> Session = state::session;
+    api_track() -> TrackInfo = state::track;
+    api_ground(below: Vec3) -> Ground = state::ground;
+    api_track_position(point: Vec3) -> TrackPosition = state::track_position;
+    api_track_pose(position: TrackPosition) -> Pose = state::track_pose;
+}
+
+lists! {
+    api_karts() -> Kart = state::karts;
+    api_standings() -> Standing = state::standings;
+    api_drivers() -> Driver = state::drivers;
+    api_laps(number: i32) -> Lap = state::laps;
+    api_players() -> Player = state::players;
+    api_centre_line() -> Segment = state::centre_line;
+}
+
 #[cfg(test)]
 mod tests {
-    use super::split;
+    use super::*;
+
+    #[test]
+    fn what_a_script_makes_happen_waits_for_the_next_frame() {
+        let waiting = || with(|host| host.events.len());
+        counted(|| event(Event::Entered));
+        // Keeps its place behind the one that waits
+        event(Event::Started);
+        assert_eq!(waiting(), 2);
+        frame(0.01);
+        assert_eq!(waiting(), 0);
+    }
 
     #[test]
     fn quotes_keep_words_together() {

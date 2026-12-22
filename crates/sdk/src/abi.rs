@@ -7,6 +7,11 @@
 
 use std::ffi::{c_char, c_void};
 
+use crate::data::{
+    Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
+    TrackPosition, Vec3,
+};
+
 /// The version of this interface, as a script and the hook each were built with it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +23,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 1 };
+pub const VERSION: Version = Version { major: 0, minor: 2 };
 
 impl Version {
     /// Whether a hook with this version can run a script built with `script`.
@@ -74,6 +79,8 @@ pub const FAILED: Status = 1;
 pub const TAKEN: Status = 2;
 /// The script panicked. The hook doesn't call it again.
 pub const PANICKED: Status = 3;
+/// There is nothing to tell, such as about a session when none runs.
+pub const NOTHING: Status = 4;
 
 /// The number the hook knows a script by.
 pub type ScriptId = u32;
@@ -107,6 +114,11 @@ pub enum Call {
     Frame = 1,
     /// A command of the script was entered in the console, with a [`Command`].
     Command = 2,
+    /// Something happened in the game, with an [`Event`](crate::Event).
+    Event = 3,
+    /// The player's kart was simulated for another 10 ms, with a
+    /// [`Telemetry`](crate::Telemetry).
+    Telemetry = 4,
 }
 
 /// The data of [`Call::Frame`].
@@ -141,6 +153,11 @@ pub enum Level {
     Error = 2,
 }
 
+/// Writes one thing, or returns [`NOTHING`].
+pub type Ask<T> = unsafe extern "C" fn(ScriptId, out: *mut T) -> Status;
+/// Writes at most `room` things and returns how many there are.
+pub type List<T> = unsafe extern "C" fn(ScriptId, out: *mut T, room: usize) -> usize;
+
 /// The hook's functions. All but `log` may only be called on the game's main thread, inside a
 /// call into the script.
 #[repr(C)]
@@ -158,6 +175,38 @@ pub struct Api {
     pub folder: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
     /// Registers a command for the console, with a line of help.
     pub register_command: unsafe extern "C" fn(ScriptId, name: Str, help: Str) -> Status,
+    /// Copies the path of the open screen. As `last_error`.
+    pub screen: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// Whether the game is paused.
+    pub is_paused: unsafe extern "C" fn(ScriptId) -> bool,
+    /// Whether the player is in a session that nobody else can join.
+    pub is_alone: unsafe extern "C" fn(ScriptId) -> bool,
+    /// All karts.
+    pub karts: List<Kart>,
+    /// The state of a kart on the track, by its race number.
+    pub kart_state: unsafe extern "C" fn(ScriptId, number: i32, out: *mut KartState) -> Status,
+    /// The session.
+    pub session: Ask<Session>,
+    /// The standings, the leader first.
+    pub standings: List<Standing>,
+    /// The drivers of the event.
+    pub drivers: List<Driver>,
+    /// The laps of a driver, by race number.
+    pub laps: unsafe extern "C" fn(ScriptId, number: i32, out: *mut Lap, room: usize) -> usize,
+    /// The players on the server.
+    pub players: List<Player>,
+    /// The track.
+    pub track: Ask<TrackInfo>,
+    /// The centre line of the track.
+    pub centre_line: List<Segment>,
+    /// The ground below a point.
+    pub ground: unsafe extern "C" fn(ScriptId, below: Vec3, out: *mut Ground) -> Status,
+    /// Where a point is along the track.
+    pub track_position:
+        unsafe extern "C" fn(ScriptId, point: Vec3, out: *mut TrackPosition) -> Status,
+    /// The place in the world of a position along the track.
+    pub track_pose:
+        unsafe extern "C" fn(ScriptId, position: TrackPosition, out: *mut Pose) -> Status,
 }
 
 #[cfg(test)]
