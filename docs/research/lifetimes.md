@@ -115,7 +115,7 @@ A table pointer is `0` while its table is empty.
 
 The rest are fixed arrays. When one is full, the call returns `1`, except for the menu definitions. A failed call may leave its output alone or write `0`, and `0` is a real handle for some, so check the return value.
 
-**Two calls lose a place when they fail** (observed): 360 without a file and with `0` as fourth argument, and 198 with a picture it can't read. They return `1` and give no handle, but the place stays taken until the game closes. For 198 that is one of only ten. After such a 360 the place points to freed memory, so don't pass its number to 362.
+**Two calls lose a place when they fail** (observed): 360 without a file and with `0` as fourth argument, and 198 with a picture it can't read. They return `1` and give no handle, but the place stays taken. For 198 that is one of only ten; 199 with the number of the place + 1 frees it, see [world-drawing.md](world-drawing.md#strips-198203). After such a 360 the place points to freed memory, so don't pass its number to 362.
 
 | Array | Places | Handles from | Address |
 | ----- | ------ | ------------ | ------- |
