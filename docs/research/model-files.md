@@ -143,11 +143,11 @@ Texture flags. The loader adds some by name (`0x2825e0`):
 | ---- | ------- |
 | `0x1` | Alpha is a yes or no at 0.5 (only `RADIATOR_CURTAIN`) |
 | `0x2` | Transparent by its alpha |
-| `0x20` | Mirror: the name contains `MIRROR` |
+| `0x20` | Mirror: the name contains `MIRROR`. Works on an own `.edf` loaded with 81 and placed with 90 (observed). For an upright picture, v has to grow upwards |
 | `0x40` | Can be drawn into (calls 100–111): the name starts with `W_` (`w_plate`, `W_DASH`, `w_name`) |
 | `0x80`, `0x100` | Not compressed and not kept in the cache |
 | `0x200`, `0x400` | No repeat along u, along v |
-| `0x1000` | Live screen: the name contains `SCREEN_LIVE` |
+| `0x1000` | Live screen: the name contains `SCREEN_LIVE`. An own `.edf` with such a texture was not drawn at all; the reason is unknown (observed) |
 
 **Shine** starts with an `int` kind: 0 (nothing follows), 1 or 2 (tyres). For 1 and 2:
 
@@ -279,7 +279,7 @@ Argument types: `i` integer, `p` pointer, `f` `double`. All return 0 when it wor
 | 93 | `0x291870` | `(i model, i hide)` | 1 hides, 0 shows |
 | 94, 95 | `0x2918c0`, `0x291900` | `(i model, i view)` | Never in this view; only in this view. `view` is the viewport's handle + 1 (observed with a second viewport); 0 ends it. The game hides a kart's outside models and shows its cockpit models in one viewport this way (`0x64040`, `0x641a0`) |
 | 96 | `0x291940` | `(i model, f alpha)` | Fades the whole model. No visible effect on a model in the sky pass (observed by one checker) |
-| 97 | `0x297f30` | `(i model)` | Lets it receive shadows as the track does (inferred). The game calls it for the pit stalls. On boxes from 89 it changed nothing visible, and no shadow of the track fell on them with or without it (observed) |
+| 97 | `0x297f30` | `(i model)` | Draws the see-through parts of the model before all other see-through parts, see [below](#drawing-order-97). The game calls it for the pit stalls |
 | 153 | `0x28f740` | `(p out, p path)` | Reads an `.edf` or `.hrc` into memory without showing it. Refuses `.map` |
 | 154 | `0x28f480` | `(p out, p path, p scene)` | The same with a named scene |
 | 155 | `0x28fcf0` | `(i preload)` | Frees it |
@@ -331,7 +331,7 @@ A **bone chain** turns the objects from the first one up through its parents to 
 | -: | -------- | --------- | ------- |
 | 129 | `0x294ef0` | `(i model, p path)` | Adds the clips of a `.anm` |
 | 130 | `0x2952d0` | `(i model, p out number, p name)` | Finds a clip. Unlike in 99 and 120, the model comes first |
-| 131 | `0x295360` | `(i model, i clip, i mode 1..5)` | Switches the clip on. The blending only checks that the mode isn't 0; the marshals use 1 |
+| 131 | `0x295360` | `(i model, i clip, i mode 1..5)` | Switches the clip on. The code only checks that the mode isn't 0 (`0x298000`), so 1 to 5 do the same (read); the marshals use 1 |
 | 132 | `0x2953e0` | `(i model, i clip)` | Switches it off |
 | 133 | `0x295440` | `(i model, i clip, f 0..1)` | Position. The engine doesn't advance it: set it every frame |
 | 134 | `0x2954f0` | `(i model, i clip, f)` | Weight against other clips of the model. Starts at 0, but a single clip shows without it (observed) |
@@ -376,14 +376,14 @@ The first argument is the track model's handle (150 takes any model).
 
 | Id | Function | Arguments | Purpose |
 | -: | -------- | --------- | ------- |
-| 141 | `0x29b7c0` | from the dispatcher only | Creates an overlay of cells on the track |
+| 141 | `0x29b7c0` | `(model, i segments, p segments, f left, f right, i columns, i rows, i rows per block)`, from the dispatcher only | Creates an overlay of cells on the track. A segment has 72 bytes; left and right are the lateral limits of the track; 0 rows per block means all in one. The values come from the calls to the world in `0x176b0` (read) |
 | 142, 143 | `0x29de90`, `0x29e050` | `(i, p cells, p changes)` | Sends the state of the cells for its two layers: 142 the rubber (from engine call 323), 143 the wetness (from 343). `cells` has one byte per cell; `changes` has one byte per block, and only blocks where it isn't 0 are sent. With 0 for `changes`, all are |
-| 144, 145 | `0x29e210`, `0x29e2f0` | the same pattern as 141 and 142 | The marbles beside the line (`effects\marbles`; 145 gets them from engine call 333) |
-| 146, 147 | `0x29e3f0`, `0x29e460` | 147 as 142, but 2 bytes per cell; 146 not followed | The deformation of the ground (147 gets it from engine call 354) |
+| 144, 145 | `0x29e210`, `0x29e2f0` | 144 as 141, plus `p texture folder`; 145 as 142 | The marbles beside the line (`effects\marbles`; 145 gets them from engine call 333) |
+| 146, 147 | `0x29e3f0`, `0x29e460` | 147 as 142, but 2 bytes per cell; 146 `(model, i size, i size, i block size, i block size)` | The deformation of the ground (147 gets it from engine call 354). 146 works once, and only on a track with a height map whose two sizes are the ones given; otherwise it returns 1 (`0x2c2030`, read) |
 | 148 | `0x29f040` | `(i, p path, p folder for *)` | Loads a `.scr` |
 | 149 | `0x29a750` | `(i, f, f)` | Wind for the flags |
 | 150 | `0x29e7a0` | `(i model, i count, p records of 24 bytes)` | Places many small objects such as tyre walls: position, then 3 `float` of rotation (inferred) |
-| 151 | `0x29e920` | `(i, f field of view, p camera matrix, f near, f far, f, f red, f green, f blue)` | Camera and light of the `SCREEN_LIVE` textures (field of view, near and far inferred). The game sends 5, a matrix, 0.1, 1000, 15, 0.5, 0.5, 0.6 every frame (observed) |
+| 151 | `0x29e920` | `(i, f field of view, p camera matrix, f near, f far, f, f red, f green, f blue)` | Camera and light of the `SCREEN_LIVE` textures (field of view, near and far inferred). The `float` after far is stored, but no reader was found (`0x2b3910` uses the four before it). The game sends 5, a matrix, 0.1, 1000, 15, 0.5, 0.5, 0.6 every frame (observed) |
 
 ## Engine calls 376–391
 
@@ -425,7 +425,7 @@ A model has 6,416 bytes:
 | 0 | Path as given to the load call (a shape has its kind, such as `Sphere`) |
 | 268 | 0 for `.edf` and `.hrc`, 1 for `.map` |
 | 256, 260, 264 | For the sky and background pass: rotation in degrees, height, size (the last only for the background) |
-| 272 | Flags: `0x20` sky pass (set by `0x297e10`), `0x40` background pass (set by `0x297ec0`), `0x80` faded, `0x100` hidden, `0x200` has a skin, `0x400` call 97, `0x2000` has vertex clips |
+| 272 | Flags: `0x20` sky pass (set by `0x297e10`), `0x40` background pass (set by `0x297ec0`), `0x80` faded, `0x100` hidden, `0x200` has a skin, `0x400` call 97 (no reader found), `0x2000` has vertex clips |
 | 276, 280 | Handle of the parent model, its object number |
 | 284 | Matrix; the position is at 296, 312 and 328 |
 | 348 | Bounds, 6 `float` |
@@ -458,6 +458,10 @@ An object starts with its name:
 The flags of a texture are at `+100` of its struct, with the values from [Texture](#texture). Setting `0x2` there makes a loaded texture see-through, and the material colours can be changed in place (observed; the recipe that uses both is in [live-conditions.md](live-conditions.md#fading-the-sky)).
 
 With one kart in a test session on the test track, the game had 71 models of its own (observed).
+
+## Drawing order (97)
+
+See-through parts (a texture with the flag `0x2`, or a faded model) are sorted by distance and drawn from far to near. Call 97 sets bit 0 at `+8` of each of the model's 128-byte part records. The comparison of the sort (`0x2ad9b0`) is the only reader found: marked parts come before all unmarked ones, whatever their distance. So anything see-through that isn't marked is drawn over the model, even from behind it. Trees and fences count too: they were drawn over a marked pane in front of them (observed). Two marked panes are not sorted from far to near either: the nearer one was drawn first, so the farther one lay over it (observed). Use 97 for a large pane that must not cover others, and for one at a time; it does nothing for solid models and nothing to shadows.
 
 ## Runtime check
 
@@ -492,13 +496,22 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, the k
 | 111 on a texture without `W_`; 136 on a model without 135 | Both crashed the game |
 | Traces while driving | The game sends 114, 127, 138, 142, 143, 145, 147, 151 and 380–383 all the time, and never 139 or 140 |
 
-Not covered: models in mirrors and in the replay, models with a skin or vertex clips written by hand, texture layers, chain types 2 to 4, and particles beyond the traces.
+Runtime check (2026-12-22, `release14`) of own `.edf` panels, with a fixed camera and two pictures compared pixel by pixel:
+
+| Tried | Observed |
+| ----- | -------- |
+| Red pane, half see-through, 1 m in front of a blue one; then 97 on the red one | Where they overlap, the colour went from 111, 53, 82 to 82, 57, 112: blue now lies over red |
+| Four such pairs side by side, in a second check: 97 on neither, on the red one in front, on the blue one behind, on both | Changed only where the pane in front was marked: with the red one, and with both. In both cases blue then lies over red |
+| Panel with a texture named `MIRROR` | It shows the mirrored surroundings |
+| `0x9770B8` at `1`, then the mirror turned | The mirror keeps its last picture. Back at `0`, 21 % of the panel changed |
+| Kind 2 texture, plain grey, last `int` 0 and 1 | The same picture |
+| Panel with a texture named `SCREEN_LIVE`, before and after 151 on it | Not drawn |
+
+Not covered: models in the mirrors of a kart and in the replay, models with a skin or vertex clips written by hand, texture layers, chain types 2 to 4, and particles beyond the traces.
 
 Statements marked observed that are not in these tables come from the runtime checks of [kart-models.md](kart-models.md), [world-drawing.md](world-drawing.md), [lifetimes.md](lifetimes.md), [live-conditions.md](live-conditions.md) and [live-swaps.md](live-swaps.md).
 
 ## Unknowns
 
-- The last `int` of a kind 2 texture.
-- The difference between the modes 1 to 5 of call 131.
-- The arguments of the track calls 141, 144 and 146 in detail, and the float after near and far in 151.
-- What call 97 changes in the picture, and for which models.
+- The last `int` of a kind 2 texture. It changed nothing on a plain grey texture; shine and bumps were not tried.
+- Why an own model with a `SCREEN_LIVE` texture is not drawn. No stock `.map` or `.edf` has one to compare with.

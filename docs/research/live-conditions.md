@@ -152,7 +152,7 @@ The sky does not react to light, fog, its material colours or engine call 96, an
 
 The tint is multiplied by the ambient light on each colour channel. Correct for it on every change of the ambient light: a fixed orange tint of 3, 1.8, 1.2 looked purple at an ambient light of 0.23, 0.20, 0.23.
 
-For lamps at night, engine calls 184 and 185 ([lights](effects-and-weather.md#lights-180185)) are the candidates (not tried).
+For lamps at night, load an own `.lgh` with engine call 184 and call 73. They light karts, walls and boards, but **not the road and grass of stock tracks** (observed on four), so keep enough ambient light to drive by. See [Lamps at night](effects-and-weather.md#lamps-at-night).
 
 ## Slow motion and pause
 
@@ -274,6 +274,5 @@ Not covered: race events, sessions with others, replays of a session with slow m
 ## Unknowns
 
 - How slow motion with and without lower pitch sounds, and how smooth it looks: needs a person.
-- Whether lamps (184, 185) light the track well enough for driving at night.
 - How a ghost or trainer looks with scaled time. The time a trainer is posed at follows the session clock: over steps of 5 to 6 s it moved on by 0.35, 3.25 and 5.1 s at scale 0, 0.5 and 1 (observed); the picture was not compared.
 - How the crossfade looks while driving, and with skies of different heights.

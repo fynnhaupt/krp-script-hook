@@ -33,7 +33,7 @@ There are three ways, all seen working in the game. The 2D calls are in [ui.md](
 | 86, 87, 89, 81 | Yes: ball, cylinder, box, model |
 | 191–195 | Yes: particles, see [effects-and-weather.md](effects-and-weather.md#particles-and-strips-191203) |
 | 360–368 | No: they hold the racing line as geometry. The arrows on the track are a strip set that the game makes from it. See [An own racing line](#an-own-racing-line) |
-| 97 | No: it sets a flag on an object, to receive shadows. On boxes from call 89 it changed nothing visible, and no shadow fell on them with or without it (observed) |
+| 97 | No, and nothing to do with shadows: it changes the drawing order of see-through parts, see [model-files.md](model-files.md#drawing-order-97) |
 
 ## Strips (198–203)
 
@@ -83,7 +83,7 @@ What that means (all observed):
 - **It shows only from the side its normal points to.** For both sides, add a second segment with the normals turned round.
 - Seen from that side with the start below, the picture is upright: its top is at the end, its left on the left. Width is left to right, length is bottom to top.
 - Texture length 1 with position 0 and length 1 shows the whole picture once, whatever the size of the segment.
-- Colours blend from start to end, alpha included, and multiply the texture. The sun (by the normal), the ambient light and the fog change them, and the shadows of the track fall on them. A white sprite is therefore not pure white.
+- Colours blend from start to end, alpha included, and multiply the texture. The sun (by the normal), the ambient light and the fog change them, and the shadows of the track and of karts fall on them. A white sprite is therefore not pure white.
 - It is drawn after the opaque objects, tested against the depth buffer, and doesn't write to it. So karts and walls hide it, and strips don't hide each other: where they overlap, the later one lies on top. 3D grass is drawn after them, so its blades stick through a strip on the ground.
 - The texture repeats, so a thin line of the opposite edge can show at the border of a picture. Leave its border transparent or in one colour.
 - On the ground, lift it by 0.04 m along the normal, as the game does for the racing line, or it flickers with the ground (inferred).
@@ -267,11 +267,10 @@ Depth: for a ball 7.24 m ahead the buffer held 0.9971314, which the formula turn
 | To the pit and back on track; into the replay | Sets, objects and labels stayed. In the pit all is under the menu's panels |
 | HDR on (`0x9770DC` and 61), in the replay | Sprites, boxes and labels right; OpenGL over everything |
 | Call 97 on a grey slab under the kart, on the test track and across a shadow's edge on `essay`; on a slab at the foot of a post that throws a shadow | No change; no shadow on the slab |
+| White strip of 4 × 4 m on the grass of `essay`, in the sun beside the kart | The sharp shadows of the kart and of a fence fall on it. With `0x9770CC` at `1` they are gone (2.9 % of the picture changed). On the test track the kart threw no sharp shadow at all, neither on the road nor on a strip |
 
 Not covered: mirrors and video screens, rain, more than one monitor, buffers and own shaders in OpenGL.
 
 ## Unknowns
 
 - VR: everything beyond the code. A person with a headset has to look.
-- What call 97 changes in the picture, and for which models.
-- Whether the sharp shadow of a kart falls on strips as those of the track do. Only a soft darkening next to the kart was seen.
