@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Nothing was tried with a second player or a dedicated server.
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md). Nothing was tried with two drivers at once or a dedicated server.
 
 How Kart Racing Pro runs a session. Every session has a game **server** and a game **client**, also a test session with nobody else in it.
 
@@ -26,14 +26,14 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 
 - A test session, a time trial or any other single-player session starts a server through engine call 767 and connects a client to it, all inside the game's own process (read; observed for a test session).
 - The game's own test for "alone" is `0x309a20`: a server runs here (`0x9954A4` is not `0`) and it allows one client (`0x9A22A0` is `1`). The game allows its pause (engine calls 834 and 835) only then. A script should use the same test.
-- The client reaches a server in its own process through memory, not through a socket. The address family at `0xE06E40` is then `21`; it is `23` for a server reached over UDP. A player who hosts a session for others also has `21`, so this value alone does not mean "alone".
+- The client reaches a server in its own process through memory, not through a socket. The address family at `0xE06E40` is then `21`. For a server reached over UDP it is `0` (observed in a joined game); `23` is only the socket type passed to `0x2e61e0`. A player who hosts a session for others also has `21`, so this value alone does not mean "alone".
 
 | Address | Type | Content | In a test session (observed) |
 | ------- | ---- | ------- | ---------------------------- |
 | `0x9954A4` | `int` | server state: `0` none or stopped, `1` starting, or the start failed, `3` running. `2` is compared with, but never set | `3` |
 | `0x9A22A0` | `int` | maximum clients, at most 50 | `1` |
 | `0x9A14D0` | `int` | the server announces itself to the master server | `0` |
-| `0xE06E40` | `int` | address family of the server the client uses | `21` |
+| `0xE06E40` | `int` | address family of the server the client uses: `21` in the own process, `0` over UDP | `21` |
 | `0xE07124` | `int` | client state | `7` |
 | `0x67BA4C` | `int` | session mode, see below | `0` |
 
@@ -53,6 +53,7 @@ The engine's frame calls `0x2fb2b0(ms)`, which runs the master server connection
 
 - The client and the server work in ticks of 30 ms, about 33 per second (observed: 33 to 34).
 - `0xE07010` counts the client's ticks. `0xE0700C` is the network time in ms, `0xE07008` the client's clock.
+- When the server's clock is behind the client's, the client holds `0xE0700C` until the server has caught up. `0xE07014`, the ticks still to do, is negative for that time and counts up to `0`. The kart's pose at the server (`+0x224` of its [entry](#server-events)) is invalid until then (observed, see [two-clients.md](two-clients.md#what-a-client-notices)).
 
 Engine call ids by part:
 
@@ -74,6 +75,8 @@ Engine call ids by part:
 | 7 | in the session | 4 |
 
 State 4 maps to `2` in call 828, but no code was found that sets it. A connection attempt over UDP gives up after 5 s without an answer.
+
+Once connected (state 7), the code read has no time limit for a silent server: the state stayed `7` for 150 s (observed). After a removal (808) or a server stop (771) the state is `1`, the client's tick ends and the kart stands still, but the screen does not change. Call 828 then gives all `0`; the reason for a removal is at `0x1239F24` (observed: `4`). More in [two-clients.md](two-clients.md#what-a-client-notices).
 
 ### Why a connection ends
 
@@ -300,6 +303,15 @@ Arguments follow the id. All return `0` on success unless noted.
 
 Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts it with new settings, 793 reads a kart's state, 791 sends a session message to one client and 790 to all, 811 makes the server [announce itself](#master-server).
 
+Server calls for chat and rights, all used in the running game ([two-clients.md](two-clients.md#commands-for-checks)):
+
+| Id | Engine function | Arguments | Does |
+| -- | --------------- | --------- | ---- |
+| 802 | `0x309c00` | `(text, client id)` | sends chat from the server, to everyone with `-1` |
+| 803 | `0x305ab0` | `(out client id, out private, out text)` | reads the last chat message that reached the server; `1` if there is none |
+| 808 | `0x304170` | `(client id, ban)` | removes a client. Returns `1` for the client in the server's own process |
+| 810 | `0x304190` | `(client id)` | gives a client privilege level 2 |
+
 The login data (843) is 464 bytes: name at `0`, then 32 bytes each for kart (`32`), bodywork (`64`) and paint (`96`); further looks from `132` to `387` in the order of the kart slot; race number at `388`; entity id at `424`; rating values at `448` and `452`; spectator at `456`; name colour at `460`. The license ids at `428` (18 bytes) are cleared by the server before it passes the data on, so other players' ids are not in it.
 
 ## Session messages
@@ -392,13 +404,14 @@ Console commands (game event 47): the chat commands above except `!yes` and `!no
 
 ### Live feed and remote admin
 
-A tool outside the game can follow a server through `[live]`. It is text over UDP, on port 54420 by default, also when `-dedicated` names another server port:
+A tool outside the game can follow a server through `[live]`, and control it through `[remote_admin]`. Both are text over UDP, on ports 54420 and 54430 by default, also when `-dedicated` names another server port.
 
-- The tool sends `CONNECT` with the password and gets `OK`, `WRONGPASSWORD` or `FULL`: only one tool at a time. Then `START` with two numbers (track positions, contacts), and `KEEPALIVE` at least once a minute.
-- The server sends `MSG` packets with a number, which the tool has to confirm with `ACK`, and `DATA` packets without one.
-- Messages: `EVENT`, `ENTRY`, `ENTRYREMOVE`, `SESSION`, `SESSIONENTRY`, `SESSIONSTATUS`, `WEATHER`, `LAP`, `SPLIT`, `SPEED`, `BESTLAP`, `LASTLAP`, `PENALTY`, `DRIVERSTATUS`, `CONTACT`, `TRACKDATA`, `TRACKSEGMENT`, `CHALLENGEDATA`, `END`. Data: `CLASSIFICATION` every 2 s, `TRACKPOSITION` (race number, x, y, z) every second.
+- **Not only on a dedicated server.** Engine calls 813 (live feed) and 817 (remote admin) start them in the local server of a test session too (observed).
+- One tool at a time can connect to each, and it has to send something at least once a minute.
+- The remote admin confirms a command only with `ACK` and its number, without any output (observed). Commands count from 1: number `0` gets an `ACK` too (observed) but is not run.
+- Its `QUIT` ends the whole game, not only the server (observed).
 
-`[remote_admin]` works the same way on port 54430 by default: `CONNECT`, `KEEPALIVE`, and `CMD` with a number and one of `MSG` with a console line, `QUIT` or `DISCONNECT`.
+The protocol, the messages with their fields, and the traps: [live feed](result-exports.md#live-feed) and [remote admin](result-exports.md#remote-admin).
 
 ## Master server
 
@@ -412,7 +425,7 @@ A tool outside the game can follow a server through `[live]`. It is text over UD
 | Port | Used by |
 | ---- | ------- |
 | 54410 | server, unless `-dedicated` names another. A test session's server opens it too |
-| 54420, 54430 | live feed and remote admin of a dedicated server |
+| 54420, 54430 | [live feed and remote admin](#live-feed-and-remote-admin), once started, also in a test session |
 | 54410, or the one given by `-clientport` | client, only when it connects over UDP |
 
 If the port is taken, a test session runs all the same (observed), since its client does not use it.
@@ -448,10 +461,11 @@ A datagram has up to 1,400 bytes and is encrypted. A script should not read or b
 | `0x1F`, `0x20` | data for a client | `0x3001`, `0x3002` | reliable delivery, confirmation |
 
 - Kart data, clock, ping, `0x00`–`0x07`, `0x15`, `0x2C` and `0x2E` are sent once. Everything else goes through the reliable delivery, which sends again after 800 ms.
-- A client that is silent for 100 s is dropped, or 300 s while it loads.
+- A client that is silent for 100 s is dropped (observed), or 300 s while it loads (`0x306060`).
+- Closing the game window of a joined client sends no leave packet, so the server keeps the driver for those 100 s (observed). `0x2fe460` leaves properly: it sends the packet and closes the socket. Engine call 836 (`0x300090`) does this too, then raises event 44 and clears the client.
 - A `max_ping` limit is checked every 20 s. After three warnings the client is banned.
 
-**Packet log.** Setting `0x663B10` to `1` makes the engine record packets, except the kart data `0x28` and `0x29`. `0x663B14` is the number of records and `0x663B20` points to them. A record has 188 bytes: `+0x0` client (`0`), server (`1`), reliable delivery (`2`) or live feed (`5`), `+0x4` received (`0`) or sent (`1`), `+0x8` packet id, `+0xC` name, `+0x70` size. The names from `0x16` to `0x1C` are off by two: they are an older list. The game never clears the log, so it grows as long as it is on. `[debug] netcode` in `global.ini` turns it on and draws a display of the traffic.
+**Packet log.** Setting `0x663B10` to `1` makes the engine record packets, except the kart data `0x28` and `0x29`. `0x663B14` is the number of records and `0x663B20` points to them. A record has 188 bytes: `+0x0` client (`0`), server (`1`), reliable delivery (`2`) or live feed (`5`), `+0x4` received (`0`) or sent (`1`), `+0x8` packet id, `+0xC` name, `+0x70` size, `+0x74` address of the other end (19 bytes: type `1` for IPv6 or `0` for IPv4, the address, then the port, high byte first; observed). The names from `0x16` to `0x1C` are off by two: they are an older list. The game never clears the log, so it grows as long as it is on. `[debug] netcode` in `global.ini` turns it on and draws a display of the traffic.
 
 ## Event settings
 
@@ -517,11 +531,11 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: a second player, a dedicated server (it would announce itself), polls, the other admin commands.
+Not covered: two drivers at once, a dedicated server (it would announce itself), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 
-- How remote karts look at runtime: their slots, the smoothing, and the inferred fields. This needs a second client.
+- How remote karts look at runtime: their slots, the smoothing, and the inferred fields. This needs a second Steam account that owns the game: the server refuses a license that is already connected (event 8, code 2; observed). See [two-clients.md](two-clients.md#one-license-one-driver).
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
 - What the smoothing looks like to a player, and how a script's own drawing at a remote kart's position fits it. Only a person can judge that.

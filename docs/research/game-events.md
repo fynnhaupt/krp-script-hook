@@ -33,7 +33,7 @@ Meanings are read from what the handler does and from the strings it uses. Those
 | 1 | `0x11eed0` | Frame of the game module: runs the current screen's frame function. In the engine's frame (`0x1aac80`) it comes after the UI update and before the UI is drawn |
 | 2 | `0x11f300` | Shutdown: leaves the open screens, writes [usage.ini](profile-and-config.md#usageini) (`0x15110`) |
 | 3 | `0x11f460` | User interface: with argument `0` an event of a UI panel, with `1` a question for the menu keys (see [UI panels](#ui-panels)) |
-| 4 | `0x11f7c0` | Telemetry tick for one vehicle: builds `RunTelemetry`'s data |
+| 4 | `0x11f7c0` | Telemetry tick for one vehicle, every 10 ms of simulated time: builds `RunTelemetry`'s data. Comes only for vehicles in the simulation (`0x37F90` not `0`) whose `0x37F9C` is not `0` (`0x1e8a30`), see [spawning-karts.md](spawning-karts.md#telemetry) |
 | 5 | `0xa8de0` | Server: event start. Fills the event settings, loads the track and its `.rdf` (`0x139f10`) |
 | 6 | `0xac7e0` | Server: before each physics step, moves the karts' collision bodies in world 2 to the poses the clients reported |
 | 7 | `0xad9b0` | Server: tick, every 30 ms. Reads the karts' states, feeds the timing, runs the [race logic](sessions.md#server-and-client) (`0x13ad60`), writes the live feed (`CLASSIFICATION`, `TRACKPOSITION`, `CONTACT`) and the replay |
@@ -50,10 +50,10 @@ Meanings are read from what the handler does and from the strings it uses. Those
 | 18 | `0xb2950` | Server: a kart's static data (its setup part) changed |
 | 19 | `0xb2a30` | Server: a client sent a block of the track surface |
 | 20 | `0xb2b30` | Server: data from a client: tyre wear, or a challenge result (`CHALLENGEDATA`) |
-| 21 | `0xb3d80` | Server: the live feed starts; writes the event, entries, session and laps so far (`EVENT`, `ENTRY`, `BESTLAP`, …) |
+| 21 | `0xb3d80` | Server: the live feed starts; writes the event, entries, session and laps so far (`EVENT`, `ENTRY`, `BESTLAP`, …). Also comes when the feed goes to a file, right after engine call 813 (`0x3065f0`; observed). The messages: [result-exports.md](result-exports.md#messages) |
 | 22 | `0xb5eb0` | Server: a block of the track surface from the server it mirrors (inferred) |
 | 23 | `0xb5de0` | Server: a session message from the server it mirrors (inferred) |
-| 24 | `0x91b20` | Client: sets the local kart's controls, once per frame (see [engine-calls.md](engine-calls.md#where-the-controls-are-set)) |
+| 24 | `0x91b20` | Client: sets the local kart's controls, once per frame (see [engine-calls.md](engine-calls.md#where-the-controls-are-set)). Also comes in the pit, the garage, the replay and the last loading frame, but not while paused (observed, see [frame-order.md](frame-order.md#what-each-screen-does)) |
 | 25 | `0x93290` | Client: tick, every 30 ms of network time, after world 1 has been stepped. Runs the client's side of the session (`0x142040`) and issues `RaceClassification`. While `0x66D150` is set and the player's kart is not on track, it also loads [the setup for the session](setup.md#which-setup-a-session-uses) (`0x85040`) |
 | 26 | `0x8e2b0` | Client: the server has sent everything needed for loading |
 | 27, 28, 36 | `0x8e3c0`, `0x8e410`, `0x8e460` | Client: a client connects (27), has finished loading (28), changes from spectator to driver (36). 27 and 36 load the kart's files |
