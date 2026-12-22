@@ -334,7 +334,7 @@ The server decides everything about the session: state, laps, splits, penalties 
 | 9 | 5 | 452 | session | `RaceSession` |
 | 9 | 6 | 28 | session state | `RaceSessionState` |
 | 9 | 7 | 44 | status change or penalty | `RaceCommunication` |
-| 9 | 8 | | entry removed; only for a driver [without a lap](two-drivers.md#when-the-other-driver-leaves) | `RaceRemoveEntry` |
+| 9 | 8 | | entry removed; only for a driver who is gone and has [no lap stored](two-drivers.md#when-the-other-driver-leaves) | `RaceRemoveEntry` |
 | 9 | 9 | 12 | an entry joins the running session: session, heat, race number | none |
 | 9 | 10 | 608 | grid order | |
 | 10 | | 604 | grid and pit places (inferred) | |

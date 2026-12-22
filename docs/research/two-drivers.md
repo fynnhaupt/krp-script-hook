@@ -13,7 +13,7 @@ What a script sees of another player's kart, and what the other player sees of a
 | Find the other karts | Go through the [kart slots](network.md#karts-of-other-players): in use, and `0x858C` is `1`. The [player list](#player-list-and-slots) gives name and client id |
 | Read where another kart is | Its slot, or `RaceTrackPosition`, which has all karts in both games. No visible [delay](#how-exact-the-shown-pose-is) on one PC |
 | Read another kart's driving | Speed, inputs, engine speed, gear and wheels from its slot. `RaceVehicleData` comes for the own kart only, and [some fields stay `0`](#fields-of-a-remote-kart) |
-| Notice that a driver left | Watch `0x8590` in the slot. **`RaceRemoveEntry` does not come for a driver who has done a lap** ([leaving](#when-the-other-driver-leaves)) |
+| Notice that a driver left | Watch `0x8590` in the slot. **`RaceRemoveEntry` does not come at once for a driver who has done a lap**, only when a new session starts, if at all ([leaving](#when-the-other-driver-leaves)) |
 | Notice a kart-to-kart contact | [Hit records](#contact-between-two-karts) of world 1, in both games |
 | Chat | Engine call 822, public or private, reaches the [other client](#chat) |
 | Change what others see | See the [table](#what-the-other-player-sees) |
@@ -45,7 +45,7 @@ The [fields that are sent](network.md#what-is-sent-about-a-kart) followed the se
 
 - `0x0`–`0x10`, `0x80`–`0x88` and `0xC0`–`0xD4`
 - the wheel loads in newtons
-- `0x139C`, `0x13A4`–`0x13C8`, `0x1424`–`0x1454`, `0x145C`–`0x1490`, and from `0x14C0` on
+- `0x1368`, `0x1394`, `0x139C`, `0x13A4`–`0x13C8`, `0x1424`–`0x1454`, `0x145C`–`0x1490`, and from `0x14C0` on
 
 ## How exact the shown pose is
 
@@ -66,7 +66,7 @@ Both games ran on one PC, so their poses could be compared with one clock.
 
 - Both games draw the other kart with driver, race number and a label "place | name" above it. This is on the `mtrackm` screen; the `mtrack` screen of a test session draws only the own kart.
 - A kart in the pit stands at its stall, without driver and label.
-- A yellow flag shows when a kart ahead stands or drives the wrong way, a white one in the last lap.
+- A yellow flag shows when a kart ahead stands or drives the wrong way, a white one on the way to the line before the last lap ([flags](sessions.md#flags-and-lights)).
 
 ## Plugin callbacks
 
@@ -86,20 +86,34 @@ Both games ran on one PC, so their poses could be compared with one clock.
 
 The guest left a race with `0x2fe460` after he had done two laps. In the host:
 
-- **No callback came**, neither `RaceRemoveEntry` nor another one. The driver stays in `RaceClassification`, marked as in the pit.
+- **No callback came** when he left, neither `RaceRemoveEntry` nor another one. The driver stays in `RaceClassification`, marked as in the pit.
 - His entry in the player list was cleared.
 - His slot stayed in use, with its models. `0x8590`, `0x8594` and `0x8598` became `0`. It was still so 7 s later, and after the host had gone to the pit.
 - The game frees the slot and the models only when the kart is no longer in the replay buffer (read, `0x93290`, `0x154c70`, `0x154d50`).
 
-**When `RaceRemoveEntry` comes** (read, not seen): when a driver leaves or is dropped, the server removes his entry only if he has no lap done, neither in the test session nor in any session of the race event, and is not part of a resumed event (`0x131090`, `0x130e00`, `0x130d70`). Otherwise his results are kept, and nothing is reported.
+**When `RaceRemoveEntry` comes.** The server removes the entry of a driver who is gone only if no lap of his is stored, neither in the test session nor in any session of the race event, and he is not part of a resumed event (`0x130e00`, `0x130d70`; read). It checks this twice:
+
+- **When he leaves or is dropped** (`0x131090`). Without a lap his entry goes at once. With a lap his results are kept, and nothing is reported.
+- **When a session starts or is restarted** (`0x130fb0`, called by `0x132cf0` and `0x1330e0`). The laps of that session are cleared first, so a driver who left with laps can go then.
+
+Observed:
+
+| Case | Result |
+| ---- | ------ |
+| One game alone, its driver leaves without a lap | the server's entry count (`0x574C84`) went from `1` to `0`, and the live feed sent `ENTRYREMOVE` |
+| The same after one lap | the count stayed `1`, no `ENTRYREMOVE` |
+| Then the test session started anew with `0x1330e0` | the count went to `0`, and `ENTRYREMOVE` came |
+| Two drivers: the guest left the race above, tried to join again and was refused; the race then started anew | `RaceRemoveEntry` with his race number came in the host, right after `RaceSession` |
+
+So the callback at the moment of leaving, for a driver without a lap, was seen in the server's data and the feed, but not as a plugin callback in another player's game.
 
 In the game of the driver who left, `RunDeinit` came.
 
 ## Contact between two karts
 
-A kart drove at 9.0 m/s into the back of a standing one. This was repeated four times.
+A kart drove at 9.0 m/s into the back of a standing one. There were five such contacts with collisions unchanged.
 
-- **Each game works out the contact for itself, and here they agreed.** The one that hit fell to about 3.5 m/s, the other got about 6.4 m/s. The positions in the two games differed by up to about 15 cm.
+- **Each game works out the contact for itself, and here they agreed.** The one that hit fell to about 3 m/s, the other got between 6 and 9 m/s. Around the contact the shown positions were up to 20 to 35 cm off.
 - **Both games have a [hit record](physics-worlds.md#hit-records)** in world 1: kind `6` for the own kart, kind `7` for the other. The closing speeds were −9.00 and −9.02 m/s.
 - **Each game writes one contact marker** (type `3`) into its [replay](replays.md), with the own race number, the other's, and a lead-in of 1,110 to 1,140 ms.
 
@@ -142,7 +156,7 @@ So both bits have to be cleared, and in every player's game. With one side only,
 | Damages a part, or breaks off the rear bumper | sees it, in the slot and in the picture |
 | Repaints or hides its own model | nothing |
 | Has a [spawned kart](spawning-karts.md) | nothing: no body, no slot. His kart drove through the place without a hit, while the spawned kart in the first game was pushed 22 m away |
-| Blocks its main thread for 5 s while driving | sees the kart drive on for about 0.9 s, then vanish (`0x85B8` is `0`), and come back about 5.4 s after the start, 79 m further on. The blocked game had made up for the time in one go |
+| Blocks its main thread for 5 s while driving | sees the kart drive on for about 0.8 s, then vanish (`0x85B8` is `0`), and come back about 5.3 s after the block began, 79 m further on. The blocked game had made up for the time in one go |
 
 ### Changing how another player's kart looks
 
@@ -177,7 +191,7 @@ So a free camera has to change 837 to be sent the karts near it first. Two karts
 
 Method: two games from the probe on one PC and the test track, joined over `127.0.0.1` as in [two-clients.md](two-clients.md#repeating-the-setup), but with the host's driver staying in and room for two clients. The two games had the same license, so the host's check for that was switched off in memory for the test. Nothing was announced to the master server: the announce flag and the login state were `0` in every session. Both drivers had a `c_kf1`. The `mtrackm` screen was opened by the probe, also in the test session. Values were read once per frame in both games and matched with the system clock.
 
-Observed: everything above without another mark. The contact was repeated in four runs, the rest was seen once or twice.
+Observed: everything above without another mark. The contact was seen five times, the rest once or twice. A separate check read the recorded data again and ran the three cases with one game under [leaving](#when-the-other-driver-leaves); it did not run two drivers again.
 
 Not covered: a real network with delay and lost packets; more than two karts; a client that is silent until it is dropped, seen by another player; withholding a private message from a third player; swaps of bodywork, helmet or the whole look on a remote kart; a remote kart in the replay; contact at an angle or at higher speed; voting.
 
@@ -185,6 +199,6 @@ Not covered: a real network with delay and lost packets; more than two karts; a 
 
 - How large the error of the shown pose is over a real network, and whether the movement looks smooth there.
 - What the other players see when a client is dropped after 100 s of silence. The check was planned, but not run.
-- `RaceRemoveEntry` at runtime: a driver who leaves before his first lap was not tried.
+- Whether `RaceRemoveEntry` comes in another player's game at the moment a driver without a lap leaves. Only the server's side was seen.
 - The server's order and choice of karts when there are too many for the bandwidth.
 - How a contact feels at the wheel. Only a person can judge that.
