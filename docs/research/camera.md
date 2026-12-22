@@ -15,7 +15,7 @@ All of this runs on the main thread; engine call 868 in a forwarder is a good mo
 | Switch between cockpit and chase camera while driving | Write `0` (cockpit) or `1` (chase) to the `int` at `0x408860`, or call `0x1c230()`, which toggles it like the player's key | observed |
 | Change the cockpit field of view | Write the `float` at `0x66E040`. It works from the next frame | observed |
 | Change the chase camera's field of view | Replace the value of engine call 176; the game uses a fixed 75 | 75 observed |
-| Put the driving camera anywhere | Replace the matrix of 177 and the value of 176 in a forwarder. Set `0x408860` to `1` first, so the game renders the kart for an outside view | replacing 177 and 176 observed, see [engine-calls.md](engine-calls.md#runtime-check-overriding-the-camera); the advice is derived |
+| Put the driving camera anywhere | Replace the matrix of 177 and the value of 176 in a forwarder. Set `0x408860` to `1` first: the cockpit view draws the kart with separate models for the inside (`0x7c8a0`) | replacing 177 and 176 observed, see [engine-calls.md](engine-calls.md#runtime-check-overriding-the-camera); the advice is derived |
 | Show an onboard or trackside camera while driving | Ask engine call 393 for it and use its matrix and field of view in 177 and 176, see [Any camera at any time](#any-camera-at-any-time) | 393's results observed; the combination is derived |
 | Add own onboard cameras | Load an own `cameras.cfg` with engine call 394 | observed |
 | Switch the replay camera | Return `1` from the plugin callback `SpectateCameras`, or write the `int` at `0x56939C` | writing observed; the callback's answer read only |
@@ -39,7 +39,7 @@ A camera that the game computes, `out` below, starts the same everywhere:
 
 ## The driving camera
 
-`0x1c300(slot + 0x85A4, look back, side look, out)` computes the camera once per frame. The callers are the frame functions of the screens `mtrack` (`0x121100`, alone on track) and `mtrackm` (`0x125380`, with other players). `look back` is an `int`, `side look` a `float` from -1 (left) to 1 (right). Besides the fields above, `out + 0x50` is `1` when the cockpit view is chosen, and `out + 0x54` is `1` when the cockpit camera was used.
+`0x1c300(slot + 0x85A4, look back, side look, out)` computes the camera once per frame. While driving, `slot + 0x85A4` holds the kart's 512 struct (`0x28ef0`, see [engine-calls.md](engine-calls.md#the-512-struct)), so a slot offset below minus `0x85A4` is the offset in that struct. The callers are the frame functions of the screens `mtrack` (`0x121100`, alone on track) and `mtrackm` (`0x125380`, with other players). `look back` is an `int`, `side look` a `float` from -1 (left) to 1 (right). Besides the fields above, `out + 0x50` is `1` when the cockpit view is chosen, and `out + 0x54` is `1` when the cockpit camera was used.
 
 Afterwards the caller sends 177 and 176 and keeps copies:
 
@@ -77,7 +77,9 @@ The values lie as `float`s at `0x6F7AA0 + 4 · number`. `0x371c0` refreshes them
 
 - Left and right both above 0.5 also look back.
 - Side look is right minus left. Below 0.1 it is ignored; above, `((value − 0.1) / 0.9)²` of 60°, or of 150° with the setting `full_heading`.
-- Look back turns the cockpit camera to 150°; the chase camera turns fully round.
+- Look back turns the cockpit camera to 150°, to the side it already looks at (right from straight ahead). The chase camera turns fully round and stands in front of the kart.
+
+To try these without the keys, call `0x1c300` with your own values and `out`: the result matched this for look back and side look in both views (observed). The call moves the look yaw and `0x66C884` along.
 
 ### Where the driver looks
 
@@ -89,35 +91,39 @@ Corner anticipation (`0x66E064`):
 - `1`: looks at a point on the centre line ahead. Its distance is `max(min_distance, factor · speed ^ speed_factor)`, and the angle is scaled with `corner_anticipation_scale`.
 - `2`: steering (slot offset `0x85FC`) times `steer_heading_scale`. Steering 0.5 with the default 20 turned the camera 10° right (observed).
 
-With free look, another input replaces this. `free_look_input` picks it:
+The chase camera uses this only when `corner_anticipation` in `[ext_view]` is not `0` either; the kind always comes from `[view]`.
+
+With free look, another input replaces the look yaw. In the chase camera, `free_look` in `[ext_view]` must be on too. `free_look_input` picks the input:
 
 | Value | Input | Engine call |
 | ----- | ----- | ----------- |
 | `0` | mouse, up to 150° yaw and 20° pitch. A button resets it (711) | 705 |
-| `1` | a head tracker, `0x663AA8` | 715 |
-| `2` | a head tracker, `0x663A28`; angles only | 716 |
+| `1` | FreeTrack (`FreeTrackClient64.dll`), `0x663AA8` | 715 |
+| `2` | face tracking with `kinect.dll`, `0x663A28`; angles only | 716 |
 | `3` | two joystick axes, from `freelook_joystick_name`, `_center`, `_range` | — |
-| `4` | a head tracker, `0x663AC0`; limited to ±134° yaw, -93° to 82° pitch, ±75° roll, movement × 0.4 | 717 |
+| `4` | TrackIR (`NPClient64.dll`), `0x663AC0`; limited to ±134° yaw, -93° to 82° pitch, ±75° roll, movement × 0.4 | 717 |
 
-The engine loads three tracker libraries (`0x2f8610`): FreeTrack (`FreeTrackClient64.dll`), TrackIR (`NPClient64.dll`) and `kinect.dll`. Which value belongs to which was not read.
+The engine loads the tracker libraries at the start (`0x2f8610`) and reads them in every input update (`0x2f90a0`).
 
 ### Cockpit camera
 
-The base is the driver's head, a matrix at slot offset `0x98C8`. The camera follows its position and direction, but not its roll. Then come, in the driver's own frame:
+The base is the matrix at slot offset `0x98C8`: the driver's eyes. It is a fixed point of the kart, not the animated head: the kart's matrix, moved by `driver_eyes` from the chassis file (`0x1cb260`, `0x1de480`). On the default kart that is 0.73 m above the kart's origin (observed).
+
+The camera follows its position and direction, but not its roll. It turns about a neck, 0.1 m below and 0.05 m behind the eyes (at rest it was where this puts it, to the millimetre; observed). Then come, in this frame without roll:
 
 | Part | Amount | Limit |
 | ---- | ------ | ----- |
 | Seat pitch | 15° · `pitch` setting; 7.5° down by default (observed) | — |
 | Nod under acceleration and braking | `long` · `pitch_factor` · `pitchmul` | ±4.5° |
-| Shift sideways | `lateral` · `lat_factor` · `shiftmul_lat` | ±0.09 m |
-| Shift up and down | `vertical` · `vert_factor` · `shiftmul_vert` | ±0.09 m |
-| Shift forward and back | `long` · `long_factor` · `shiftmul_long` | ±0.15 m |
+| Shift sideways, towards the inside of the corner | `lateral` · `lat_factor` · `shiftmul_lat` | ±0.09 m |
+| Shift up and down, against the acceleration | `vertical` · `vert_factor` · `shiftmul_vert` | ±0.09 m |
+| Shift forward (braking) and back | `long` · `long_factor` · `shiftmul_long` | ±0.15 m |
 | Lean | 3° · `lateral`, only with the `lean` setting | ±10° |
-| Tilt with the kart | head roll · `tilt` | — |
+| Tilt with the kart | kart roll · `tilt` | — |
 
-`lateral`, `vertical` and `long` are the three `float`s at slot offset `0x9958`: the acceleration at the head in g (inferred). `long` read 0.24 at full throttle and -0.67 under full braking. Under braking the camera nodded about 1° down and moved about 3 cm forward, as the amounts above predict (observed).
+`lateral`, `vertical` and `long` are the three `float`s at slot offset `0x9958`: the kart's acceleration in g along its own right, up and forward axes, without gravity, averaged over the last 50 physics steps, 0.1 s (`0x1d5800`, `0x1d9500`). A right turn gave up to about 2 in `lateral` (observed). `long` read 0.24 at full throttle and -0.67 under full braking. Under braking the camera nodded about 1° down and moved about 3 cm forward, as the amounts above predict (observed).
 
-There is no random shake. All movement comes from these three values and from the head itself, which shakes with the kart. To stop the added movement, write `0` to the four `…mul` settings below.
+There is no random shake. All movement comes from these three values and from the kart itself. To stop the added movement, write `0` to the four `…mul` settings below.
 
 **Tucking.** While the driver tucks, slot offset `0x9908` is `1` and the `float` at `0x990C` runs up to `1`. It blends the camera to 25° down, 0.4 m forward and 0.1 m lower, with no look yaw. When not tucked, `0x990C` keeps falling below zero, so check `0x9908` first (all observed, except the look yaw).
 
@@ -127,13 +133,13 @@ The wind sound plays only with the cockpit camera.
 
 ### Chase camera
 
-It looks along the kart's direction of travel or heading (vector at slot offset `0x994C`), without roll. It starts from the mean of the four wheels' ground contact points, turns by the look yaw, and moves 3.3 m back and 1.1 m up (observed). The field of view is always 75 (observed). It has no head movement and no smoothing of its own.
+It looks along the kart's heading (vector at slot offset `0x994C`), without roll. The heading is the kart's forward axis averaged over the last 80 physics steps, 0.16 s, so the camera follows a turn or spin with a short delay. It is not the direction of travel (both observed while the kart slid). It starts from the mean of the four wheels' ground contact points, turns by the look yaw, and moves 3.3 m back and 1.1 m up (observed). The field of view is always 75 (observed). It has no head movement.
 
 The contact points are 3 `float`s each at slot offsets `0x8700`, `0x87BC`, `0x8878`, `0x8934`; the wheel matrices lie 0x40 bytes before them.
 
 ### Settings
 
-The player's settings, from `profile.ini` (`0x11b3c0`). The camera reads them every frame, so a write works at once (observed for `fov` and `corner_anticipation`, derived for the rest). Restore what you change: the game writes these values to the profile when it saves the settings (`0x10c3e0`).
+The player's settings, from `profile.ini` (`0x11b3c0`). The camera reads them every frame, so a write works at once (observed for `fov` and `corner_anticipation`, derived for the rest). Restore what you change: the settings menu reads these values when it opens (`0x108400`) and saves them to the profile (`0x10c3e0`). The menu doesn't touch the four `…mul` values and `[ext_view]`.
 
 | Address | Type | Key in `[view]` | Default |
 | ------- | ---- | --------------- | ------- |
@@ -154,7 +160,7 @@ The player's settings, from `profile.ini` (`0x11b3c0`). The camera reads them ev
 | `0x66E078` | `int` | `hide_swheel` | 0 |
 | `0x66E07C` | `int` | `hide_driver` | 0 |
 
-For the chase camera, `[ext_view]` has its own `corner_anticipation` (`0x66E084`, default 0) and `free_look` (`0x66E088`, default 1).
+For the chase camera, `[ext_view]` has two more switches: `corner_anticipation` (`0x66E084`, default 0) and `free_look` (`0x66E088`, default 1). Each works only together with the one above.
 
 The factors come from `misc/view.cfg` (`0x1bcb0`), read when the track opens. The file's `corner_anticipation/scale` is not read.
 
@@ -176,7 +182,7 @@ Every kart has a camera set in the engine: its onboard cameras and its pose. The
 
 | Id | Engine function | Arguments | Does |
 | -- | --------------- | --------- | ---- |
-| 392 | `0x168280` | `(.tsc path, centre line and track length …)` | Loads the track's cameras |
+| 392 | `0x168280` | `(.tsc path, number of points, points, closed, track length)` | Loads the track's cameras. The points are the centre line's, 3 `float`s each; `closed` is `1` for a loop; the length is a `double` |
 | 393 | `0x169770` | `(camera, set, out)` | Computes a camera. Returns `1` when it had to fall back |
 | 394 | `0x167580` | `(out set, kart file, helmet file)` | Makes a set from two `cameras.cfg` files; either may be null. Returns `1` when all 50 are taken |
 | 395 | `0x167db0` | `(set)` | Frees a set |
@@ -196,7 +202,7 @@ With `T` groups from the track, `K` kart cameras and `H` helmet cameras, engine 
 
 | Camera | Shows |
 | ------ | ----- |
-| `0` | automatic: the first group whose `surface` fits where the kart is |
+| `0` | automatic: the first group whose `surface` fits where the kart is, or the first group if none fits |
 | `1` … `T` | a group of trackside cameras. Inside it, the game picks one by itself |
 | `T + 1` … `T + K` | the kart's cameras |
 | `T + K + 1` … `T + K + H` | the helmet's cameras |
@@ -217,7 +223,7 @@ For a helmet camera, pose the set yourself, right before 393 (observed):
 3. Send 398 with `slot + 0x85BC` as the kart matrix, that matrix as the helmet matrix, and `slot + 0x8608` as the velocity.
 4. Send 393.
 
-The head matrix at slot offset `0x98C8` doesn't work as the helmet matrix: its axes differ, and the picture is turned round and rolled (observed).
+The eye matrix at slot offset `0x98C8` doesn't work as the helmet matrix: its axes differ, and the picture is turned round and rolled (observed).
 
 Own cameras (observed): write a `cameras.cfg`, load it with 394 from any path, pose the new set with 398 every frame, ask 393 for camera `T + 1`, and free the set with 395. Don't pose the game's own set differently in the middle of a frame unless you need to: the big screens read it too.
 
@@ -263,11 +269,11 @@ One lies in each kart's folder (`karts\<id>\`), one in each helmet's (`driver\he
 | `size/x`, `y`, `z` | kart | Size of the kart, for zoom and visibility |
 | `ref_rot/x`, `y`, `z` | helmet | Rotation between the helmet node and the camera |
 | `cameraN/name` | both | Name in the replay's list |
-| `cameraN/part` | kart | `0` fixed to the kart, `1` to the second matrix of 398, which the game leaves out in every call seen |
+| `cameraN/part` | kart | `0` fixed to the kart, `1` to the second matrix of 398. Any other value: fixed in the world, `position` is a place on the track (observed with `2`). The game never sends a second matrix, so `1` does the same in its own sets (read) |
 | `cameraN/position` | both | Right, up, forward |
 | `cameraN/rotation` | both | Pitch, yaw: `10, 90` looks right and 10° down (observed) |
 | `cameraN/fov` | both | Field of view |
-| `cameraN/gyro` | kart | `1` keeps the horizon level |
+| `cameraN/gyro` | kart | `1` keeps the horizon level (observed) |
 
 No stock file uses `part` or `gyro`.
 
@@ -279,7 +285,7 @@ The trackside cameras: `tracks\<id>\<id>.tsc`, or `tracks\<id>\<layout>\<layout>
 | --- | ------- |
 | `type` | see below |
 | `pos` | Position |
-| `rot` | Type `0`: yaw at rest. Others: pitch and yaw |
+| `rot` | Type `0`: yaw at rest. Types `1` and `2`: yaw, then pitch, the other way round than in `cameras.cfg` (observed). Type `3` doesn't read it |
 | `fov` | Field of view |
 | `pos2`, `center` | Second point and middle, for types `2` and `3` |
 | `limit/enable`, `start`, `end` | Use the camera only while the kart is between these distances along the track, in metres. `start` may be larger than `end`; a negative value counts from the end of the lap |
@@ -287,10 +293,12 @@ The trackside cameras: `tracks\<id>\<id>.tsc`, or `tracks\<id>\<layout>\<layout>
 
 | Type | Camera |
 | ---- | ------ |
-| `0` | Stands still and pans with the kart |
+| `0` | Stands still and pans with the kart. In a track group (`surface` `0`) it aims a little ahead of the kart along the lap while the kart comes closer, and behind it while it drives away: by 0.1 s times the speed towards the camera (read) |
 | `1` | Stands still with a fixed direction |
 | `2` | Slides on the line from `pos` to `pos2`, next to the kart, with a fixed direction |
 | `3` | Slides on the arc round `center` from `pos` to `pos2`, looking outwards |
+
+Types `1` to `3` were checked by changing the test track's camera in memory, `limit` as well (observed). An own `.tsc` can be loaded in the running game: 399, then 392 (observed with one camera of type `1`).
 
 The stock tracks have 111 cameras of type `0`, 24 of type `1`, 3 of type `2` and 1 of type `3`.
 
@@ -304,7 +312,7 @@ In memory the groups lie at the pointer `0x60BF50`, 64 bytes each: name at `+0x0
 
 ## Replay cameras
 
-The `replay` screen (`0xf7390`) picks its camera with the `int` at `0x56939C`. `N` is the number from engine call 396 for the followed kart, kept at `0x5682CC`:
+The `replay` screen (`0xf7390`) also shows an online race live (inferred: while `0x66ECD0` is `1`). It picks its camera with the `int` at `0x56939C`. `N` is the number from engine call 396 for the followed kart, kept at `0x5682CC`:
 
 | `0x56939C` | Camera |
 | ---------- | ------ |
@@ -326,11 +334,12 @@ Writing `0x56939C` switches the camera in the next frame (observed for automatic
 | Pitch | `0x5682D4`: 20, 5–40 | `0x5682E4`: ±40 | `0x56829C`: ±80 |
 | Roll | `0x5682D8` | `0x5682E8` | `0x5682A0` |
 | Field of view | `0x569364`: 60, 40–80 | `0x569390`: 60, 40–80 | `0x56936C`: 60, 3–80 |
-| Speed step, `int` | `0x569388`: 4, 1–6 | `0x5682DC`: 4 | `0x5694E8`: 4, 1–6 |
+| Speed step, `int` | `0x569388`: 4, 1–6 | `0x5682DC`: 4, 1–6 | `0x5694E8`: 4, 1–6 |
 
 - Free roam takes over the pose of the camera before it (observed), so it starts where the picture was. Write its position only after the switch, at the earliest in the next frame.
-- Free roam stays within 10 m of the track's bounds, up to 100 m high and at least 0.1 m above the ground.
-- Its mode is the `int` at `0x569368`: `0` keys, `1` mouse, `2` follows the kart.
+- The limits hold for written values too, except the field of view of free roam: `100` stayed and was shown, while pitch `85` became `80`, and orbit's `100` became `80` (observed).
+- Free roam stays within 10 m of the track's bounds, up to 100 m above their top and at least 0.1 m above the ground.
+- Its mode is the `int` at `0x569368`: `0` keys, `1` mouse, `2` keeps looking at the kart. The free camera's is at `0x568274`: `0` keys, `1` mouse.
 
 ### `SpectateCameras`
 
@@ -338,16 +347,16 @@ The game asks the plugins in every replay frame which camera to show (`0x164e80`
 
 | Argument | Content |
 | -------- | ------- |
-| 1 | number of cameras: `N + 4`, the headset not counted; `2` without a kart (inferred) |
+| 1 | number of cameras: `N + 4`, the headset not counted; `2` without a kart |
 | 2 | their names, one after the other, each ending with a zero byte. The first is `Auto` (observed) |
 | 3 | current camera, as in the table above |
 | 4 | `int` to fill in |
 
-A plugin that returns `1` after filling in argument 4 switches to that camera. The first plugin that returns `1` wins. This is the way without fixed addresses, and it works for replays only. `SpectateVehicles` (950) does the same for the followed kart.
+A plugin that returns `1` after filling in argument 4 switches to that camera (read only). The first plugin that returns `1` wins. The game lowers a number that is too high, but doesn't check for negative ones. This is the way without fixed addresses, and it works for replays only. `SpectateVehicles` (950) does the same for the followed kart.
 
 ### Keys
 
-- Right Alt held: numpad `+` and `-` step through the cameras; numpad `1` automatic, `2` orbit, `3` free, `0` free roam, `4` to `9` cameras 1 to 6. The digits `1` to `4` add tens.
+- Right Alt held: numpad `+` and `-` step through the cameras; numpad `1` automatic, `2` orbit, `3` free, `0` free roam, `4` to `9` cameras 1 to 6. After the digit `1` to `4` (`0` ends it), the numpad digit `d` shows camera `10 · digit + d − 3`.
 - Right Shift held: the same for karts.
 - Numpad `.` changes between mouse and keys. Numpad `/` shows name tags.
 - Moving the camera: the `RPLY_` controls, from A, D, W, S, Q, Z and the arrows by default.
@@ -364,13 +373,14 @@ A plugin that returns `1` after filling in argument 4 switches to that camera. T
 Read only; there was no headset.
 
 - Engine call 63 tells whether VR is on (`0x621B54`). 718 (`0x1ab180`) reads the headset through `Oculus.dll` or `OpenVR.dll`: three angles in radians (yaw, pitch, roll) and three distances. It returns `1` without VR.
-- 65 sets the headset's zero position. 64 and 720 switch between the stereo view and a flat panel (inferred): stereo while driving and for the replay's headset camera, flat for its others.
-- In the cockpit, the game sends the head's pose with engine call 80 (inferred: where the panel with the interface floats).
+- 65 sets the headset's zero position. 64 switches the stereo view on or off (`0x26bb70`). 720 with `1` freezes the pose that 718 returns, `0` lets it go on. The game uses both together: stereo and moving while driving and for the replay's headset camera, flat and frozen for the replay's other cameras and off the track.
+- The game sends a pose 1.4 m in front of the eyes with engine call 80 (inferred: where the panel with the interface floats).
+- The chase camera takes the headset's pose as well, in place of the look.
 - A forwarder that replaces 177 replaces the camera with the head movement already in it. To keep the headset working, add its pose from 718 to your own camera.
 
 ## Runtime check
 
-Runtime check (2026-12-22, `release14`; Steam's `kart.exe` with the [probe](../../crates/probe/src/lib.rs), on the test track, window minimized). One game, alone, about two minutes. The method: write a global or send an engine call, then compare the camera in `0x66C838`, the value of 176, the view at `0x96E980` or the result of 393 with the kart's pose.
+Runtime check (2026-12-22, `release14`; Steam's `kart.exe` with the [probe](../../crates/probe/src/lib.rs), on the test track, window minimized). Two sessions of about two minutes, one game each, alone on track. The method: write a global or send an engine call, then compare the camera in `0x66C838`, the value of 176, the view at `0x96E980` or the result of 393 with the kart's pose.
 
 | Check | Observed |
 | ----- | -------- |
@@ -382,20 +392,23 @@ Runtime check (2026-12-22, `release14`; Steam's `kart.exe` with the [probe](../.
 | Full throttle, then full brake | `0x9960` at 0.24, then -0.67; camera pitch and shift as in the table |
 | 393 while driving | cameras `0`, `1`, `2`, `3`, `7` as in the files; helmet camera right with the `helmet` node's matrix, wrong without |
 | Own `cameras.cfg` | set `1` made, name and field of view read, camera at 2 m up, 3 m back, looking right and 10° down; freed |
+| Standing still, cockpit | camera 0.013 m in front of and 0.007 m below the eye point, as the neck and 7.5° down give |
+| `0x1c300` called with look back `1`, side look `1`, `-1`, `0.55` | cockpit yaw 150°, 60°, -60°, 15°; chase: 3.3 m in front of the kart, looking back, and 60° |
+| A slide with steering 0.7 | `0x994C` followed the kart's forward axis about 0.08 s late, 30° and more away from the direction of travel |
+| Trackside camera changed to type `1`, `2`, `3` | fixed direction; next to the kart on the line; on the arc, looking outwards. Turned away from the kart, 393 returned `1` |
+| `limit` 0 to 1, then 1 to 0 | 393 returned `1`, then `0` |
+| Own `.tsc`, `rot = 30, 10` | camera 30° right, 10° down |
 | Replay | list of 13 with `N = 9`; every camera switched by writing `0x56939C`; free roam and orbit went to the written pose |
 
 While driving, 176, 177, 393 and 398 came once per frame each (about 1,500 frames). In the pit, 177, 393 and 398 came once per frame too (inferred from the totals of the same count).
 
 Opening the replay from the track and going back starts the run again: `RunInit` and `RunStart` came, and the kart stood at the start.
 
-Not covered: how any of it looks, because the window was minimized; other players; the pit and home cameras; the trackside types `1` to `3`; look back and side look.
+Not covered: how any of it looks, because the window was minimized; other players; the pit and home cameras; look back and side look with the real keys.
 
 ## Unknowns
 
 - What the picture looks like with a replaced camera in the cockpit view: which parts of the driver and kart are hidden, and what the visor does. A person has to look.
 - Whether `SpectateCameras` really switches the camera when a plugin answers. The probe doesn't export it.
-- Which head tracker belongs to `free_look_input` `1`, `2` and `4`.
 - VR: everything beyond the code.
 - Whether servers do anything with the camera position in engine call 837.
-- How the panning camera (type `0`) smooths its aim. It uses points on the centre line (`0x169770`), not only the kart.
-- Whether slot offset `0x994C` is the kart's heading or its direction of travel. They were the same in the check.
