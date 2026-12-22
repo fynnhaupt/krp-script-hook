@@ -137,8 +137,9 @@ function Install-Hook([string]$Root) {
         if ((Test-Path $target) -and $target -notin $mine) { throw "$target is not from the probe. Move it away first." }
         New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
         if ($target -notin $mine) { Add-Content $installed $target }
+        if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $files[$target]).Hash) { continue }
         # A running game keeps the hook's file open, but not the scripts'
-        if ($target -eq $hook -and (Test-AnyGame)) { continue }
+        if ($target -eq $hook -and (Test-Path $target) -and (Test-AnyGame)) { throw 'The hook has changed. Stop the other games first.' }
         Copy-Item $files[$target] $target -Force
     }
 }

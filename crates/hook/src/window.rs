@@ -110,7 +110,8 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
     let key = wparam as u16;
     if key == TOGGLE_KEY.get() {
         match message {
-            WM_KEYDOWN => {
+            // F10 comes as a system key
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
                 if lparam & REPEATED == 0 {
                     let open = !OPEN.get();
                     OPEN.set(open);
@@ -118,7 +119,7 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
                 }
                 return true;
             }
-            WM_KEYUP => return true,
+            WM_KEYUP | WM_SYSKEYUP => return true,
             _ => {}
         }
     }
@@ -155,6 +156,8 @@ unsafe fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> 
             true
         }
         WM_KEYUP | WM_DEADCHAR => true,
+        // Would open the window's menu. Other system keys, such as Alt+F4, go on working
+        WM_SYSKEYDOWN | WM_SYSKEYUP => key == VK_F10,
         WM_MOUSEWHEEL => {
             let delta = (wparam >> 16) as i16;
             push(Key::Wheel(isize::from(delta) / WHEEL_DELTA as isize));

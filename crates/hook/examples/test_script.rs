@@ -13,10 +13,21 @@ fn overflow(depth: usize) -> usize {
     overflow(depth + 1) + filler[depth % 64]
 }
 
+/// Overflows inside a call to the hook, unless the hook takes care.
+#[expect(unconditional_recursion, reason = "the test wants the overflow")]
+fn recurse(context: &mut Context) {
+    // Keeps the number of levels, and so of lines in the log, small
+    std::hint::black_box([0_u8; 4096]);
+    context.log().info("deeper");
+    let _ = context.register_command("deeper", "");
+    recurse(context);
+    std::hint::black_box(context);
+}
+
 impl Script for TestScript {
     fn load(context: &mut Context) -> Result<Self> {
         let name = context.name();
-        for command in ["say", "frames", "panic", "fault", "overflow"] {
+        for command in ["say", "frames", "panic", "fault", "overflow", "recurse"] {
             context.register_command(&format!("{name}-{command}"), "For the tests")?;
         }
         if let Err(error) = context.register_command("shared", "The first script gets it") {
@@ -38,6 +49,7 @@ impl Script for TestScript {
             // SAFETY: none; the test wants the fault.
             Some("fault") => unsafe { std::hint::black_box(8 as *mut u8).write_volatile(1) },
             Some("overflow") => log.info(overflow(0).to_string()),
+            Some("recurse") => recurse(context),
             _ => log.info("shared was called"),
         }
     }

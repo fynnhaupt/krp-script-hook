@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use krp_script_hook_sdk::abi::{Level, ScriptId};
 
-const KEPT_LINES: usize = 2000;
+pub const KEPT_LINES: usize = 2000;
 /// The name that the hook's own lines carry.
 pub const HOOK: &str = "hook";
 

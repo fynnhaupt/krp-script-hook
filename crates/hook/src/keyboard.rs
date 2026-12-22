@@ -10,6 +10,8 @@ use crate::game;
 
 /// Not `0` while a text field has the focus.
 const TEXT_FOCUS: usize = 0x663610;
+/// Not `0` either, but unlike what the game writes, so its changes can be told apart.
+const OWN_FOCUS: i32 = 2;
 /// DirectInput's buffer, which the game's controls read.
 const RAW_KEYS: usize = 0x979528;
 /// The tables of keys that are down, were down, went down and went up.
@@ -30,9 +32,7 @@ pub unsafe fn block(on: bool) {
         match (WANTED.get(), on) {
             (None, true) => {
                 WANTED.set(Some(game::read(TEXT_FOCUS)));
-                game::write(RAW_KEYS, [0_u8; 256]);
-                game::write(KEY_TABLES, [0_u8; 4 * 256]);
-                game::write(TEXT_FOCUS, 1);
+                take();
             }
             (Some(wanted), false) => {
                 game::write(TEXT_FOCUS, wanted);
@@ -43,17 +43,31 @@ pub unsafe fn block(on: bool) {
     }
 }
 
-/// Holds the block when the game changes the switch, such as after a click into a text field.
-/// For every frame.
+/// Lets go of all keys and takes the switch.
+///
+/// # Safety
+/// As for [`block`].
+unsafe fn take() {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        game::write(RAW_KEYS, [0_u8; 256]);
+        game::write(KEY_TABLES, [0_u8; 4 * 256]);
+        game::write(TEXT_FOCUS, OWN_FOCUS);
+    }
+}
+
+/// Holds the block when the game changes the switch, because the player clicked into a text field
+/// or out of one. For every frame.
 ///
 /// # Safety
 /// As for [`block`].
 pub unsafe fn update() {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        if WANTED.get().is_some() && game::read::<i32>(TEXT_FOCUS) == 0 {
-            WANTED.set(Some(0));
-            game::write(TEXT_FOCUS, 1);
+        let focus = game::read(TEXT_FOCUS);
+        if WANTED.get().is_some() && focus != OWN_FOCUS {
+            WANTED.set(Some(focus));
+            take();
         }
     }
 }

@@ -221,6 +221,7 @@ pub unsafe extern "C" fn Startup(user_data_folder: *const c_char) -> c_int {
     // SAFETY: the game passes a C string.
     let user_data_folder = unsafe { CStr::from_ptr(user_data_folder) };
     let user_data_folder = ansi::decode(user_data_folder.to_bytes());
+    game::stay_loaded();
     let mut result = UNLOAD;
     protect("the start", || match start(Path::new(&user_data_folder)) {
         Ok(()) => result = NO_ERROR,

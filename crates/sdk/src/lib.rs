@@ -37,7 +37,8 @@
 //! # Crashes
 //!
 //! If a script panics or accesses memory it must not, the hook switches it off and removes what it
-//! registered, and the game goes on. That needs the default `panic = "unwind"`.
+//! registered, and the game goes on. That needs the default `panic = "unwind"`, and it covers only what
+//! the hook calls: a bad memory access in a thread of your own still ends the game.
 
 #![warn(missing_docs)]
 

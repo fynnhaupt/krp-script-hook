@@ -13,10 +13,10 @@ A script hook for [Kart Racing Pro](https://www.kartracing-pro.com): it loads in
 ## Install
 
 1. Download `krp_script_hook.dlo` from the [releases](https://github.com/fynnhaupt/krp-script-hook/releases) and put it into the `plugins` folder of Kart Racing Pro.
-2. Put each script into a folder of its own: `scripts\<name>\<name>.dll` in the game's folder. Only use scripts you trust: a script can do anything a program can.
+2. Put each script into a folder of its own, named with one word: `scripts\<name>\<name>.dll` in the game's folder. Only use scripts you trust: a script can do anything a program can.
 3. Start the game. **F8** opens the console. `help` lists its commands; `start`, `stop` and `restart` control the scripts.
 
-The log and the settings, such as the console's key, are in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook`. The hook works with version `release14` of the game. With any other it loads nothing and says so on the screen.
+The log and the settings, such as the console's key, are in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
 
 ## Write a script
 

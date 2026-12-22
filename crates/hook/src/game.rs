@@ -111,25 +111,32 @@ impl Replaced {
         (Self { place, own }, before)
     }
 
-    /// Puts the pointer back. If somebody else has replaced it since, their function still calls
-    /// the hook's, so the hook's DLL has to stay.
+    /// Puts the pointer back, unless somebody else has replaced it since: their function still
+    /// calls the hook's.
     ///
     /// # Safety
     /// Must run on the main thread.
     unsafe fn restore(self, before: usize) {
-        // SAFETY: `new` got a valid place. The address belongs to this DLL.
+        // SAFETY: `new` got a valid place.
         unsafe {
             if self.place.read() == self.own {
                 write_pointer(self.place, before);
-            } else {
-                let mut module = std::ptr::null_mut();
-                GetModuleHandleExW(
-                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                    self.own as *const u16,
-                    &mut module,
-                );
             }
         }
+    }
+}
+
+/// Keeps the hook's DLL in memory until the game has closed. Other plugins may still call its
+/// functions, and so may threads that a script left behind.
+pub fn stay_loaded() {
+    let mut module = std::ptr::null_mut();
+    // SAFETY: the address belongs to this DLL.
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+            stay_loaded as *const () as *const u16,
+            &mut module,
+        );
     }
 }
 
@@ -150,7 +157,7 @@ type SwapBuffers = unsafe extern "system" fn(HDC) -> c_int;
 
 static SWAP_BEFORE: AtomicUsize = AtomicUsize::new(0);
 /// What the engine dispatcher pointer held; the trampoline goes on there.
-static DISPATCHER_BEFORE: AtomicUsize = AtomicUsize::new(0);
+static ENGINE_BEFORE: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static SWAP: Cell<Option<Replaced>> = const { Cell::new(None) };
@@ -195,7 +202,7 @@ pub unsafe fn hook_engine_calls(on_engine_call: fn(&mut EngineCall) -> bool) {
     let place = (base() + DISPATCHER_POINTER) as *mut usize;
     // SAFETY: guaranteed by the caller. Another plugin may have replaced the pointer already.
     let before = unsafe { place.read() };
-    DISPATCHER_BEFORE.store(before, Relaxed);
+    ENGINE_BEFORE.store(before, Relaxed);
     ON_ENGINE_CALL.set(on_engine_call);
     // SAFETY: as above.
     let (replaced, _) = unsafe { Replaced::new(place, krp_engine_call as *const () as usize) };
@@ -215,7 +222,7 @@ pub unsafe fn unhook() {
             swap.restore(SWAP_BEFORE.load(Relaxed));
         }
         if let Some(dispatch) = DISPATCH.take() {
-            dispatch.restore(DISPATCHER_BEFORE.load(Relaxed));
+            dispatch.restore(ENGINE_BEFORE.load(Relaxed));
         }
     }
 }
@@ -284,7 +291,7 @@ global_asm!(
     "ret",
     ".seh_endproc",
     on_engine_call = sym on_engine_call,
-    before = sym DISPATCHER_BEFORE,
+    before = sym ENGINE_BEFORE,
 );
 
 unsafe extern "C" fn on_engine_call(call: *mut EngineCall) -> bool {

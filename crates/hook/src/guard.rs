@@ -7,6 +7,7 @@ use std::fmt;
 
 use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_STACK_OVERFLOW};
 use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_RECORD, RtlUnwindEx};
+use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 
 /// What ended a guarded call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +69,7 @@ const UNWINDING: u32 = 0x66;
 const FAULT_OFFSET: usize = 0x20;
 
 #[repr(C)]
-struct Dispatcher {
+struct DispatcherContext {
     control_pc: u64,
     image_base: u64,
     function_entry: *mut c_void,
@@ -86,7 +87,7 @@ unsafe extern "system" fn handler(
     record: *mut EXCEPTION_RECORD,
     frame: *mut c_void,
     context: *mut CONTEXT,
-    dispatcher: *mut Dispatcher,
+    dispatcher: *mut DispatcherContext,
 ) -> i32 {
     // SAFETY: Windows passes valid pointers, and the frame is that of `krp_guarded_call`.
     unsafe {
@@ -149,6 +150,18 @@ pub fn call<R>(run: impl FnOnce() -> R) -> Result<R, Fault> {
         Some(result) if !failed => Ok(result),
         _ => Err(fault),
     }
+}
+
+/// Whether enough of the stack is left for a function of the hook. A script that calls itself
+/// without end could otherwise overflow it while the hook holds a lock, which nothing would open
+/// again.
+pub fn has_stack() -> bool {
+    const NEEDED: usize = 0x1_0000;
+    let (mut low, mut high) = (0, 0);
+    // SAFETY: always safe to call.
+    unsafe { GetCurrentThreadStackLimits(&mut low, &mut high) };
+    let here = (&raw const low) as usize;
+    here - low > NEEDED
 }
 
 #[cfg(test)]

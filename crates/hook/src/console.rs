@@ -2,9 +2,8 @@
 
 use std::collections::VecDeque;
 
-use crate::log::Line;
+use crate::log::{KEPT_LINES, Line};
 
-const KEPT_LINES: usize = 2000;
 const KEPT_HISTORY: usize = 100;
 /// Lines per notch of the mouse wheel.
 const WHEEL_LINES: isize = 3;
@@ -30,7 +29,6 @@ pub enum Key {
 
 #[derive(Default)]
 pub struct Console {
-    pub open: bool,
     lines: VecDeque<Line>,
     input: Vec<char>,
     cursor: usize,

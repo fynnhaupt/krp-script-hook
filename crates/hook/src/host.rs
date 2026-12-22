@@ -78,7 +78,8 @@ pub fn init(scripts_folder: &Path, copies_folder: &Path) {
     });
 }
 
-/// The names of the scripts in the scripts folder.
+/// The names of the scripts in the scripts folder. A name is one word, as the console's commands
+/// take it.
 pub fn installed() -> Vec<String> {
     let folder = with(|host| host.scripts_folder.clone());
     let Ok(entries) = fs::read_dir(&folder) else {
@@ -87,10 +88,14 @@ pub fn installed() -> Vec<String> {
     let mut names: Vec<_> = entries
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| dll(&folder, name).is_file())
+        .filter(|name| is_word(name) && dll(&folder, name).is_file())
         .collect();
     names.sort_unstable();
     names
+}
+
+fn is_word(name: &str) -> bool {
+    !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || c == '"')
 }
 
 fn dll(scripts_folder: &Path, name: &str) -> PathBuf {
@@ -126,6 +131,11 @@ pub fn start_all() {
 
 /// Starts a script from the scripts folder.
 pub fn start(name: &str) -> Result<(), String> {
+    if !is_word(name) {
+        return Err(format!(
+            "{name:?} can't be a script: its name must be one word"
+        ));
+    }
     // Also turns a name in another case into that of the folder
     let Some(name) = installed()
         .into_iter()
@@ -456,6 +466,9 @@ pub fn completions(line: &str) -> Vec<String> {
 /// Runs a function of the interface for a script. A panic must not leave it: it would end the
 /// game.
 fn answer(id: ScriptId, run: impl FnOnce(&mut Host) -> Result<(), (Status, String)>) -> Status {
+    if !guard::has_stack() {
+        return abi::FAILED;
+    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         with(|host| {
             let (status, error) = match run(host) {
@@ -481,6 +494,9 @@ unsafe fn copy(
     size: usize,
     text: impl FnOnce(&Script) -> String,
 ) -> usize {
+    if !guard::has_stack() {
+        return 0;
+    }
     let text = with(|host| host.scripts.get(&id).map(text)).unwrap_or_default();
     // SAFETY: guaranteed by the caller.
     unsafe {
@@ -490,6 +506,9 @@ unsafe fn copy(
 }
 
 unsafe extern "C" fn api_log(id: ScriptId, level: u32, text: Str) {
+    if !guard::has_stack() {
+        return;
+    }
     let level = match level {
         0 => Level::Info,
         1 => Level::Warning,
@@ -523,7 +542,7 @@ unsafe extern "C" fn api_register_command(id: ScriptId, name: Str, help: Str) ->
     // SAFETY: the script passes valid texts.
     let (name, help) = unsafe { (name.read().to_ascii_lowercase(), help.read()) };
     answer(id, |host| {
-        if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '"') {
+        if !is_word(&name) {
             return Err((abi::FAILED, format!("{name:?} is not one word")));
         }
         if COMMANDS.iter().any(|(command, _)| *command == name) {

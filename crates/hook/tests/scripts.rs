@@ -102,6 +102,19 @@ fn a_crash_switches_off_only_that_script() {
 }
 
 #[test]
+fn an_overflow_in_a_call_to_the_hook_leaves_it_usable() {
+    let game = Game::new("recurse");
+    game.install("deep", &built("test_script"));
+    game.install("sturdy", &built("test_script"));
+    host::start_all();
+    host::run("deep-recurse");
+    assert!(hook_logged("deep is switched off after stack overflow"));
+    assert_eq!(host::running(), ["sturdy"]);
+    host::run("sturdy-say on");
+    assert_eq!(logged("sturdy").last().unwrap(), "on");
+}
+
+#[test]
 fn a_crashed_script_can_be_started_again() {
     let game = Game::new("again");
     game.install("phoenix", &built("test_script"));
@@ -164,6 +177,7 @@ fn says_what_is_wrong() {
             .unwrap_err()
             .contains("can't be loaded")
     );
+    assert!(host::start("two words").unwrap_err().contains("one word"));
     assert!(host::stop("ancient").unwrap_err().contains("not running"));
 }
 

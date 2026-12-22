@@ -97,9 +97,6 @@ pub struct Descriptor {
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
-// SAFETY: it only holds plain values and function pointers.
-unsafe impl Sync for Descriptor {}
-
 /// The kinds of calls into a script. A script returns [`OK`] for kinds it doesn't know.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
