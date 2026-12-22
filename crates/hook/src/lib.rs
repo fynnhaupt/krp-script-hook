@@ -1,16 +1,12 @@
 //! The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts.
 
-mod ansi;
 mod camera;
 mod chat;
 pub mod events;
 mod fonts;
-mod game;
-pub mod guard;
 pub mod host;
 mod input;
 mod karts;
-pub mod log;
 mod looks;
 mod objects;
 mod overlay;
@@ -22,6 +18,7 @@ mod screen;
 mod setup;
 mod sounds;
 mod state;
+mod swap;
 mod time;
 mod vehicle;
 mod wave;
@@ -31,7 +28,6 @@ mod window;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int};
 use std::fs;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -40,7 +36,10 @@ use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use game::EngineCall;
+use krp_script_hook_host::{ansi, game, protect};
 use paint::Painter;
+
+pub use krp_script_hook_host::log;
 
 /// Comes once per frame on every screen, before the screen's own function.
 const FRAME: u32 = 868;
@@ -66,18 +65,6 @@ thread_local! {
     /// Whether the engine has just drawn the world, and nothing else since.
     static IS_WORLD_DRAWN: Cell<bool> = const { Cell::new(false) };
     static NOTICE: RefCell<Option<Notice>> = const { RefCell::new(None) };
-}
-
-/// Runs a part of the hook. A panic must not get into the game, which it would end.
-fn protect(part: &str, run: impl FnOnce()) {
-    if let Err(panic) = catch_unwind(AssertUnwindSafe(run)) {
-        let text = panic
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| panic.downcast_ref::<&str>().copied())
-            .unwrap_or("unknown");
-        log::error(format!("{part} failed, this is a bug in the hook: {text}"));
-    }
 }
 
 fn on_engine_call(call: &mut EngineCall) -> bool {
@@ -205,7 +192,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
             until: None,
         }));
         // SAFETY: the game calls `Startup` on its main thread.
-        unsafe { game::hook_swap(on_swap_with_notice) };
+        unsafe { swap::hook(on_swap_with_notice) };
         return Ok(());
     }
 
@@ -217,7 +204,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
     // SAFETY: the game calls `Startup` on its main thread, and its version is known.
     unsafe {
         game::hook_engine_calls(on_engine_call);
-        if !game::hook_swap(on_swap) {
+        if !swap::hook(on_swap) {
             log::error(
                 "nothing can be drawn over the picture: the game doesn't import SwapBuffers",
             );
@@ -261,7 +248,10 @@ pub unsafe extern "C" fn Startup(user_data_folder: *const c_char) -> c_int {
     });
     if result == UNLOAD {
         // SAFETY: the game calls `Startup` on its main thread.
-        unsafe { game::unhook() };
+        unsafe {
+            game::unhook();
+            swap::unhook();
+        }
     }
     result
 }
@@ -274,6 +264,7 @@ pub extern "C" fn Shutdown() {
         unsafe {
             window::unhook();
             game::unhook();
+            swap::unhook();
         }
         log::info("closed");
     });

@@ -1,0 +1,22 @@
+//! What the hook for players and the server hook share: loading and calling scripts, and the way
+//! into the game.
+
+pub mod ansi;
+pub mod game;
+pub mod guard;
+pub mod log;
+pub mod scripts;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// Runs a part of a hook. A panic must not get into the game, which it would end.
+pub fn protect(part: &str, run: impl FnOnce()) {
+    if let Err(panic) = catch_unwind(AssertUnwindSafe(run)) {
+        let text = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("unknown");
+        log::error(format!("{part} failed, this is a bug in the hook: {text}"));
+    }
+}

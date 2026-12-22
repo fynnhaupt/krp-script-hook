@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use windows_sys::Win32::Graphics::Gdi::HDC;
 use windows_sys::Win32::System::Diagnostics::Debug::{
     IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_NT_HEADERS64,
 };
@@ -46,9 +45,15 @@ fn headers() -> &'static IMAGE_NT_HEADERS64 {
     }
 }
 
+/// Whether the header is that of the version whose addresses the hook knows. Works before the game
+/// has run and its code is readable.
+pub fn has_known_header() -> bool {
+    headers().FileHeader.TimeDateStamp == TIME_STAMP
+}
+
 /// Whether this is the version whose addresses the hook knows.
 pub fn is_known() -> bool {
-    if headers().FileHeader.TimeDateStamp != TIME_STAMP {
+    if !has_known_header() {
         return false;
     }
     // SAFETY: the time stamp fits, so the function is there. It returns a static string.
@@ -61,7 +66,7 @@ pub fn is_known() -> bool {
 }
 
 /// The place where `kart.exe` keeps the address of a function it imports.
-fn import(library: &str, function: &str) -> Option<*mut usize> {
+pub fn import(library: &str, function: &str) -> Option<*mut usize> {
     let base = base();
     let table = headers().OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
     let mut descriptor = (base + table.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
@@ -94,7 +99,7 @@ fn import(library: &str, function: &str) -> Option<*mut usize> {
 }
 
 /// A pointer of the game's that the hook replaced with a function of its own.
-struct Replaced {
+pub struct Replaced {
     place: *mut usize,
     own: usize,
 }
@@ -104,7 +109,7 @@ impl Replaced {
     ///
     /// # Safety
     /// Must run on the main thread. `place` must hold a function that fits `own`.
-    unsafe fn new(place: *mut usize, own: usize) -> (Self, usize) {
+    pub unsafe fn new(place: *mut usize, own: usize) -> (Self, usize) {
         // SAFETY: guaranteed by the caller.
         let before = unsafe { place.read() };
         // SAFETY: as above.
@@ -117,7 +122,7 @@ impl Replaced {
     ///
     /// # Safety
     /// Must run on the main thread.
-    unsafe fn restore(self, before: usize) {
+    pub unsafe fn restore(self, before: usize) {
         // SAFETY: `new` got a valid place.
         unsafe {
             if self.place.read() == self.own {
@@ -154,44 +159,12 @@ unsafe fn write_pointer(place: *mut usize, value: usize) {
     }
 }
 
-type SwapBuffers = unsafe extern "system" fn(HDC) -> c_int;
-
-static SWAP_BEFORE: AtomicUsize = AtomicUsize::new(0);
 /// What the engine dispatcher pointer held; the trampoline goes on there.
 static ENGINE_BEFORE: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
-    static SWAP: Cell<Option<Replaced>> = const { Cell::new(None) };
     static DISPATCH: Cell<Option<Replaced>> = const { Cell::new(None) };
-    static ON_SWAP: Cell<fn(HDC)> = const { Cell::new(|_| {}) };
     static ON_ENGINE_CALL: Cell<fn(&mut EngineCall) -> bool> = const { Cell::new(|_| false) };
-}
-
-/// Calls a function before the finished picture is shown. Finds its place by name, so it works
-/// with every version of the game.
-///
-/// # Safety
-/// Must run on the main thread of the game.
-pub unsafe fn hook_swap(on_swap: fn(HDC)) -> bool {
-    let Some(place) = import("GDI32.dll", "SwapBuffers") else {
-        return false;
-    };
-    ON_SWAP.set(on_swap);
-    // SAFETY: the place holds `SwapBuffers`, which `swap` stands in for.
-    let (replaced, before) = unsafe { Replaced::new(place, swap as *const () as usize) };
-    SWAP_BEFORE.store(before, Relaxed);
-    SWAP.set(Some(replaced));
-    true
-}
-
-unsafe extern "system" fn swap(dc: HDC) -> c_int {
-    ON_SWAP.get()(dc);
-    // SAFETY: `hook_swap` stored what was there before. Nothing can call this earlier, as the
-    // game's main thread, which is the one that swaps, is in `hook_swap` until then.
-    unsafe {
-        let before: SwapBuffers = std::mem::transmute(SWAP_BEFORE.load(Relaxed));
-        before(dc)
-    }
 }
 
 /// Shows every engine call to a function, which may change its arguments or answer it: then it
@@ -226,18 +199,14 @@ pub unsafe fn engine() -> unsafe extern "C" fn(c_int, ...) -> c_int {
     unsafe { std::mem::transmute(base() + ENGINE_DISPATCHER) }
 }
 
-/// Takes all hooks out.
+/// Takes the hook of the engine calls out.
 ///
 /// # Safety
 /// Must run on the main thread of the game.
 pub unsafe fn unhook() {
-    ON_SWAP.set(|_| {});
     ON_ENGINE_CALL.set(|_| false);
     // SAFETY: guaranteed by the caller.
     unsafe {
-        if let Some(swap) = SWAP.take() {
-            swap.restore(SWAP_BEFORE.load(Relaxed));
-        }
         if let Some(dispatch) = DISPATCH.take() {
             dispatch.restore(ENGINE_BEFORE.load(Relaxed));
         }

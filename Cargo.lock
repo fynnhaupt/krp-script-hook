@@ -87,6 +87,15 @@ name = "krp-script-hook"
 version = "0.1.0"
 dependencies = [
  "image",
+ "krp-script-hook-host",
+ "krp-script-hook-sdk",
+ "windows-sys",
+]
+
+[[package]]
+name = "krp-script-hook-host"
+version = "0.0.0"
+dependencies = [
  "krp-script-hook-sdk",
  "windows-sys",
 ]
