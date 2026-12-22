@@ -82,7 +82,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
-**Not tried:** a hook on a [dedicated server](dedicated-server.md#plugins-and-hooks). The game loads no plugins there, so it would have to get in another way.
+**On a [dedicated server](dedicated-server.md#a-hook-through-a-launcher)** the game loads no plugins, but a hook that a launcher loads works (observed).
 
 ## All files
 
