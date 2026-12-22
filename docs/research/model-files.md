@@ -20,9 +20,9 @@ The engine draws every loaded model in every frame until it is freed; nothing ha
 
 - The path may be absolute, so a script can ship its own `.edf` (observed). A relative path is first looked up in the archives (`misc\objs\cone.edf`, observed).
 - The files are simple enough to write: an `.edf`, `.hrc`, `.anm` and `.pnt` written from the layouts below were loaded and drawn correctly (observed).
-- Models outlive a trip to the pit and back on track (observed). A script frees its own; handles are used again after 92 (observed), so an old handle may name somebody else's model.
+- Models outlive a trip to the pit and back on track (observed). A script frees its own; handles are used again after 92 (observed), so an old handle may name somebody else's model. The game never frees a script's models, not even when the session ends (observed; see [lifetimes.md](lifetimes.md)).
 - Simple shapes need no file: sphere (86), cylinder (87), box (89).
-- A model can hang on a part of another model (83), move with an animation (129–136), be faded (96), hidden (93) or have its textures repainted (100–111, 158).
+- A model can hang on a part of another model (83), move with an animation (129–136; example: [a standing driver](kart-models.md#a-standing-driver)), be faded (96), hidden (93) or have its textures repainted (100–111, 158).
 
 Pass the numbers marked `f` as `double`: that is what the engine dispatcher expects.
 
@@ -165,7 +165,7 @@ The maps are textures without flags. The reflection and highlight maps have an e
 - A texture is loaded only if a material's first texture number names it. The loader renumbers just the first material it finds for a texture, and only by the first scene. When writing an `.edf`, use every texture in the first scene, and in exactly one material each; the shipped files never make this matter.
 - Two textures with the same name, size and keys share one copy, also between models, unless they are mirrors, live screens or `W_` textures.
 - The graphics settings can halve large textures (`0x283660`).
-- With the texture setting `0x9770A0` at 4, and if the graphics card can, textures are compressed to DXT, and the result is kept in the user's `cache\` folder (magic `CFL\0`, writer `0x2b8f30`).
+- With the texture setting `0x9770A0` at 4, and if the graphics card can, textures are compressed to DXT, and the result is kept in the user's `cache\textures\` folder, one file for each path (magic `CFL\0`, writer `0x2b8f30`). The index is the file `main` there (reader `0x2b8860`, writer `0x2b8a70`): `CCH\0`, `int` 256, `int` count, then 269 bytes per entry: path in 260, name of the cache file in 9.
 
 ## `.hrc`: levels of detail
 
@@ -201,6 +201,12 @@ For each view, `0x2ac5e0` computes `measure = tan(field of view / 2) × distance
 `PNT\0`, `name[100]` (shown in the menu), and a list of textures: `name[100]`, `int` width, `int` height, 16-byte key, pixel block.
 
 A paint replaces the pixels of every texture with the same name, whatever its size there. If the texture has extra frames, the paint must have `name#2`, `name#3` … for each of them in the same size, or the texture stays as it is. A paint argument may name up to 10 files, separated by `|`.
+
+- The rows of a picture go from bottom to top (observed). `.edf` pixels go through the same function (`0x2b95e0`), so the same holds there (inferred).
+- **New pixels need a new key.** The engine takes a texture that is already loaded if name, size and key are the same (`0x2825e0`), and doesn't look at the pixels (observed).
+- Textures that the paint lacks keep what they show, so an empty paint restores nothing (observed).
+
+How to repaint a loaded kart, and how to restore it: [live-swaps.md](live-swaps.md#repainting-with-158).
 
 ## Pictures and fonts
 
@@ -269,11 +275,11 @@ Argument types: `i` integer, `p` pointer, `f` `double`. All return 0 when it wor
 | 89 | `0x294110` | `(p out, f x, f y, f z, i colour, p matrix)` | Box of these sizes around the origin |
 | 90 | `0x2919c0` | `(i model, p matrix)` | Sets the model's matrix |
 | 91 | `0x291a10` | `(i model, f x, f y, f z)` | Sets only the position |
-| 92 | `0x2917c0` | `(i model)` | Removes the model. Models attached to it stay where they are (observed) |
+| 92 | `0x2917c0` | `(i model)` | Removes the model. Models attached to it stay where they are, with parent 0 (observed) |
 | 93 | `0x291870` | `(i model, i hide)` | 1 hides, 0 shows |
-| 94, 95 | `0x2918c0`, `0x291900` | `(i model, i view)` | Never in this view; only in this view. 0 ends it |
-| 96 | `0x291940` | `(i model, f alpha)` | Fades the whole model |
-| 97 | `0x297f30` | `(i model)` | Lets it receive shadows as the track does (inferred). The game calls it for the pit stalls |
+| 94, 95 | `0x2918c0`, `0x291900` | `(i model, i view)` | Never in this view; only in this view. `view` is the viewport's handle + 1 (observed with a second viewport); 0 ends it. The game hides a kart's outside models and shows its cockpit models in one viewport this way (`0x64040`, `0x641a0`) |
+| 96 | `0x291940` | `(i model, f alpha)` | Fades the whole model. No visible effect on a model in the sky pass (observed by one checker) |
+| 97 | `0x297f30` | `(i model)` | Lets it receive shadows as the track does (inferred). The game calls it for the pit stalls. On boxes from 89 it changed nothing visible, and no shadow of the track fell on them with or without it (observed) |
 | 153 | `0x28f740` | `(p out, p path)` | Reads an `.edf` or `.hrc` into memory without showing it. Refuses `.map` |
 | 154 | `0x28f480` | `(p out, p path, p scene)` | The same with a named scene |
 | 155 | `0x28fcf0` | `(i preload)` | Frees it |
@@ -281,6 +287,10 @@ Argument types: `i` integer, `p` pointer, `f` `double`. All return 0 when it wor
 | 157 | `0x29ec10` | `(p out, i preload, i parent model, p object name)` | The same, attached |
 
 The engine dispatcher passes one more integer to 153, 154, 156 and 157, which the functions ignore.
+
+Preloading moves the hitch to a quiet moment. For a sky, 153 took 52–87 ms and 156 under 2 ms, against 55–123 ms for 81 (observed; [live-conditions.md](live-conditions.md#fading-the-sky)). Preloaded models have a table of their own (`0x625278`) and don't count as models. The game builds karts from them, and a script can too: [kart-models.md](kart-models.md#building-from-preloaded-models).
+
+**Shadows** are separate: a model has to be added to a shadow set with the engine calls 218–228 ([effects-and-weather.md](effects-and-weather.md#labels-reflections-shadows-glows-204232)). A set takes at most 20 entries. 220 and 225 return 0 even when it is full and nothing was added, and 92 doesn't remove a model's entry. What that means for swapped parts: [live-swaps.md](live-swaps.md#one-part-0x65e60).
 
 **The matrix of 87 and 89 must not be 0**: the game crashes (observed). It is the shape's place inside the model; pass a unit matrix.
 
@@ -303,7 +313,7 @@ An attached model follows the object's world matrix, so its own position doesn't
 | 139 | `0x2989c0` | `(i model, i chain)` | For debugging: adds coloured sectors that show the limits set with 140. The game never calls it |
 | 140 | `0x2988d0` | `(i model, i object, f x min, f x max, f y min, f y max, f z min, f z max)` | Limits a bone's rotation in a chain, in **degrees** (observed). The game never calls it |
 
-A **bone chain** turns the objects from the first one up through its parents to the last one, so that the tip (a point at an offset in the tip object's space) reaches a target. The game uses it for the steering rods (`SROD_L`, one object, tip `(0, -0.32, 0)`; observed) and the driver's limbs (inferred). The target is set again every frame. `point` and `direction` must not be 0, whatever the type:
+A **bone chain** turns the objects from the first one up through its parents to the last one, so that the tip (a point at an offset in the tip object's space) reaches a target. The game uses it for the steering rods (`SROD_L`, one object, tip `(0, -0.32, 0)`; observed) and for the driver's two arms, but only while a hand reaches for the shift lever, the intake or the radiator (`0x77340`); hands on the wheel come from the clip `steer` ([kart-models.md](kart-models.md#driver)). The target is set again every frame. `point` and `direction` must not be 0, whatever the type:
 
 | Type | Target (`0x298de0`) |
 | ---: | ------ |
@@ -313,7 +323,7 @@ A **bone chain** turns the objects from the first one up through its parents to 
 | 3 | On the plane through the point with the direction as its normal |
 | 4 | As 3, but only while the tip is behind the plane |
 
-`pole` turns the chain about its own line, so that its `axis` points that way; the last number weakens it (0 fully, 1 not at all).
+`pole` turns the chain about its own line, so that its `axis` points that way; the last number weakens it (0 fully, 1 not at all). Without a pole that number does nothing, and with type 1 the chain aims at the point in full. The game passes no pole for the driver's hands.
 
 ### Animation
 
@@ -344,7 +354,7 @@ A **bone chain** turns the objects from the first one up through its parents to 
 | 114 | `0x2959f0` | `(i model, i texture, f u, f v)` | Shifts the texture (`0x2762e0`). The game moves textures of the kart with it every frame |
 | 115, 117 | `0x297a50`, `0x297ba0` | `(i model, i texture, i layer, i frame)`; without the texture for all | Frame of a layer |
 | 116, 118 | `0x297af0`, `0x297c40` | the same with 3 `f` in place of the frame | Colour of a layer |
-| 158 | `0x291300` | `(i model, p paints)` | Changes the paint of a loaded model |
+| 158 | `0x291300` | `(i model, p paints)` | Changes the [paint](#pnt-paints) of a loaded model. Returns 0 even if the file is missing (observed) |
 | 152 | `0x282b20` | `(p out 100 bytes, p path)` | Name of a paint |
 
 The next ones work only on textures with flag `0x40`. On others they return 1, **but 111 crashes the game** (both observed). 101, 104 and 111 don't check for a negative x or y. x and y count from the top left. Colours are `0xAABBGGRR`.
@@ -402,6 +412,7 @@ The settings have 204 bytes: `int` maximum number; `float` life, gravity, fricti
 | RVA | Content |
 | --- | ------- |
 | `0x975990` | Pointer to the model table: `int` count, then 16 bytes per model: `int` handle, 4 unused, pointer to the model. Sorted by handle |
+| `0x625278` | Pointer to the same kind of table for preloaded models |
 | `0x1c0910` | Lookup in such a table: `(table, handle)`, returns the pointer or 0 |
 | `0x8F15A4` | Handle of the track's model |
 | `0x8F15B8`, `0x8F15BC` | Number of pit stalls; their handles, one after the other (all looked at were 0 on the test track) |
@@ -413,18 +424,38 @@ A model has 6,416 bytes:
 | -----: | ------- |
 | 0 | Path as given to the load call (a shape has its kind, such as `Sphere`) |
 | 268 | 0 for `.edf` and `.hrc`, 1 for `.map` |
-| 272 | Flags: `0x20` sky, `0x80` faded, `0x100` hidden, `0x200` has a skin, `0x400` call 97, `0x2000` has vertex clips |
+| 256, 260, 264 | For the sky and background pass: rotation in degrees, height, size (the last only for the background) |
+| 272 | Flags: `0x20` sky pass (set by `0x297e10`), `0x40` background pass (set by `0x297ec0`), `0x80` faded, `0x100` hidden, `0x200` has a skin, `0x400` call 97, `0x2000` has vertex clips |
 | 276, 280 | Handle of the parent model, its object number |
-| 284 | Matrix |
+| 284 | Matrix; the position is at 296, 312 and 328 |
 | 348 | Bounds, 6 `float` |
 | 460, 472 | Centre and radius |
 | 488, 492 | Level of detail drawn last, number of levels |
-| 536, 544 | Number of textures, pointer to records of 72 bytes: `+0` texture, `+16` frame, `+32` own light (3 `float`), `+44` 1 after call 114, `+48` its u and v |
+| 496 | Pointers to the levels, 8 bytes each, in the model itself: level *n* from 0 at 496 + 8 × *n* |
+| 536, 544 | Number of textures, pointer to records of 72 bytes: `+0` pointer to the [texture](live-swaps.md#textures-in-memory), `+16` frame, `+32` own light (3 `float`), `+44` 1 after call 114, `+48` its u and v |
 | 552, 560 | Number of clips, pointer to records of 152 bytes: `+0` name, `+100` frames, `+128` mode, `+132` position, `+140` weight, `+144` layer |
 | 568 | Number of animation layers, 0 until call 135 |
 | 604, 608 | Number of bone chains, pointer to records of 456 bytes: `+0` type, `+4` point, `+60` tip object, `+160` tip offset, `+172` first and `+272` last object |
 | 616 | Alpha |
 | 6400, 6404 | Views of calls 94 and 95 |
+
+A level:
+
+| Offset | Content |
+| -----: | ------- |
+| 16, 24 | Number of objects, pointer to them: 1,016 bytes each |
+| 32, 40 | Number of materials, pointer to them: 56 bytes each, as in the [file](#scene) |
+
+An object starts with its name:
+
+| Offset | Content |
+| -----: | ------- |
+| 100 | Flags |
+| 104 | Local matrix. For a box from 89, the matrix given there |
+| 256 | World matrix |
+| 672, 680 | Number of parts, pointer to them: 128 bytes each |
+
+The flags of a texture are at `+100` of its struct, with the values from [Texture](#texture). Setting `0x2` there makes a loaded texture see-through, and the material colours can be changed in place (observed; the recipe that uses both is in [live-conditions.md](live-conditions.md#fading-the-sky)).
 
 With one kart in a test session on the test track, the game had 71 models of its own (observed).
 
@@ -461,11 +492,13 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, the k
 | 111 on a texture without `W_`; 136 on a model without 135 | Both crashed the game |
 | Traces while driving | The game sends 114, 127, 138, 142, 143, 145, 147, 151 and 380–383 all the time, and never 139 or 140 |
 
-Not covered: more than one view (mirrors, replay), models with a skin or vertex clips written by hand, call 97's effect (it returned 0 and set its flag; no shadow fell there), texture layers, chain types 2 to 4, particles beyond the traces, and what happens to a script's models when the session ends or another track loads.
+Not covered: models in mirrors and in the replay, models with a skin or vertex clips written by hand, texture layers, chain types 2 to 4, and particles beyond the traces.
+
+Statements marked observed that are not in these tables come from the runtime checks of [kart-models.md](kart-models.md), [world-drawing.md](world-drawing.md), [lifetimes.md](lifetimes.md), [live-conditions.md](live-conditions.md) and [live-swaps.md](live-swaps.md).
 
 ## Unknowns
 
 - The last `int` of a kind 2 texture.
 - The difference between the modes 1 to 5 of call 131.
 - The arguments of the track calls 141, 144 and 146 in detail, and the float after near and far in 151.
-- Whether the game frees a script's models at the end of a session. Until that is known, free them before it ends, and don't trust old handles afterwards.
+- What call 97 changes in the picture, and for which models.
