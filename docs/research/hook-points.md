@@ -214,15 +214,15 @@ The game has no protection of its own: its unhandled exception filter is the C r
 - **Reading memory from another thread did not crash, but the values can be half written.** A thread read the pose of the kart (12 `float`s from vehicle object `0x24CC0`) as fast as it could for 4 s while driving at up to 22 m/s. Of the 2,839 and 3,626 different poses it saw in two runs, only 15 and 17 % were ones that a frame ended with; the rest came from the middle of the physics steps. In one run 837 of 3,626 were not even a rotation: the game sets the matrix to identity and then fills it in, so an element read `1` instead of `0`.
 - So copy what a script needs on the main thread, once per frame at 868 or the swap, and hand the copy over under a lock.
 - Another thread has no OpenGL context: `wglGetCurrentContext` and `glGetString` return null there (observed).
-- **Don't call the game from another thread.** Some calls survive it, others end the game, and the crash comes later and somewhere else, on the main thread, where no handler of the script sees it. Tried on track in a test session, unless marked, with calls from up to four threads at once and as fast as they could, while the game ran on:
+- **Don't call the game from another thread.** Some calls survive it, others end the game, and a handler around the call doesn't help: the crash comes on the main thread and somewhere else (38), or the heap is damaged although the faults in the script's threads were caught (822, faults at `0x2fa834`). Tried on track in a test session, unless marked, with calls from up to four threads at once and as fast as they could, while the game ran on:
 
   | Call | Threads × calls | Result |
   | ---- | --------------- | ------ |
-  | 38 (read an ini file) | 4 × 2,000 | **the game crashed** in 3 of 3 runs, each time at another place on the main thread: sound, drawing, physics |
-  | 38 | 1 × 5,000 | no crash in 1 round |
-  | 822 (send chat) | 4 × 500 | **the game crashed** in 3 of 3 runs |
-  | 822 | 1 × 500 | no crash in 2 rounds in one game |
-  | 802 (chat from the server) | 4 × 500 without a guest, 2 × 300 with one on a dedicated server | no crash in 3 rounds. Server event 16 then ran in the script's thread as well (derived: it is called directly) |
+  | 38 (read an ini file) | 4 × 2,000 | **the game crashed** in 5 of 5 runs, at different places on the main thread: sound, drawing, physics |
+  | 38 | 1 × 5,000 | no crash in 2 games |
+  | 822 (send chat) | 4 × 500 | **the game crashed** in 5 of 5 runs |
+  | 822 | 1 × 500 | no crash in 3 rounds in two games |
+  | 802 (chat from the server) | 4 × 500 without a guest, 2 × 300 with one on a dedicated server | no crash in 4 rounds. Server event 16 then ran in the script's thread as well (derived: it is called directly) |
   | 512 (state of the kart) | 4 × 20,000 | no crash; whether each copy is whole was not checked, see above |
   | 489, 495, 703, 835, 868, 17, 176, 257, 312 | 4 × 20,000 to 100,000 | no crash |
   | 775, 821, 793, 312 on a dedicated server with a guest | 4 × 20,000 to 200,000 | no crash |

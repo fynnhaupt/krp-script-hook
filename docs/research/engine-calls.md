@@ -540,7 +540,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 773 | `0x309b70` | `(out error)` | Why the start failed, `0` if it did not (`0` observed) |
 | 774 | `0x309b90` | `(out state, out reason, out part, out code)` | The mirroring server's connection to the other: `0` none, `1` connecting, `2` connected, `3` in the session. The rest as for 828. **A normal server gives `3` too** (observed), so this doesn't tell whether a server mirrors another |
 | 771 | | – | Stops the server: game event 14 comes, the state `0x9954A4` goes from `3` to `0`, and a dedicated server's process runs on (observed) |
-| 772 | `0x309e90` | `(settings, size)` | Starts the event again with new settings and keeps the clients. The new conditions and temperature were used (observed) |
+| 772 | `0x309e90` | `(settings, size)` | Starts the event again with new settings and keeps the connections. The new conditions and temperature were used. The players leave the session (client state `5`) and load again after they confirmed their kart, which makes call 833 (observed, but for the last step, which is read) |
 | 811 | `0x303680` | – | Announces the server to the master server. A hook that drops the call [keeps the server private](dedicated-server.md#a-hook-through-a-launcher) (observed) |
 | 812 | `0x303690` | `(out text)` | The server's name (observed) |
 | 821 | `0x303620` | `(out clients, out most, out int)` | Number of clients, the limit, and whether a password is needed: `0x9A2228`, which the login checks before it compares the password (`0x304340`). `1`, `2`, `1` with one guest (observed) |
@@ -567,7 +567,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 780 | `0x309870` | `(client, out data)` | The login data that came with the wish to drive, 464 bytes (game event 12). Without such a wish it returns `0` and writes nothing (observed) |
 | 781 | `0x3098c0` | `(client or 0, data, size)` | Sets the checksums that a client must match; `0` for all |
 | 782 | `0x309930` | `(client, int, list)` | Asks a client for a data check, at a random time within 30 s. Never called |
-| 809 | `0x303ee0` | `(client, out reason, out, out)` | Why the server dropped the client (client `+0x11C8`, set by `0x303f40`). Reasons as in the [table of network.md](network.md#client-events): here 1 timeout, 2 internal, 3 game data differs, 4 removed by 808, 5 removed by a poll; the other two values depend on the reason, for 3 one is the block's number (inferred). Never called. For a client in good order it gives `0`; right after 808 it returns `1`, because the client is gone (observed) |
+| 809 | `0x303ee0` | `(client, out reason, out, out)` | Why the server dropped the client (client `+0x11C8`, set by `0x303f40`). Reasons as in the [table of network.md](network.md#client-events): here 1 timeout, 2 internal, 3 game data differs, 4 removed by 808, 5 removed by a poll; the other two values depend on the reason, for 3 one is the block's number (inferred). Never called. For a client in good order it gives `0`; in the same tick as 808 it gives `4`, `0`, `0`, so a script can read the reason in game event 10; later it returns `1`, because the client is gone (observed) |
 | 783, 784 | `0x3057e0`, `0x305840` | `(client, out count)`; `(client, index, out data, out size)` | The client's own list of checksums (game event 9): 50 items, the first with 19 bytes. An index past the end returns `1` (observed) |
 | 800 | `0x309ac0` | `(client, out kind, out size, out data)` | Data that a client sent with 840 (game event 20): `1` and `32` for tyre wear. Returns `1` before that (observed) |
 | 801 | `0x309b30` | `(client, out int)` | `1` while the player is away, as his client reports with 837 (observed) |
@@ -621,14 +621,14 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 833 | `0x300a90` | `(data, 464)` | Sets the player's login data. The client can only log in after that (`0xc65f0`) |
 | 825, 826 | `0x2fe6e0`, `0x2fe940` | as 768 and 769, with `1` and `256 + layer` at the end | The same for the client. 826 also works off the blocks that came in before |
 | 827 | `0x2febb0` | `(layer, out pointer)` | A pointer to the block of the track surface that came in last (game event 41), 8 bytes (observed) |
-| 848, 849 | `0x3006e0`, `0x300720` | `(out count)`; `(index, out data, out size)` | The server's list of tracks, karts and bodyworks with their checksums, from 785: 51 items, the first with 13 bytes (observed) |
+| 848, 849 | `0x3006e0`, `0x300720` | `(out count)`; `(index, out data, out size)` | The server's list of tracks, karts and bodyworks with their checksums, from 785: 51 items, the first with 13 bytes. An index past the end returns `0` too and writes nothing (observed) |
 | 850, 851 | `0x300860`, `0x3008a0` | the same | The list for admins, from 786. 850 gave `0` for a guest without rights (observed) |
 | 845 | `0x3005b0` | `(data, size)` | Sets the checksums of the track and the player's kart |
 | 847 | `0x300640` | `(data, size)` | Adds the checksum of one kart or bodywork |
 | 824 | `0x2febd0` | – | The loading is done: sends what 845 and 847 collected |
 | 846 | `0x3005e0` | `(int count, up to 8 int)`, as one array | Inferred: the answer to a data check. Never called |
 | 870 | `0x2fe490` | – | Leaves because the game data differs: 828 then gives reason 7, and the server raises event 10 at once (observed) |
-| 836 | `0x300090` | – | Ends the client: raises game event 44 and frees everything. Observed without a connection only: client state `0`, and the plugins get `EventDeinit` and `RaceDeinit`. The game then stops its own server with 771 |
+| 836 | `0x300090` | – | Ends the client: raises game event 44 and frees everything. Client state `0`, the plugins get `EventDeinit` and `RaceDeinit`, and a connected server raises event 10 at once (observed). Called by a script while on track, the game stopped answering after it (observed once); while loading it went on. The game then stops its own server with 771 |
 | 871 | `0x2fee70` | `(out reason, out int)` | The two values the server sent when it ejected the player (game event 38): `4` and `0` after 808 (observed). The second is the second `int` of that message (`0x31`); nothing else in the game uses it (read). Never called |
 | 854 | `0x2fee20` | `(out text)` | The server's welcome text, which the game shows in the chat (observed) |
 | 832 | `0x3009e0` | `(settings, 536)` | An admin sends new event settings to the server, which starts the event again with them. From a player without rights nothing changed (observed) |
@@ -650,7 +650,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 
 ### Runtime check: server and client calls
 
-Runtime check (2026-12-22, `release14`; a [dedicated server of our own with a hook inside](dedicated-server.md#runtime-check-a-hook-inside-2026-12-22-release14), one guest with the probe, both on one PC). Every call was made on the main thread, with the expected result written down first where there was one. Behind each result buffer lay 8 KB of marked memory, which shows how much a call really writes.
+Runtime check (2026-12-22, `release14`; a [dedicated server of our own with a hook inside](dedicated-server.md#runtime-check-a-hook-inside-2026-12-22-release14), one guest with the probe, both on one PC). An independent check repeated most of it, also on a server without a password, where the third value of 821 was `0`. Every call was made on the main thread, with the expected result written down first where there was one. Behind each result buffer lay 8 KB of marked memory, which shows how much a call really writes.
 
 - **Wrong before:** 778 was thought to write 124 bytes. A buffer of that size damaged the heap, and the server ended within a second, twice, at a harmless later call. The third number of 821 and the second argument of 767 are the password flag, not the booked places. 770 and 827 give a pointer, not the data. 852 takes the login data and its size.
 - **Poll.** The guest's `!track reset` started one. 864 on his side gave "may vote" and "yes" before he had voted, so the starter's vote counts as yes. After the time was up 867 gave one yes, no against, approved, and the server raised event 17 with client `-1` and command `4`. A second poll right after was refused with the game's message to wait.

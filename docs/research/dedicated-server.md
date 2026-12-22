@@ -75,7 +75,7 @@ So check after a start that the log names the right track, and that the port bel
 | Game events | 45 at the start, 46 every frame, 47 for a console line, 48 at the end, and the [server events](network.md#server-events) 5–23. Events 0, 1, 2 and the client's 24–44 don't come |
 | Karts | no kart slot, no client, no screen (observed: slot 1, client state and screen stack all `0`) |
 
-**Rate.** The main loop waits until 5 ms have passed; it made about 85 to 98 turns per second (observed in two runs, sampled from outside). The server works in ticks of 30 ms, 33.3 per second (observed), like [everywhere](network.md#network-tick).
+**Rate.** The main loop waits until 5 ms have passed; how many turns that gives depends on how fine the timer of Windows is at that moment: 64 to 67 per second in some runs, 85 to 98 in others, 170 to 180 in later ones on the same PC (observed; the reason is derived from the call of `Sleep` in `0x1ab6e0`). The server works in ticks of 30 ms, 33.3 per second (observed), like [everywhere](network.md#network-tick).
 
 ### Plugins and hooks
 
@@ -116,20 +116,20 @@ The main loop calls `timeGetTime` too. So the same init works in a server that a
 
 | Goal | How | Result |
 | ---- | --- | ------ |
-| Run scripts regularly | detour of the network tick `0x2fb2b0`: move the first 6 bytes, `40 53 48 83 EC 20` | called 64 to 67 times per second on the main thread. The kart data moves in ticks of 30 ms |
-| Follow joins, leaves and sessions | detour of the game event entry `0x3beb0`, see [hook-points.md](hook-points.md#inline-hooks) | events 5, 8 to 12, 14 and 16 to 20 with their arguments and return value, see [network.md](network.md#server-events) |
+| Run scripts regularly | detour of the network tick `0x2fb2b0`: move the first 6 bytes, `40 53 48 83 EC 20` | called on the main thread every turn of the loop, 64 to 180 times per second, see [What runs](#what-runs). Measure the time, don't count calls. The kart data moves in ticks of 30 ms |
+| Follow joins, leaves and sessions | detour of the game event entry `0x3beb0`, see [hook-points.md](hook-points.md#inline-hooks) | events 5, 8 to 12 and 14 to 20 with their arguments and return value, see [network.md](network.md#server-events) |
 | Read what a player writes | engine call 803, which the game makes in game event 16: call it yourself in the forwarder and look at the result | a player's `/time` was answered in the next tick. Texts with `!` are taken by the player's own game, so use another sign. **The server's own messages raise event 16 too**, with client `-1`: skip them, or the script answers itself |
 | Write to a player or to all | engine call 802 | arrives, private ones too. Returns `0` also for a client that isn't there |
-| Kick | engine call 808 | the player's game has reason `4` (engine call 871), the server raises event 10 |
+| Kick | engine call 808 | the player's game has reason `4` (engine call 871), the server raises event 10 with `4`. In the same tick 809 still gives the reason |
 | Run a console command | `0x1a7d30(1, text)`, the way of the remote admin; `(0, text)` ends the server | `!start qualify` ended the practice; the qualify began 5 s later |
-| Change the weather now | write the server's block `0x562F90`, engine call 369 with world 2, then 790 with kind `8` and the 100 bytes | the server's world and the player's weather block have it. The player's own world 1 keeps the old weather, and so does his sky (derived: it is set at session start) |
-| Change weather or track for good | read the settings with 775, change them, start again with 772 (536 bytes, [layout](network.md#event-settings)) | tried with the weather; for the track see `!restart` [below](#console-remote-admin-and-log). The event starts anew. A player who joined after that had the rain in world 1 as well |
-| Keep the server private | drop engine call 811 in the forwarder, from the start | no packet at all in 25 s, and `0x9A14D0` stays `0`. Joining by address works as before. 792 then returns `1` and sends nothing |
+| Change the weather now | write the server's block `0x562F90`, engine call 369 with world 2, then 790 with kind `8` and the 100 bytes | the server's world and the player's weather block have it. The player's own world 1 keeps the old weather, and so does his sky (derived: it is set at session start). **The next session brings back the weather of the settings:** after `!start qualify` the console said "Clear" again |
+| Change weather or track for good | read the settings with 775, change them, start again with 772 (536 bytes, [layout](network.md#event-settings)) | tried with the weather; for the track see `!restart` [below](#console-remote-admin-and-log). The event starts anew, and connected players are sent back to the choice of the kart: a guest without a player stayed in client state `5` until the end of the check. A player who joined after that had the rain in world 1 as well |
+| Keep the server private | drop engine call 811 in the forwarder, from the start | no packet at all in 25 and 30 s (without the drop the first one came after 11 s), and `0x9A14D0` stays `0`. Joining by address works as before. 792 then returns `1` and sends nothing |
 | Load `.dlo` plugins | engine call 924 `(folder, "krp", 6, user data folder)` | `Startup` ran and the count `0x6219F0` was `1`; `Shutdown` came at the end. **The game makes none of the callbacks on a server**, so the hook has to: calls 925, 936, 938 and 940 reached the plugin with the size given. The plugin had no `DrawInit`; one that loads pictures or fonts was not tried, as there is no OpenGL |
 | Survive a bad script | a structured or vectored handler around a `catch_unwind`, see [hook-points.md](hook-points.md#when-script-code-crashes) | a panic and an access violation in a script, and one inside an engine call, were caught. The server and its player went on |
 | Leave a running server | put back the pointer, the import and the code bytes at the end of a tick, and free the DLL half a second later from a thread | the code was the same as in the file, the DLL was gone, the server ran on. Another version of the hook was then loaded into the same server |
 
-**Cost.** The hook's own work was 15 to 26 µs per tick, with a file looked up every fourth tick. The empty server needed 0.08 % of a processor core, with the hook and without it (20 s each).
+**Cost.** The hook's own work was 15 to 26 µs per tick, with a file looked up every fourth tick. The empty server needed less than 1 % of a processor core. The value changed more between runs (0.08 to 0.8 %) than between a server with the hook and one without, so the hook's share could not be measured this way.
 
 **Trap:** a buffer that is too small for an engine call ends the server within a second (`0xC0000374` or an access violation elsewhere), and no handler catches that. It happened with 778, see [engine-calls.md](engine-calls.md#runtime-check-server-and-client-calls).
 
@@ -257,12 +257,14 @@ Not covered: the content of `RACEDATA`, two drivers, whitelist and blacklist, `r
 
 Method: seven starts of an own server through the launcher, with random passwords, two places and a neutral name, one guest with the probe on the same PC, and nine starts of a normal test session through the same launcher. Two DLLs went into the suspended process. The first kept the server on the PC: it replaced three imports of `kart.exe`, `sendto` (`0x3839a0`, the only function for sending that `kart.exe` imports), `getaddrinfo` (`0x3839b0`) and `bind` (`0x3839d0`). Names got a loopback address as the answer, sockets were bound to `127.0.0.1`, and a packet to any other address would have ended the process before it was sent. That never happened. All packets for the master server, 34 of them recorded, went to a socket on the same PC; the first one came 10 s after the start, or when the guest joined. The second DLL was the hook.
 
+An independent check repeated this with its own test scripts and copies of the same launcher and DLLs: nine more starts of a server, two of them without the hook, and eight test sessions. It repeated the start, 811 with and without the drop, chat, the crash guard, poll, rights, kicking, weather, 772, the plugin, leaving and loading the hook again. It corrected the turns per second, the processor use and what 809 gives after 808.
+
 Predicted before and confirmed: the code is encrypted at the injection, no callbacks reach a plugin, dropping 811 stops all announcements, the weather message changes the block but not world 1.
 
 Not covered: more than one player, a real race with the hook, a run of hours, plugins with pictures, a server that is really public.
 
 ## Unknowns
 
-- How a hook behaves on a server with many players or over days: the runs lasted up to five minutes, with one guest.
+- How a hook behaves on a server with many players or over days: the runs lasted up to nine minutes, with one guest.
 - How the server looks in the game's public list, and how long a listing stays without `CLOSE`. The list was not queried.
 - Whether a player who is logged in to the master server is listed with his id in `HOSTDATA`.
