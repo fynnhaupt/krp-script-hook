@@ -118,7 +118,7 @@ Built in `0x11f7c0` for the vehicle of the local kart. Nearly every value comes 
 | `0x7C`–`0x88` | throttle, brake, front brake, clutch | 512 struct `0x8C`–`0x98`. These come from other vehicle fields than the ones engine calls 495–498 set (inferred: the inputs after the engine's processing) |
 | `0x8C`–`0x98` | speed of each of the four wheels | 512 struct, per wheel (188 bytes from `0xF4`): angular speed at `+0x8C` × radius at `+0x94` |
 | `0x9C`–`0xA8` | material under each wheel (`int`) | `0` for none, else the wheel's material index + 1. Observed: `1` asphalt, `4` concrete, `5` grass, `6` sand, `7` kerb, `8` soil; see [track-files.md](track-files.md#surfaces) |
-| `0xAC` | 512 struct `0x00` (inferred: steering torque) | |
+| `0xAC` | steering torque (`float`): the mean since the last call, see [input.md](input.md#from-the-tyres-to-the-force). The unit N·m is inferred | 512 struct `0x00` |
 
 ### `RaceTrackPosition` entry (24 bytes)
 
@@ -242,7 +242,7 @@ Each file goes through `0x2f29f0`, which unloads it when a check fails:
 ### Controllers
 
 - There is room for 16, with a 1,592-byte record each at `0x65C4F0`; the count is at `0x654B68`.
-- A controller is known by its unique id. When a scan finds a new one, the engine looks up all bindings again.
+- A controller is known by its unique id. When one of the scans every 2,000 ms finds a new one, the engine looks up all bindings again. The scan inside 687 does not, so a binding stored for that controller stays dead; see [input.md](input.md#stored-bindings) (observed).
 - A controller that is no longer reported stays: its record's first `int` goes to `0`, but the engine goes on asking for its data, and its bindings keep working (observed). So when a device is gone, write the resting state into `data`. `xinput64.dli` does not: its `GetControllerData` returns `1` and leaves the last state (derived: a pad that loses its connection while the trigger is pressed keeps the throttle open).
 
 | Offset | Content of the record |
@@ -256,7 +256,7 @@ Each file goes through `0x2f29f0`, which unloads it when a check fails:
 | `0x19A` | display name, from the controller profile; empty without one |
 | `0x1FE`, `0x276`, `0x2EE`, `0x56E`, `0x598` | names of axes, sliders, buttons, hats and dials, 20 bytes each |
 
-- 732 reads the data again with the plugin's index in place of the controller's (`0x2f4fa0`). That is a bug of the engine which only shows when a plugin has not exactly one controller: listening for a binding may then compare with the wrong state (derived).
+- 732 reads the data again with the plugin's index in place of the controller's (`0x2f4fa0`). That is a bug of the engine. It runs only for a plugin that exports `Reset`, and only shows when the two indices differ: listening for a binding may then compare with the wrong state (derived).
 
 ### Rumble
 
@@ -276,7 +276,7 @@ Up to four pads, `XInput 1` … `XInput 4`, read with `XInputGetState` in `Updat
 
 ### Runtime check: input plugin
 
-Runtime check (2026-12-22, `release14`). A test `.dli` with one virtual controller was loaded with 687 from a folder outside the game, and its axis and slider were bound to steering and throttle with 735. The kart drove off with the values the plugin gave; the engine's copy of the data held every field at the offsets above; `SetControllerRumble` got the strengths sent with 744. Details: [input.md](input.md#runtime-checks). Not covered: binding it by hand in the game's menu, and a controller with real motors.
+Runtime check (2026-12-22, `release14`). A test `.dli` with one virtual controller was loaded with 687 from a folder outside the game, and its axis and slider were bound to steering and throttle with 735. The kart drove off with the values the plugin gave; the engine's copy of the data held every field at the offsets above; `SetControllerRumble` got the strengths sent with 744. Details: [input.md](input.md#runtime-checks). A second test `.dli` with two controllers gave the same results. Not covered: binding it by hand in the game's menu, and a controller with real motors.
 
 ## Unknowns
 
