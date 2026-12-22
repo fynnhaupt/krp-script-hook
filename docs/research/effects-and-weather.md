@@ -13,17 +13,21 @@ World 1 is the game client's physics world, world 2 the server's. A test session
 | Goal | How | Checked |
 | ---- | --- | ------- |
 | Read the weather | `0x410120` (first record of the client's [weather block](#the-weather-record)) or world 1 at `0x95D438` | observed |
-| Change temperature, air density or wind for the physics | engine call 369 `(world, record)`, for world 1 and world 2 | fields observed; the effect on driving not measured |
+| Change temperature, air density or wind for the physics | engine call 369 `(world, record)`, or write the [world's fields](#where-it-is-kept). World 1 is what the player's own kart drives in | observed, with the [effect on driving](#what-the-physics-does-with-it) |
 | Change the sky, sun and fog | `0x1a1b0(track index, conditions)`, then `0x19cb0()`; the index comes from `0x13aa0(out, 0x67B900, 0x67B920)` | observed |
 | Set the wetness of the whole track | engine call 337 `(2, wetness 0–1)` on the server's world; the client has it within about 2 s | observed |
 | Read the wetness | `float` at `0x95AEBC` (whole track), kart `+0x25B88` (under wheel 0) | observed |
 | Turn rain or drying on or off | the conditions field of world 2's record (engine call 369) | observed |
-| Read or change rubber, marbles and wetness cell by cell | [grids](#wetness-rubber-marbles-and-deformation), engine calls 317–348 | pointer to wetness observed, the rest read |
+| Read rubber, marbles and wetness cell by cell | [grids](#the-grids) of world 1 | rubber observed |
+| Change them | the grids of world 2, directly or with engine calls 320, 330 and 340; world 1 has the change within 3 s | rubber observed |
 | Tune smoke, dust, water and sparks | `float`s in the [particle pools](#particles) | `min_slip` of the smoke observed |
+| Change how many drops hit the visor | `float` at `0x408F88`, drops per second at rest | observed |
+| Blank a viewport | engine call 169 `(viewport, 1)`, or the `int` at viewport `+0x8` | field observed |
 
 What does not work, or not alone:
 
 - Setting the wetness in world 1 only holds until the server's next change, at most about 10 s while it rains or dries (observed).
+- The visor's drops follow the session record, not the worlds: with both worlds set to clear they kept coming (observed).
 - Writing the weather block at `0x410120` changes nothing in the physics by itself: the game copies it to world 1 at session start (`0x85550`).
 - The weather does not change during a session; only the wetness does. There is no time of day: the sun's position is one fixed vector per track (`sun_position` in the `.amb`).
 - On someone else's server there is no world 2 in the process (inferred), so a script can't set the weather there. World 1 would only change the player's own physics.
@@ -62,7 +66,20 @@ Physics world fields, written by engine call 369 (`0x1e51f0`):
 | `+0x33A4` | `0x95D444` | `0x9635A4` | air density |
 | `+0x33A8`, `+0x33AC`, `+0x33B0` | `0x95D448`… | `0x9635A8`… | wind vector: −sin(direction) × speed, 0, −cos(direction) × speed |
 
-The physics reads them on every step, so a change takes effect at once. Users: `0x1cfa90` divides the density by 1.225 and reads the air temperature and the wind (inferred: engine power and cooling); `0x1d2fd0` lets temperatures approach the air temperature (inferred: tyres); `0x1d1850` uses the track temperature with the tyre in contact; `0x1d4550` uses density and wind (inferred: air resistance).
+### What the physics does with it
+
+The physics reads the fields on every step, so a change takes effect at once.
+
+| Value | Effect |
+| ----- | ------ |
+| Air density | scales what the engine takes in, as density / 1.225 (`0x1cfa90`), and the aerodynamic forces (`0x1d4550`) |
+| Air temperature | cools the engine (`0x1cfa90`) and the tyres (`0x1d2fd0`) towards it; the tyres start at it when the kart is reset (`0x1db110`) |
+| Wind | aerodynamic forces and engine cooling use the speed relative to it |
+| Track temperature | heat exchange with a tyre in contact, multiplied by the wetness (`0x1d1850`): **no effect on a dry track** |
+
+To read the result: engine temperature, the one on the dash, is a `double` at `kart+0x23CF8`; `kart+0x25CB0` points to the three temperatures of tyre 0 (`double`).
+
+Wetness lowers the grip in two steps (`0x1e3460`): on hard surfaces the friction goes from the surface's dry to its wet value between wetness 0 and 0.1, and drops further with more water.
 
 ### How the server makes the weather
 
@@ -70,25 +87,29 @@ The settings are at `0x410388` (realistic), `0x41038C` (conditions), `0x410390` 
 
 **Realistic off:** the settings are taken as they are. The wind direction counts in steps of 45°, and `track_conditions` is the wetness at the start, `0`–`1`. Every session of the event gets the same weather.
 
+Track temperature and density are worked out in both cases (`0x96cf0`):
+
+- Track temperature: air × 1.1 × (1.5 ± 0.1) when clear, air × 1.1 × (1.05 ± 0.05) otherwise.
+- Density: p × 100 / (287.12 × (T + 273.15)), with p = (1030 when clear, else 1000, ± 5 hPa) / 2^(altitude / 5500).
+- The altitude is `[track] altitude` in the track's `.ini`, default `0`. The stock tracks that give one have it under `[info]`, where this read does not find it, so they count as sea level (observed on `essay`).
+
 **Realistic on** (`0x96cf0`), from the track's `.ini`:
 
 | Section and key | Default | Use |
 | --------------- | ------- | --- |
-| `[track]` `altitude` | `0` | air density. The stock tracks looked at have `altitude` under `[info]`, where this read does not find it |
 | `[weather]` `cloudy_prob`, `rainy_prob` | `0` | one random number: below `cloudy_prob` is cloudy, below the sum is rainy, else clear |
 | `[weather]` `air_temp_base`, `air_temp_range` | `20`, `0` | base ± range; × 0.8 when cloudy, × 0.7 in rain |
 | `[weather]` `wind_speed_base`, `wind_speed_range`, `wind_direction` | `0` | base ± range, not below 0 |
 
 The stock tracks set only the two probabilities, so their air is 20, 16 or 14 °C and there is no wind.
 
-- Wetness at the start: `1` in rain, else `0`.
-- Track temperature: air × 1.1 × (1.5 ± 0.1) when clear, air × 1.1 × (1.05 ± 0.05) otherwise.
-- Density: p × 100 / (287.12 × (T + 273.15)), with p = (1030 when clear, else 1000, ± 5 hPa) / 2^(altitude / 5500).
+Wetness at the start is `1` in rain, else `0`.
 
 Later sessions of a race event start from an earlier one:
 
-- Qualifying from practice, the races from warmup (`0x97360`): same conditions, air ± 2 °C, a little wind drift.
+- Qualifying from practice, the races from warmup, even if no warmup is held (`0x97360`): same conditions, air ± 2 °C, a little wind drift. Here the factor is × 0.8 in rain too, so rain at 14 °C in practice is 16 °C in qualifying.
 - Warmup from practice (`0x97950`): cloudy or clear is rolled again with `cloudy_prob`, air ± 3 °C. **It never rains in a warmup, so realistic races are never rainy either.**
+- Both keep air and wind within base ± range, so on the stock tracks, with range 0, nothing drifts.
 - Both read the wind range from `wind_temp_range`, not `wind_speed_range`.
 
 ### Sky and light
@@ -107,29 +128,37 @@ Each world keeps these at world `+0xCE8` ("track part"). A cell value is an `int
 | - | ------- | ------- |
 | Value (`int`), world `+0xE10` | `0x95AEB0` | `0x961010` |
 | Changed flag (byte), `+0xE14` | `0x95AEB4` | `0x961014` |
-| As `float`, `+0xE1C`; renewed by engine call 343, which the client makes each frame | `0x95AEBC` | `0x96101C` |
+| As `float`, `+0xE1C`; renewed by engine call 343, which the client makes each frame for world 1 | `0x95AEBC` | `0x96101C`, stays `0` (observed) |
 
-Only a world with a non-zero `int` at `+0xCE0` simulates the wetness: world 2 has `1`, world 1 has `0` (observed). Every 10 s of simulated time, `0x1e8530` adds the sum of these to the whole-track value and to every cell:
+Only a world with a non-zero `int` at `+0xCE0` simulates the wetness: world 2 has `1`, world 1 has `0` (observed). This doesn't depend on the dynamic surface, so a server that disables it still has a track that gets wet and dries. Every 10 s of simulated time, `0x1e8530` adds the sum of these to the whole-track value and to every cell:
 
 - **Rain:** `+1/108`. From dry to wet that alone takes 18 minutes.
 - **Drying:** with h = 100 / air temperature − 1, `−10 / (3600 × h)`; 1.5 times that when clear. At or below 0.1 °C nothing dries. At 20 °C a wet track needs about 4 hours, 2 h 40 min when clear.
 
 ### The grids
 
-A track has up to four sets of grids, one per ground area `0`–`3`, laid along the centre line. The set for area 0 is at track part `+312`, the others at `+608`, `+904` and `+1200`. Offsets in the first set, from the track part:
+A track has up to four sets of grids, one per ground area `0`–`3`, laid along the centre line. The set for area 0 is at track part `+312`, the others at `+608`, `+904` and `+1200`. The engine calls below, drying, the files and the network only touch area 0's. Offsets in the first set, from the track part:
 
 | Offset | Content |
 | ------ | ------- |
 | `+312`, `+316`, `+320` | cell length, cell width, left edge (`float`) |
 | `+328`, `+336` | rows, cells per row; row × cells per row + column is the index |
 | `+352`, `+360`, `+364` | cells in all, cells per block, blocks |
-| `+368` | pointer to the rubber (the game calls it groove): world 1 at `0x95AEF8` |
-| `+448` | pointer to the marbles: `0x95AF48` |
-| `+528` | pointer to the wetness: `0x95AF98` |
 
-Next to each pointer are the baseline of the loaded track, a byte copy for drawing and two lists of changed blocks. With the dynamic surface disabled there are no grids, and the pointers are null (inferred).
+Pointers per grid; the addresses are world 1's, world 2's are `+0x6160`:
 
-What the tyres do to it (`0x1d1850`): they add rubber (less in the wet), throw marbles to the side, clear marbles they roll over, push water away, and dig into soft ground.
+| Rubber (groove) | Marbles | Wetness | Content |
+| --------------- | ------- | ------- | ------- |
+| `+368`, `0x95AEF8` | `+448`, `0x95AF48` | `+528`, `0x95AF98` | the grid |
+| `+376` | `+456` | `+536` | changed flag per block (byte) |
+| `+392` | `+472` | `+552` | baseline of the loaded track |
+| `+400`, `0x95AF18` | `+480`, `0x95AF68` | `+560`, `0x95AFB8` | what the own tyres changed and the client has not sent; null in world 2 (observed) |
+| `+408` | `+488` | `+568` | changed flags for that |
+| `+424` | `+504` | `+584` | byte copy for drawing |
+
+With the dynamic surface disabled there are no grids (`0x2598a0`), and the wheels use the whole-track wetness (`0x250fe0`).
+
+What the tyres do to it (`0x1d1850`), written into the grid of own changes: they add rubber (less in the wet), throw marbles to the side, clear marbles they roll over, push water away, and dig into soft ground.
 
 What it does to the tyres: grip is multiplied by 1 + 0.03 × rubber − 0.06 × rubber × wetness on surfaces 0–3, 6 and 8, so a rubbered line is worse than a clean one in full wet. Dirt picked up from marbles, grass and sand takes up to 30 %.
 
@@ -146,20 +175,21 @@ Under an occluder (a roof, from the track's `.roc`) the wetness counts as 0 (`0x
 
 ### Engine calls
 
-The first argument is always the world. "Block" calls work on part of a grid; the network code uses them.
+The first argument is always the world, and calls on a grid take the area next, which has no effect except in 346 and 347. "Block" calls work on part of a grid; the network code uses them.
 
 | Id | Engine function | Arguments after the world | What it does |
 | -- | --------------- | ------------------------- | ------------ |
 | 317 | `0x1e5880` | | Sets the rubber back to the loaded track's |
-| 318, 319 | | | Pointers to the rubber grid |
-| 320, 321, 322 | | block, data | Set a block, set a baseline block, add to a block |
+| 318, 319 | `0x1e58e0`, `0x1e5910` | area, out | Pointer to the own changes; to the rubber grid |
+| 320 | `0x1e5940` | area, data, block | Copies one block out of a whole grid at `data` (observed) |
+| 321, 322 | `0x1e5970`, `0x1e59a0` | area, data, block | Set a baseline block, add to a block; `data` is the block alone |
 | 323 | `0x1e59d0` | | Byte copy of the grid, for drawing |
 | 324, 325 | | file | Save, load a `.grv` |
-| 326 | `0x1e5a00` | `float` | Factor on rubber laid down |
+| 326 | `0x1e5a00` | `float` | Factor on rubber laid down and on marbles thrown and cleared |
 | 327–335 | | | The same for marbles: reset, pointers, blocks, byte copy; 334 (`0x1e60c0`) and 335 (`0x1e60f0`) save and load a `.mrb` |
 | 336 | `0x1e5be0` | | Sets the wetness back to the baseline |
 | 337 | `0x1e5c10` | `float` 0–1 | Sets the wetness everywhere |
-| 338–342 | | | Pointers and blocks of the wetness |
+| 338–342 | `0x1e5c70`–`0x1e5d90` | | Pointers and blocks of the wetness. 339 also gives a pointer to the whole-track value; 340–342 take one before `data`, and either may be null |
 | 343 | `0x1e5e20` | area, out pointer, … | Whole-track wetness as `float`, and the byte copy of the grid |
 | 344 | `0x1e6120` | file | Saves a `.wet` |
 | 345 | `0x1e5ed0` | `float` | Factor on water pushed away |
@@ -170,11 +200,18 @@ The first argument is always the world. "Block" calls work on part of a grid; th
 
 Calls 326, 345 and 357 get `groove_multiplier`, `wet_multiplier` and `deformation_multiplier` from `[testing]` in the profile's `profile.ini` (`0x11b3c0`, `0`–`20`, default `1`). On the track the game makes them on every frame for world 1 (`0x123cd0`), so a script has to change the values at `0x66E094`, `0x66E098` and `0x66E09C` instead.
 
-Clients collect what their own tyres changed and send it; the server merges it and sends changed blocks back (`0xad9b0`, `0xb2a30`, `0xb5eb0`).
+The client sends what its own tyres changed; the server adds it to its grids and sends the changed blocks back (`0xb2a30`, `0x85410`). The network layer finds those by itself: engine call 769 (`0x302ee0`) gives it the grids of world 2, and it keeps a copy of each to compare with (comparison inferred). So a cell written straight into memory reaches the clients too.
 
-At the start of a test, practice or race event's first session (inferred), the server puts rubber, marbles and deformation back to the track's own (`0x9acd0`), unless `[dynamicsurface] persistent` (`0x410384`) is set. In a test session it then loads `testing.grv`, `testing.mrb` and `testing.dfm` from `profiles\<profile>\tracks\<track>\`.
+When an event starts, and each time it comes back to waiting for its first session unless `[dynamicsurface] persistent` (`0x410384`) is set, the server puts rubber, marbles and deformation back to the track's own (`0x9acd0`). In a test session it then loads `testing.grv`, `testing.mrb` and `testing.dfm` from `profiles\<profile>\tracks\<track>\` (with a layout, its folder below that), which the game writes when it leaves the session (`0xb1b90`).
 
-Files next to a track, all optional: `.grv`, `.mrb`, `.wet`, `.dfm`. With `[edit] groove = 1` in `global.ini`, a key combination on the track saves `temp.grv` (`0x123cd0`; `[edit] deformation` does the same for `temp.dfm`).
+| File | Loaded by the track's name (`0xa8de0`) | From a saved race |
+| ---- | -------------------------------------- | ----------------- |
+| `.grv`, `.dfm` | yes, optional; `<layout>\<layout>.grv` for a layout | yes |
+| `.mrb`, `.wet` | no | yes |
+
+A server with `[race] save` writes all four as `<date>-<track>.*` next to an `.ini` (`0x995d0`), and `[race] resume` reads them back (`0x37dd0`).
+
+With `[edit] groove = 1` in `global.ini`, a key combination on the track saves `temp.grv` (`0x123cd0`; `[edit] deformation` does the same for `temp.dfm`).
 
 ## Particles
 
@@ -186,7 +223,7 @@ Six pools, set up in `0x74270` from `effects\particles\<name>.cfg`. Each is 36,0
 | dust | `0x67BA60` | surfaces 4, 7, 10 and 11, wheel speed at least `min_speed` |
 | sand | `0x696120` | surface 5, same rule |
 | water | `0x6A7AE0` | hard surface, wetness ≥ 0.1, same rule |
-| sparks | `0x684740` | contact between certain pairs of materials, faster than `min_speed` (`0x55d70`) |
+| sparks | `0x684740` | a vehicle touching concrete, armco or another vehicle, faster than `min_speed` (`0x55d70`; pairs in the 12 × 12 bytes at `0x6B0D00`, observed) |
 | exhaustsmoke | `0x68D440` | throttle, and engine speed below the engine's `exhaust/smoke/max_rpm`, most at `top_rpm` |
 
 Hard surfaces are 0–3, 6 and 8, as the 512 struct counts them.
@@ -196,13 +233,14 @@ Hard surfaces are 0–3, 6 and 8, as the 512 struct counts them.
 | `+0x0`, `+0x4` | handle for the simulation (376), handle for drawing (191) |
 | `+0x8` | particles alive now |
 | `+0xC` | list of 36 bytes each: position, colour (RGBA bytes), velocity, size, a byte (inferred: picture) |
+| `+0x8CAC` | kind: `0` dust, sand and water, `1` smoke, `2` sparks, `3` exhaust smoke |
 | `+0x8CB0` | `min_speed`, m/s |
 | `+0x8CB4` | `min_slip` |
 | `+0x8CB8`, `+0x8CBC`, `+0x8CC0` | `exit_speed_scale`, `exit_angle`, `exit_variance` |
 | `+0x8CC4` | `frequency` |
 | `+0x8CC8`, `+0x8CCC` | `size_speed_scale`, `size_slip_scale` |
 
-- Which of these a pool reads depends on its kind; the smoke has no `min_speed`, the others no `min_slip`.
+- Which of these a pool reads depends on its kind: only the smoke has `min_slip`, and it has no `min_speed`; the exhaust smoke has neither; the sparks have no size scale.
 - The remaining keys (`max_life`, `gravity`, `friction`, `start_size`, `end_size`, colour and alpha keys) are copied into the engine when the file is loaded.
 - The simulation (`0x1991f0`) moves particles by gravity and friction only. The wind has no effect on them, and a positive `gravity` lifts them.
 - `texture_slots` is given to 193; `motion/scale` to 194 (inferred: draws a streak along the velocity).
@@ -228,8 +266,8 @@ A new segment starts every 0.4 m. A segment is 88 bytes: `+0x0` joined to the on
 
 `0x1bcb0` loads two layers, `0x1e8c0` updates them on every frame:
 
-- **Dirt** (`effects\visor\dirt.cfg`): up to 50 spots, one more for every 3,000 of the `int` at `0x139C` in the 512 struct.
-- **Rain** (`rain.cfg`, `rain_params.cfg`): only with conditions `2`, taken from the session record. Drops per second = `genrate_base` + `genrate_speed` × speed; at most 50 drops of 488 bytes at `0x408FB0`. `genrate_base` is at `0x408F88`, `genrate_speed` at `0x408F8C`, so both can be changed live (inferred).
+- **Dirt** (`effects\visor\dirt.cfg`): up to 50 spots, one more for every 3,000 of the `float` at `0x139C` in the 512 struct.
+- **Rain** (`rain.cfg`, `rain_params.cfg`): only with conditions `2`, taken from the session record. Drops per second = `genrate_base` + `genrate_speed` × speed; at most 50 drops of 488 bytes at `0x408FB0`. `genrate_base` is at `0x408F88`, `genrate_speed` at `0x408F8C`, and both can be changed live (`genrate_base` observed).
 
 There is no falling rain in the calls read here: rain is the visor, the sky, the wet track and the spray.
 
@@ -239,19 +277,21 @@ These are general drawing calls, not only effects. "No caller" means the game ne
 
 ### Viewports and visor layers (162–179)
 
-Ten viewports of 1,872 bytes at `0x970CC0`.
+Ten viewports of 1,872 bytes at `0x970CC0`. On the track the player's view is viewport `0` (observed).
 
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
 | 162 | `0x2a5630` | `(out)` | Creates a viewport, `0`–`9` |
 | 163 | `0x2a57e0` | `(viewport, view)` | Shows a view (176–179) in it |
-| 164 | `0x2a5720` | `(viewport, left, right, top, bottom, near, far)` | Its rectangle, `0`–`1`, and depth range (near and far inferred) |
-| 165 | `0x2a5810` | `(viewport, value)` | Sets `+0xB4`; meaning unknown |
-| 166–169 | `0x2a5830`, `0x2a5850`, `0x2a57b0`, `0x2a5c40` | `(viewport, …)` | Set `+0xBC`, `+0xB8`, `+0x190`…, `+0x8`; no caller |
+| 164 | `0x2a5720` | `(viewport, left, right, top, bottom, near, far)` | Its rectangle, `0`–`1`, and depth range |
+| 165 | `0x2a5810` | `(viewport, on)` | `+0xB4`: the main viewport, spread over side screens and preferred in VR |
+| 166, 168 | `0x2a5830`, `0x2a57b0` | `(viewport, …)` | Set `+0xBC` and the vector `+0x190`; meaning unknown, no caller |
+| 167 | `0x2a5850` | `(viewport, on)` | `+0xB8`: keeps it in the 4:3 part of the screen; no caller |
+| 169 | `0x2a5c40` | `(viewport, on)` | `+0x8`: hides it (observed: black screen); no caller |
 | 170 | `0x2a5ad0` | `(viewport)` | Frees it and its layers |
 | 171 | `0x2a5c60` | `(viewport, layer 0 or 1, file)` | Loads a visor layer |
 | 172, 173 | `0x2a6090`, `0x2a6340` | | Checksums of a layer's textures; no caller |
-| 174 | `0x2a63f0` | `(viewport, layer, float, drop count, drops, trail count, trails)` | Sets the drops: 24 bytes each with x, y, angle, size, picture `0`–`1`, strength (inferred). Trails are 48 bytes |
+| 174 | `0x2a63f0` | `(viewport, layer, float, drop count, drops, trail count, trails)` | Sets the drops: 24 bytes each with x, y, angle, size, picture `0`–`1`, strength (inferred). Trails are 48 bytes: both edges at the start (4 `float`s), both at the end (4), texture position at start and end, strength at start and end |
 | 175 | `0x2a6620` | `(viewport, layer)` | Hides the layer |
 | 176–179 | | | Views, see [engine-calls.md](engine-calls.md#views-176179) |
 
@@ -283,12 +323,12 @@ Ten viewports of 1,872 bytes at `0x970CC0`.
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
 | 191 | `0x2a2ce0` | `(out, max)` | Creates a particle drawer |
-| 192 | `0x2a3b20` | `(drawer, particles, count)` | Sets its particles, 36 bytes each as above |
+| 192 | `0x2a3b20` | `(drawer, particles, count)` | Sets its particles, 36 bytes each as above. Does not check the count against the maximum |
 | 193 | `0x2a3b90` | `(drawer, texture, slots)` | Its texture |
 | 194 | `0x2a3d20` | `(drawer, scale)` | Motion streaks |
 | 195 | `0x2a3f70` | `(drawer)` | Frees it |
 | 196, 197 | `0x2a4010`, `0x2a4140` | | Checksums; no caller |
-| 198 | `0x2a1620` | `(out, max, texture, distance, min corner, max corner, cell size, flag)` | Creates a strip set: skid marks, the grid's lines, the racing line. Distance is `100` (inferred: how far it is drawn) |
+| 198 | `0x2a1620` | `(out, max, texture, distance, min corner, max corner, cell size, flag)` | Creates a strip set, at most 10: skid marks, the grid's lines, the racing line. Distance is `100` (inferred: how far it is drawn) |
 | 199 | `0x2a2810` | `(set)` | Frees it |
 | 200 | `0x2a1e70` | `(set, index, segment or null)` | Sets or clears one segment of 88 bytes |
 | 201 | `0x2a1f70` | `(set, count, segments)` | Replaces all |
@@ -304,7 +344,7 @@ The racing line is the set in `0x8F1694`; `0x1b7c0(on)` shows and hides it. The 
 | 204–209 | `0x2a0810`, `0x2a0960`, `0x2a09e0`, `0x2a0a90`, `0x2a08c0`, `0x2a0900` | create a set, add a label, set its text and place, remove it, show the set, free the set | Labels in the 3D scene (inferred: name tags) |
 | 210–213 | `0x29fa80`, `0x29fc10`, `0x29fc50`, `0x2956a0` | create, set, free, `(model, map)` | Live reflection map, and giving it to a model |
 | 214–216 | `0x29fe10`, `0x2a02b0`, `0x2956e0` | create from a cube of six pictures, free, `(model, map)` | Fixed reflection map; 214 and 215 have no caller |
-| 217 | `0x295720` | `(model, on, float, float, float)` | Wet look of the track. `0x19860` turns it on from a wetness of 0.01 |
+| 217 | `0x295720` | `(model, on, float, float, wetness)` | Wet look of the track. `0x19860` turns it on from a wetness of 0.01 and passes 0.35 and 0.45 for the other two |
 | 218–222, 227 | `0x27f810`, `0x27fb60`, `0x27fbc0`, `0x27ff50`, `0x27ffd0`, `0x27feb0` | `(out, size)` create; `(set, model, file)`, `(set, model, file, name)`, `(set, model, loaded model)` add; `(set, model, visible)`; `(set)` free | Shadow sets: the meshes that cast a kart's shadow |
 | 223–226, 228 | `0x27f8d0`, `0x27fc30`, `0x27fc90`, `0x280030`, `0x27ff00` | the same without the visible call | The same for the soft shadow below the kart (`ambientshadow` in the `gfx.cfg` files) |
 | 229–232 | `0x2a0350`, `0x2a06e0`, `0x2a0780`, `0x2a0750` | create, set, free, one value | Glows around lights; no caller, 184 uses the functions itself |
@@ -334,7 +374,7 @@ Game event 3 is handled in `0x11f460`, which looks the event up in the table at 
 
 ## Engine calls 888–923: recordings
 
-**888–895: laps for the trainer** (`profiles\<profile>\trainers\*.trn`, magic `GHS`). Ten recordings of 35,872 bytes at `0x66BFA0`.
+**888–895: laps for the trainer** (`profiles\<profile>\trainers\*.trn`, magic `GHS`). Up to ten recordings of 35,872 bytes; their pointers are at `0x66BFA0`.
 
 | Id | Engine function | What it does |
 | -- | --------------- | ------------ |
@@ -344,7 +384,7 @@ Game event 3 is handled in `0x11f460`, which looks the event up in the table at 
 | 892 | `0x16bd70` | Clear |
 | 893, 894, 895 | `0x16c380`, `0x16c5f0`, `0x16c7b0` | Load, read only the header, save |
 
-**896–923: the replay recorder** (magic `RPY`). Ten recorders at `0x66BF00`, each with up to 50 channels.
+**896–923: the replay recorder** (magic `RPY`). Up to ten recorders, their pointers at `0x66BF00`, each with up to 50 channels.
 
 | Id | Engine function | What it does |
 | -- | --------------- | ------------ |
@@ -359,7 +399,7 @@ Game event 3 is handled in `0x11f460`, which looks the event up in the table at 
 | 913, 914, 915 | `0x1a14f0`, `0x1a1700`, `0x1a1830` | Begin, end, read an event with a duration |
 | 916, 917 | `0x1a19b0`, `0x1a1b00` | Count such events, get the n-th |
 | 918 | `0x1a1c70` | `(recorder, out start, out end)`: the time recorded |
-| 919 | `0x19e5a0` | Finish a frame (30 ms, inferred) |
+| 919 | `0x19e5a0` | Finish a frame of 30 ms |
 | 920 | `0x19e480` | `(recorder, time)`: go to a time |
 | 921, 922, 923 | `0x1a1f20`, `0x1a2960`, `0x1a33c0` | Load, save (from, to), read only the header |
 
@@ -384,20 +424,39 @@ Steam's `kart.exe` with the probe, a test session alone on the test track. Setti
 | 369 on world 2 with conditions 0 at 10 °C | −0.000463 every 10 s | −0.000463 |
 | The same with conditions 2 | +0.008951 every 10 s | +0.008951 |
 
+A second set of runs in new sessions; speeds are after about 5 s on the straight of the test track:
+
+| Check | Expected | Observed |
+| ----- | -------- | -------- |
+| `+0xCE0` of worlds 1 and 2; grids of own changes | `0` and `1`; world 2 has none | yes |
+| One rubber cell of world 2 set to 0.5 in memory | the same cell in world 1 | yes, within 3 s, without setting the changed flag |
+| 320 on world 2 with a grid full of 0.5, both blocks | wheel 0 reads rubber 0.5 | yes, within 3 s |
+| Full throttle from standstill, four times unchanged | the same speeds | 10.09–10.12 m/s in the fifth reading |
+| The same without the 5 m/s headwind | faster | 10.73 m/s |
+| 30 m/s from behind, from the front | faster, slower | 3.3 instead of 2.0 m/s²; pushed backwards, engine stopped |
+| Density 1.3 instead of 1.145 | faster | 13.9 instead of 10.8 m/s |
+| Density 0.4, 1.0, 3.44 | slower, slower, faster | the engine stops on full throttle in all three |
+| Air at −20 °C | tyres cool from 30 °C | 27.3 °C |
+| Track at 90 °C, dry | tyres as before | 30.02 °C, the same as at 35 °C |
+| Track at 90 °C and 0 °C, wet | tyres warm, cool | 31.4 °C, 29.4 °C |
+| Braking from 10 m/s at wetness 0, 0.1, 1 | longer each time | about 7.0, 5.2 and 3.9 m/s² |
+| `genrate_base` set to 0, then 20 | no new drops, then many | none in 5 s, then all 50 in use |
+| Viewport 0 `+0x8` set to 1, then back | view gone, then back | black screenshot, then the view |
+| Exhaust smoke, full throttle from standstill | more, then less | 15 particles at idle, up to 116, then falling |
+| Drive over the row of surfaces at 9–25 m/s | dust on surface 4, sand on 5, neither on 0 and 6 | yes: up to 262 dust, 4 sand |
+| Realistic weather, test session on `essay` | 20 °C if clear, density for sea level | clear, 20 °C, track 32.5 °C, 1.2222 kg/m³, no wind |
+
 Not covered:
 
-- The effect of temperature, density and wind on lap time or speed.
-- Realistic weather, race events, servers with other players, and replays.
-- Single grid cells, marbles, deformation and the surface files.
+- Cloudy and rainy realistic weather, race events, servers with other players, and replays.
+- Marbles, deformation, the surface files, and a session without the dynamic surface.
 - The wet look: the test track showed no clear difference in the screenshots.
-- Dust, sand, sparks and exhaust smoke. At 10,000 rpm and above there was no exhaust smoke.
+- Sparks as particles; only the table of pairs was read in memory.
 
 ## Unknowns
 
-- Whether a server without the dynamic surface still simulates the whole-track wetness.
-- The values set by engine calls 165–169, and the three `float`s of 217.
-- The `float` of 174 and the layout of a trail.
-- Which pairs of materials make sparks (table at `0x6B0D00`).
+- Why the engine stops at a density of 1.0 or 3.44 kg/m³; the mixture is a guess.
+- What engine calls 166 and 168 set, the first two `float`s of 217, and the `float` of 174 (stored at layer `+0x1C`; `0` for rain).
 - What engine call 371 (`0x1e6390`, no caller) is for.
-- Whether changing temperature or conditions in the middle of a session upsets anything that was set up at its start, such as the choice of tyres.
+- Whether changing conditions in the middle of a session upsets anything that was set up at its start, such as the choice of tyres.
 - How rain, spray and a wet track sound, and whether they follow a live change: someone has to listen.
