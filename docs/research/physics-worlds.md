@@ -185,7 +185,7 @@ The target can be one geom or a whole space: world `+0x32E0` for everything stat
 
 #### Segments
 
-An entry of engine call 346, seven `float`: type (`0` straight, `1` curve), length, radius (positive to the right), heading at its start in degrees, x and z of its start, height at its end.
+An entry of engine call 346, seven `float`: type (`0` straight, `1` curve), length, radius (positive to the right), heading at its start in degrees, x and z of its start, height at its **end** (checked against the ground of the stock tracks, see [track-files.md](track-files.md#trp)). The game hands these values to plugins in `TrackCenterline`.
 
 ### Surface state
 
@@ -237,8 +237,8 @@ A script can load a racing line of its own and follow it. Free it with 362, and 
 | 370 | `0x1e6300` | `(world, out int count, out)` | [Occluders](#occluders), 24 bytes each |
 | 371 | `0x1e6390` | `(world, count, boxes)` | Create [box group A](#boxes-from-a-script) |
 | 372 | `0x1e65b0` | `(world, int on)` | Switch group A on or off |
-| 373 | `0x1e6600` | `(world, count, boxes)` | Create group B. The game does this while loading: one box of 1.5 × 1.6 × 2.4 m per grid position |
-| 374 | `0x1e6820` | `(world, int on[])` | Switch each box of group B on or off. The game does this every client tick |
+| 373 | `0x1e6600` | `(world, count, boxes)` | Create group B. The game does this for world 1 while loading (`0x87260`): one box of 1.5 × 1.6 × 2.4 m per pit stall |
+| 374 | `0x1e6820` | `(world, int on[])` | Switch each box of group B on or off. The game does this for world 1 every client tick (`0x93290`): a stall's box is on while the other player it belongs to is connected but not on the track |
 | 375 | `0x1e8c80` | `(world, out int)` | Checksum of temperatures, air density, wind, the value of 418 and the speed of 357. The game doesn't use it |
 
 Neighbours outside the block are 417–422, see [Contacts](#contacts).
@@ -300,7 +300,7 @@ An object type, 136 bytes from world `+0x1834`:
 | `0` | `char[100]` | name |
 | `100` | `int` | number of boxes, `0`–`2` |
 | `104` | 2 × 3 `float` | their sizes |
-| `128` | `int` | wall type: concrete `0`, wire `1`, tyre `2`, armco `3`, hay bale `4`, plastic `5` |
+| `128` | `int` | wall type: concrete `0`, armco `1` (inferred), tyre `2`, wire fence `3`, hay bale `4`, plastic `5`, see [Materials](#materials) |
 | `132` | `int` | `soft`: `0` hard, `1`–`3` soft |
 
 `objs.cfg` and the layout can name only `concrete`, `tire`, `haybale` and `plastic`; anything else counts as concrete.
@@ -318,14 +318,14 @@ A placed object, 64 bytes, from `[world + 0x32D0]`:
 | `0x28` | struct | the geoms' user data: `0x80`, the world, the object's index |
 
 - To move a hard object: move each geom of its space with `0x30f530`. The geom's y is the position's y plus half the box height. The fields at `0x4` and `0x10` are only a record.
-- **Soft objects** have no geom. A kart that overlaps one gets a drag force on each axis of `0.5 * k * area * v²`, with `k` 900, 600 or 300 for soft `1`, `2`, `3` (`0x1d54b0`, `0x1d52f0`). They are in a list of their own, see below.
+- **Soft objects** have no geom. A kart that overlaps one gets a drag force on each axis of `0.5 * k * area * v²`, with `k` 900, 600 or 300 for soft `1`, `2`, `3` (`0x1d54b0`, `0x1d52f0`). The ratio between `1` and `3` was observed, see [track-files.md](track-files.md#runtime-check). They are in a list of their own, see below.
 - **Drawing is separate.** `0x15a10` loads one model per placed object, in the order of the layout. Their handles are an `int` array at `[0x8F28D0]`, the count is at `0x8F28C8`. Engine call 90 `0x2919c0` `(model, matrix)` sets a model's 4×4 matrix of `float`: rows of four with x, y, z of the position as the last value of the first three rows. Engine call 81 `(out int model, file, 0, 0)` loads a model.
 
-A soft object, 232 bytes, from the pointer at world `+0x14F0` (the count is at `+0x14E8`):
+A soft object, 232 bytes, from the pointer at world `+0x14F0` (the count is at `+0x14E8`). Soft blocks that a `.trp` or `.trh` brings itself, in its [`EX3` trailer](track-files.md#trailers) (`0x256650`), come first in the list; those of the layout follow:
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
-| `0x0` | `int` | material |
+| `0x0` | `int` | wall type |
 | `0x4` | `float` | softness: `0`, `0.5` or `1` for soft `1`, `2`, `3` |
 | `0x8` | 3 `float` | centre of the box |
 | `0x14`, `0x20` | 3 `float` each | up and forward direction |
@@ -374,13 +374,18 @@ A writable table at `0x622D20 + 12 * id`: friction, bounce, stiffness, each a `f
 | 2 | grass | 10000 | 0 | 25 |
 | 3 | soil and other ground | 10000 | 0 | 25 |
 | 4 | sand | 20000 | 0 | 25 |
-| 5 | wire | 200 | 0.2 | 100 |
+| 5 | armco (inferred) | 200 | 0.2 | 100 |
 | 6 | tyre, also the karts' wheels | 1000 | 0.8 | 25 |
-| 7 | armco | 2000 | 0.4 | 50 |
+| 7 | wire fence | 2000 | 0.4 | 50 |
 | 8 | hay bale | 10000 | 0 | 25 |
 | 9 | plastic | 50 | 0.2 | 100 |
 | 10 | kart body | 10 | 0.4 | 50 |
-| 11 | another vehicle type | 100 | 0.1 | 25 |
+| 11 | another vehicle type (engine call 557), which the game doesn't use | 100 | 0.1 | 25 |
+
+Wall types `0`–`5` have the materials 1, 5, 6, 7, 8 and 9 (`0x1e7420`). The game has names only for `0`, `2`, `4` and `5`, for `objs.cfg` (`0x1e3a60`). The other two were worked out:
+
+- Type `3` is a wire fence: in all six stock tracks that have it, most of the drawn surfaces at those walls have fence textures (`fence_square`, `ck_fence`). Its impact sounds are the set `wirefence`, see [game-sound.md](game-sound.md#impacts).
+- Type `1` is armco (inferred): its impact sounds are the set `armco`. No stock track has such a wall.
 
 For a pair, friction is `sqrt(f1 * f2)`, a limit on the force rather than a coefficient, and bounce is `sqrt(b1 * b2)`. This is about bodies that crash; the grip of a rolling tyre is computed elsewhere.
 
@@ -471,7 +476,7 @@ Alone in a test session, on the test track (`krptest`) and on `hoddesdon`, with 
 | 371 and 372 with one box of 2 × 1 × 4 m | the kart hit it at 4 m/s and stood in front of it at half throttle |
 | `0x30f530` on that box, 10 m further | the kart drove through the old place and was stopped at the new one; after 372 with `0` it drove on |
 | A stock hay bale of `hoddesdon` moved in front of the kart | the kart stopped at it. 417 reported materials `10` and `8`, the hit records an open record of kinds `6` and `1`, closing speed -2.93 m/s |
-| `0x30f6c0` on that bale | the kart drove through it, up to the armco behind it (material `7`) |
+| `0x30f6c0` on that bale | the kart drove through it, up to the wire fence behind it (material `7`) |
 | A cone's soft object moved into the kart's way and enlarged to 3 × 1 × 3 m | at half throttle the kart was held at about 1 m/s inside it, where it did 2.3 m/s without; it sped up again behind it. 417 reported nothing |
 | Model of the bale, engine call 90 | the matrix in the model changed to the values sent |
 | Hit record mode set to `2` by writing it, then into a concrete wall | materials `10` and `1`; a record of kinds `6` and `1` with -5.87 m/s, already marked as read |
@@ -499,6 +504,7 @@ Not covered: sessions with more than one player, height field tracks, other vehi
 
 ## Unknowns
 
+- Whether scaled milliseconds in the client tick's callback (`0x12393D0`) give usable slow and fast motion.
 - Whether world 2 must be changed too (wetness, objects) when the local server checks something against it. Alone on the track, changes to world 1's solid things worked without it.
 - How switching off kart-to-kart collisions behaves with a second player, and what the other players see.
 - The last float of a `.trp` material.
