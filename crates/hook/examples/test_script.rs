@@ -2,10 +2,10 @@
 //! `shared` start with the script's name, so that several copies can run at once.
 
 use krp_script_hook_sdk::{
-    Aid, Align, Camera, Color, Context, Control, Event, Focus, Font, GameSound, Ghost, GhostPose,
-    Hotkey, Image, KartControls, KartLook, KartValue, Key, Playback, PlayingSound, Pose, Result,
-    Script, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, Vec3, WorldObject,
-    WorldValue, script,
+    Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
+    GhostPose, Hotkey, Image, KartControls, KartLook, KartValue, Key, Light, Playback,
+    PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem, Sound,
+    SoundGroup, SpawnedKart, Telemetry, Vec3, Weather, WorldObject, WorldValue, script,
 };
 
 struct TestScript {
@@ -84,6 +84,66 @@ fn recurse(context: &mut Context) {
     let _ = context.register_command("deeper", "");
     recurse(context);
     std::hint::black_box(context);
+}
+
+/// Weather, light, time, sessions and the chat: a word for the function, then its arguments.
+fn change_session(context: &mut Context, arguments: &[String]) -> Option<String> {
+    let number = |index: usize| arguments.get(index + 1)?.parse::<f32>().ok();
+    let result = match arguments.first()?.as_str() {
+        "weather" => return Some(format!("{:?}", context.weather())),
+        "sky" => {
+            let mut weather = Weather::new(Conditions(number(0)? as i32));
+            weather.wetness = number(1).unwrap_or(weather.wetness);
+            weather.wind_speed = number(2).unwrap_or(0.0);
+            context.hold_weather(&weather)
+        }
+        "unsky" => {
+            context.release_weather();
+            Ok(())
+        }
+        "light" => return Some(format!("{:?}", context.light())),
+        "hour" => context.hold_light(&Light::at_hour(number(0)?)),
+        "unhour" => {
+            context.release_light();
+            Ok(())
+        }
+        "time" => context.hold_time(number(0)?),
+        "untime" => {
+            context.release_time();
+            Ok(())
+        }
+        "pause" => context.hold_pause(),
+        "unpause" => {
+            context.release_pause();
+            Ok(())
+        }
+        "race" => context.start_session(&SessionPlan {
+            has_warmup_lap: number(1).is_some_and(|flag| flag != 0.0),
+            has_rolling_start: number(2).is_some_and(|flag| flag != 0.0),
+            ..SessionPlan::race(number(0)? as i32)
+        }),
+        "timed" => context.start_session(&SessionPlan::timed(
+            SessionKind(number(0)? as i32),
+            number(1)? as i32,
+        )),
+        "end" => {
+            context.end_session();
+            Ok(())
+        }
+        "grid" => {
+            let grid = context.grid();
+            return Some(format!("{} {:?}", grid.len(), grid.first()));
+        }
+        "now" => return Some(format!("{:?} {}", context.session(), context.is_paused())),
+        "chat" => return Some(format!("{:?}", context.chat())),
+        "show" => context.show_chat(arguments.get(1)?, arguments.get(2)?, Color::GREEN),
+        "send" => context.send_chat(arguments.get(1)?),
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })
 }
 
 /// What the test plays.
@@ -515,7 +575,7 @@ impl Script for TestScript {
         let name = context.name();
         for command in [
             "say", "frames", "panic", "fault", "overflow", "recurse", "draw", "take", "release",
-            "hotkey", "keys", "kart", "world", "sound",
+            "hotkey", "keys", "kart", "world", "sound", "session",
         ] {
             context.register_command(&format!("{name}-{command}"), "For the tests")?;
         }
@@ -625,6 +685,10 @@ impl Script for TestScript {
                 .player_kart()
                 .and_then(|kart| change(context, kart.number, arguments))
             {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            Some("session") => match change_session(context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },

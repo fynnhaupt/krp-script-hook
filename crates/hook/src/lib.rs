@@ -2,6 +2,7 @@
 
 mod ansi;
 mod camera;
+mod chat;
 pub mod config;
 pub mod console;
 pub mod events;
@@ -16,13 +17,16 @@ pub mod log;
 mod objects;
 mod overlay;
 mod paint;
+mod race;
 mod scene;
 mod screen;
 mod setup;
 mod sounds;
 mod state;
+mod time;
 mod vehicle;
 mod wave;
+mod weather;
 mod window;
 
 use std::cell::{Cell, RefCell};
@@ -96,7 +100,8 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     vehicle::change(call);
     camera::change(call);
-    if sounds::change(call) {
+    time::change(call);
+    if sounds::change(call) || weather::change(call) {
         return true;
     }
     // SAFETY: the call is on its way to the engine.
@@ -151,6 +156,8 @@ fn frame() {
     host::frame(elapsed);
     camera::frame(elapsed);
     sounds::frame();
+    race::frame(elapsed);
+    weather::frame(elapsed);
 }
 
 fn on_swap(dc: HDC) {

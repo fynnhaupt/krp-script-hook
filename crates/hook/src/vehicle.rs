@@ -189,7 +189,7 @@ pub fn find(kart: i32) -> Result<Vehicle> {
         .ok_or_else(|| Refusal::Failed(format!("kart {kart} is not simulated on this computer")))
 }
 
-fn on_track(kart: i32) -> Result<Vehicle> {
+pub fn on_track(kart: i32) -> Result<Vehicle> {
     let vehicle = find(kart)?;
     if vehicle.is_simulated() {
         Ok(vehicle)

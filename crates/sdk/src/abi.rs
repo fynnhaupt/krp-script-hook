@@ -12,8 +12,9 @@ use crate::data::{
     Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, TrackInfo,
     TrackPosition, Vec3,
 };
-use crate::draw::{Font, ImageInfo, Shape};
+use crate::draw::{Color, Font, ImageInfo, Shape};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
+use crate::session::{ChatLine, Light, SessionPlan, Weather};
 use crate::sound::{GameSound, Playback, SoundGroup};
 use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
 
@@ -28,7 +29,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 6 };
+pub const VERSION: Version = Version { major: 0, minor: 7 };
 
 /// In place of a kart's number: no kart in particular.
 pub const NO_KART: i32 = i32::MIN;
@@ -396,6 +397,38 @@ pub struct Api {
         unsafe extern "C" fn(ScriptId, kart: i32, GameSound, sample: i32, sound: u32) -> Status,
     /// Gives the game its own sound back.
     pub restore_sound: unsafe extern "C" fn(ScriptId, kart: i32, GameSound, sample: i32),
+    /// The weather.
+    pub weather: Ask<Weather>,
+    /// Holds the weather.
+    pub hold_weather: unsafe extern "C" fn(ScriptId, *const Weather) -> Status,
+    /// Gives the weather back.
+    pub release_weather: unsafe extern "C" fn(ScriptId),
+    /// The light of the world.
+    pub light: Ask<Light>,
+    /// Holds the light.
+    pub hold_light: unsafe extern "C" fn(ScriptId, *const Light) -> Status,
+    /// Gives the light back.
+    pub release_light: unsafe extern "C" fn(ScriptId),
+    /// Holds the speed of time.
+    pub hold_time: unsafe extern "C" fn(ScriptId, speed: f32) -> Status,
+    /// Lets time go on normally.
+    pub release_time: unsafe extern "C" fn(ScriptId),
+    /// Pauses the game.
+    pub hold_pause: unsafe extern "C" fn(ScriptId) -> Status,
+    /// Lets the game go on.
+    pub release_pause: unsafe extern "C" fn(ScriptId),
+    /// Turns the test session into another one.
+    pub start_session: unsafe extern "C" fn(ScriptId, *const SessionPlan) -> Status,
+    /// Goes back to the test session.
+    pub end_session: unsafe extern "C" fn(ScriptId),
+    /// The places on the grid.
+    pub grid: List<Pose>,
+    /// The lines of the chat, the oldest first.
+    pub chat: List<ChatLine>,
+    /// Writes a line into the player's own chat.
+    pub show_chat: unsafe extern "C" fn(ScriptId, name: Str, text: Str, Color) -> Status,
+    /// Sends a message or a command.
+    pub send_chat: unsafe extern "C" fn(ScriptId, text: Str) -> Status,
 }
 
 impl std::fmt::Debug for Api {

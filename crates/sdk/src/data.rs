@@ -4,6 +4,8 @@
 use std::fmt;
 use std::ops::{Add, Deref, Mul, Sub};
 
+use crate::session::ChatLine;
+
 /// A short text in a struct of the interface: UTF-8 that ends at the first zero. Use it like a
 /// `&str`.
 #[repr(C)]
@@ -653,6 +655,10 @@ codes! {
 #[repr(C, u32)]
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "scripts get a reference, and a box can't cross the C interface"
+)]
 pub enum Event {
     /// The player joined an event or opened a replay file. The session and the karts follow.
     Opened(EventKind),
@@ -729,11 +735,13 @@ pub enum Event {
         /// instead.
         time: i32,
     },
+    /// A line appeared in the chat. Those that scripts write or send don't come.
+    Chat(ChatLine),
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 15;
+    pub(crate) const COUNT: u32 = 16;
 }
 
 /// A place given along the track.

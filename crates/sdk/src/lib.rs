@@ -60,6 +60,7 @@ mod log;
 mod panel;
 #[doc(hidden)]
 pub mod runtime;
+mod session;
 mod sound;
 mod world;
 
@@ -71,6 +72,7 @@ pub use error::{Error, Result};
 pub use input::*;
 pub use log::Log;
 pub use panel::{Panel, Ui};
+pub use session::*;
 pub use sound::*;
 pub use world::*;
 

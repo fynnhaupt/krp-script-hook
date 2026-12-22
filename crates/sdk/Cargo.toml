@@ -38,6 +38,10 @@ crate-type = ["cdylib"]
 name = "horn"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "day_and_night"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]
