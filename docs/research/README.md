@@ -53,6 +53,7 @@ All observed unless marked.
 - **Live feed and getters.** An own message over 1,300 bytes can [hang the game](result-exports.md#messages-of-your-own) over UDP. Some getters [crash](result-exports.md#getters) for a session that the event doesn't have (read).
 - **The player's settings.** A changed global can [end up in `profile.ini`](profile-and-config.md#what-a-script-can-do-with-it), so put the old value back. Writing an INI file [deletes comment lines](profile-and-config.md#ini-files), and a crash meanwhile can lose the file (read). While the debug overlay shows in a test session, Ctrl+K and Ctrl+B [overwrite `registration.bin`](input.md#fixed-keys) of the kart or bodywork (read).
 - **Setups.** Engine call 487 [checks nothing](setup.md#what-a-script-can-do): a wrong index can read foreign memory (read), and the garage's "Done" writes the old setup back.
+- **Dedicated server.** Starting the event again [crashes the game of every driver on track](server-scripting.md#starting-the-event-again), an unknown track the server itself. A chat text over 99 bytes [overwrites a file pointer](server-scripting.md#when-a-message-arrives).
 - **Blocking the main thread.** The game [makes up for the time in one go](frame-order.md#long-frames), and the kart drives on with its last controls. Do slow work in a thread that never calls the game.
 
 ## With other players in the session
@@ -82,7 +83,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
-**On a [dedicated server](dedicated-server.md#a-hook-through-a-launcher)** the game loads no plugins, but a hook that a launcher loads works (observed).
+**On a [dedicated server](dedicated-server.md#a-hook-through-a-launcher)** the game loads no plugins, but a hook that a launcher loads works (observed). What it can read and do there: [server-scripting.md](server-scripting.md).
 
 ## All files
 
@@ -119,6 +120,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [network.md](network.md): client, server, player list, chat, packets
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
 - [dedicated-server.md](dedicated-server.md): what runs there, no plugins, commands, what it announces
+- [server-scripting.md](server-scripting.md): on a dedicated server: players, laps, events, disqualifying, restarting
 - [two-drivers.md](two-drivers.md): another player's kart, contact, chat, and what others see
 - [connection-quality.md](connection-quality.md): delay, lost packets and outages: how wrong another kart's pose gets
 - [content-files.md](content-files.md): how files are found, content lists, mods
