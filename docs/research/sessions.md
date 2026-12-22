@@ -11,12 +11,13 @@ How the game runs events, sessions, laps, penalties and classifications, and whe
 | Goal | How | Tried |
 | ---- | --- | ----- |
 | Read the session, its state, laps, results, penalties of every kart | Read the client's event struct at `0x5BC1A0` ([layout](#event-struct)), or call the [getters](#getters) | yes |
-| Know the finish line, splits and speed trap | Read `0x5BC534`, `0x5BC558`, `0x5BC57C`, `0x5BC5A0` once the player has joined. `TrackCenterline` gives `0` | yes |
+| Know the finish line, splits and speed trap | Read `0x5BC534`, `0x5BC558`, `0x5BC57C`, `0x5BC5A0` once the player has joined. `TrackCenterline` gives `0` outside replays | yes |
 | Know the checkpoints | Only the server has them: `0x5744B0` (count) and `0x5744B4`. That covers offline play, where the server runs in the same process | yes |
 | Know the start lights and flags | Call `0x1409e0` (lights), `0x140d90` (pit light), `0x13ff10` (flags of a kart) | yes |
 | See the green light | Poll the state: it goes from `32` to `16`. `RaceSessionState` does not come at a standing start | yes |
 | Start a session offline | Call `0x139000(session, 0, server time)` on the server; see [Trying a race alone](#trying-a-race-alone) | yes |
-| Disqualify a kart offline | Call `0x131790(race number)` | yes |
+| Disqualify a kart offline, only in a race | Call `0x131790(race number)` | yes |
+| Give a penalty offline, only in a race | Call `0x12fb40(0x572410, race number, offence, float seconds)`, or `0x12fe60(0x572410, race number, offence)` for a drop to last | yes |
 | Change laps, minutes, lines, checkpoints offline | Write them in the server's struct at `0x572410` (and the client's, for the display) | laps, minutes, a checkpoint |
 
 On someone else's server a script can only read: the server decides, and its struct is not in the player's process.
@@ -58,29 +59,29 @@ The event type is the first `int` of the struct.
 | ---- | ----- | -------- |
 | `1` | testing | `0` waiting, `1` testing: no length, state always `0`. The test session is this one, with session `1` (observed) |
 | `2` | race event, also a quick race (qualify and final only) | `0` waiting, `1` practice, `2` qualify, `3` warmup, `4` qualify heats, `5` second chance, `6` prefinal, `7` final |
-| `4` | challenge | `0` waiting, 120 s; then either `1` practice, in minutes, or `2` race, in laps |
+| `4` | challenge | `0` waiting, 120 s; then either `1` practice, in minutes, or `2` race, in laps. **The race never ends by its laps**: `0x12f220` marks karts as finished only with type `2` (observed: length 1, still running after 2 laps). It ends when every kart has retired or is disqualified |
 
 A replay sends `RaceEvent` with type `-1` (`0xef5a0`).
 
-**Session `0`** is the time before the first session, or an empty server: the console calls it `WAITING`. When the last kart leaves, the server goes back to it (`0x13acb0`), unless the setting at `0x9C` is on.
+**Session `0`** is the time before the first session, or an empty server: the console calls it `WAITING`. When the last kart leaves, the server goes back to it (`0x13acb0`), unless the setting `force_start` (`0x9C`) is on.
 
-**Order** (`0x12d3a0`): practice, qualify, warmup, prefinal, final; sessions without a length are left out. A server starts a timed session by itself as soon as an entry is there. It does not start a race from session `0`: that takes an admin. After the last session the same session starts again (observed: the final came back with state `256`); a dedicated server also asks `0x139b00` whether the event is over.
+**Order** (`0x12d3a0`): practice, qualify, warmup, prefinal, final; sessions without a length are left out. A server starts a timed session by itself as soon as an entry is there, or at once with `force_start`. It does not start a race from session `0`: that takes an admin. Only a resumed event (`resume` in the server's file) starts its next session by itself, also a race, after 15 minutes. After the last session the same session starts again (observed: the final came back with state `256`); a dedicated server also asks `0x139b00` whether the event is over.
 
 **Groups.** Practice, qualify and warmup are split into groups when there are more entries than the group size (36, or fewer if the track has fewer pit or grid stalls). There is room for two groups.
 
 **Heats and second chance** are in the code but do not run in `release14`: the event start (`0xa8de0`) sets their laps to `0`, and `0x1338b0` refuses to start them.
 
-**Race length.** The final's length is given in laps, or in percent of the kart's race distance (15 km unless the kart's files say otherwise): `floor(km × percent × 1000 / track length) + 1` laps. A prefinal can be set to the final's laps divided by 1.5.
+**Race length** (`0xa8de0`). The final's length is given in laps, or in percent of the race distance: `floor(km × percent / 100 × 1000 / track length) + 1` laps. The distance is the shortest `[race] length` (km) in the `.ini` files of the karts allowed on the server; stock karts have 10 to 30. With percent, the prefinal always gets the final's laps divided by 1.5, rounded up; with laps, only if it is set to `-1`.
 
 **Console** of a server (`0xad010`): `!start practice`, `qualify`, `warmup`, `qualifyheat`, `secondchance`, `prefinal`, `final`; `!black <id>`, `!eject`, `!kick`, `!admin`, `!track reset`. An admin's client asks for the same through game event 17 (`0xb27d0`).
 
 ## Session states
 
-Names from the server's log (`0xad9b0`).
+Names from the server's live feed (`0xad9b0`).
 
 | State | Name | Race | Practice, qualify, warmup |
 | ----- | ---- | ---- | ------------------------- |
-| `4096` | `GRIDEDITING` | an admin orders the grid; only with the setting at `0xA0` | |
+| `4096` | `GRIDEDITING` | an admin orders the grid; only with the setting `grid_edit` (`0xA0`) | |
 | `8192` | `GRIDEDITINGCOMPLETE` | 5 s, then `256` | |
 | `256` | `PRESTART` | karts go to their grid stalls, at most 120 s | |
 | `128` | `WARMUPLAP` | warm-up lap, if set | |
@@ -94,40 +95,45 @@ A public header names `64` "sighting lap"; no code here sets it.
 
 ### Race, step by step
 
-1. **`256`.** Ends when every kart on track has stood in its grid stall for 6 s, or after 120 s. A kart that has been on track for 5 s and is not wholly in its stall is disqualified for a jump start (observed, also with 4 cm outside). At the end, karts still in the pit become DNS.
+1. **`256`.** Ends when every kart has stood in its grid stall for 6 s, or after 120 s.
+   - A kart in the pit holds it up (observed), unless its player is away (entry `0x154`). At the end, karts still in the pit become DNS (observed).
+   - A kart that has been on track for 5 s and is not wholly in its stall is disqualified for a jump start (observed, also with 4 cm outside). The 5 s are not counted anew: a kart still on track from the session before, outside its stall, was out at once. So was the kart of an away player, although it stood in the pit (both observed).
 2. **`2048`, `128` or `32`**: rolling start, else warm-up lap, else the lights.
-3. **`128`.** Lasts `ceil(grace time × 1.5 / 60,000)` minutes ([grace time](#event-struct) at `0x390`). Ends early when every kart has crossed the line once and stood in its stall for 6 s.
+3. **`128`.** Lasts `ceil(grace time × 1.5 / 60,000)` minutes ([grace time](#event-struct) at `0x390`; observed: 2 minutes on a 588.5 m track). Ends early when every kart has crossed the line once and stood in its stall for 6 s (observed).
 4. **`32`.** Lasts 6 s plus a random 2 to 5 s (observed: 9,070 and 8,337 ms). [Jump starts](#penalties) are judged here.
-5. **`16`.** All karts' first lap is timed from the green light, not from the line (observed). The first kart to complete all laps ends the race; each other kart finishes at its next crossing. After the grace time, the rest count as finished too. When every kart has finished or retired, the state changes at once.
+5. **`16`.** All karts' first lap is timed from the green light, not from the line (observed). The first kart to complete all laps ends the race; each other kart finishes at its next crossing. After the grace time, the rest count as finished too. When every kart has finished or is out, the state changes at once (observed).
 6. **`512`**, then **`1024`** (observed: 60 s with the setting at `1`, then 5.0 s).
 
-Going back to the pit in the states `2048`, `128`, `32` and `16` retires the kart.
+Going back to the pit in the states `2048`, `128`, `32` and `16` retires the kart (observed in `128` and `16`). When all karts are out, the race ends as soon as it reaches `16`, so a rolling start went to `512` within 60 ms, while the start lights still ran their full time (both observed).
 
-**No message for the green.** The switch from `32` to `16` is made by the client itself when the time is up (`0x142040`). `RaceSessionState` already said `16` when state `32` began, since `0x857d0` passes `32` on as `16` in races (observed). At a rolling start the server does send `16`.
+**No message for the green.** The switch from `32` to `16` is made by the client itself when the time is up (`0x142040`). `RaceSessionState` already said `16` when state `32` began, since `0x857d0` passes `32` on as `16` in races (observed). A challenge's race passes on `32`, and nothing at the green (observed). At a rolling start the server does send `16` (observed).
 
 ### Timed sessions
 
-- The session time counts down to `0`. A lap started before that may be finished, for at most the grace time; a lap started later does not count.
-- 10 s after the last kart is done, the state goes to `32`.
+- The session time counts down to `0`. A lap started before that may be finished, for at most the grace time; a lap started later does not count. Observed: a lap that ended 32 s after the time was up counted.
+- 10 s after the last kart is done, the state goes to `32`; 5 s later the next session starts (both observed).
 
 ### Rolling start
 
-Limits, checked from 8 s after the start of state `2048` (read; not tried):
+The karts drive one lap behind the leader, then through the **corridor**: the last `corridors_length` metres before the finish line (`.rdf`; default 70, and no stock track sets it). The race starts when all karts still in have crossed the line once and are in the corridor.
 
-| Rule | Consequence |
-| ---- | ----------- |
-| Above 60 km/h, or below 20 km/h; in the corridor before the line 30 to 50 km/h | The excess (km/h × s) adds up. Half of it becomes a time penalty; above 20 it is a disqualification |
-| Too far behind the leader: position × 10 m near the corridor, up to position × 30 m elsewhere | Drop to last; a kart that is already last is disqualified |
-| Kart outside its lane in the corridor, by more than 0.5 / 1.0 / 1.5 m | 3 s / 10 s / disqualified |
-| Karts overtaken when the race starts | 10 s each, up to two; more is a disqualification |
+| Where | Rule | Consequence |
+| ----- | ---- | ----------- |
+| Outside the corridor, from 8 s after the start of the state | The leader: 20 to 60 km/h. Other karts: below 60 km/h, checked only while they are ahead of the leader | See below |
+| Same | Not too far behind the leader: position × 10 m while the leader is within 100 m before the corridor, growing to position × 30 m elsewhere. The second kart has position 1 | Drop to last; a kart with nobody behind it is disqualified |
+| In the corridor | 30 to 50 km/h, every kart | See below |
+| In the corridor | Each kart in its own lane, 2.5 m wide. The lane's middle is at `0x424` for even grid positions (from 0) and at `0x428` for odd ones | A corner of the wheelbase outside by more than 0.5 / 1.0 / 1.5 m: 3 s / 10 s / disqualified |
+| At the start of the race | No overtaking | 10 s per kart overtaken, up to two; more is a disqualification |
 
-The race starts when all karts are in the corridor and have crossed the line once. The corridor is the last `corridors_length` metres before the finish line (`.rdf`; default 70, and no stock track sets it).
+**Speed limits.** The excess adds up in km/h × s, apart for too fast and too slow. Every full 2 become 1 s of penalty; above 20 in all, the kart is disqualified.
+
+Tried with one kart: standing still after the start of the state led to a disqualification for being too slow after 9.0 s, at a sum of 20.4; a stretch at 65 km/h gave 3 s, one slightly too slow 1 s. In the corridor, 1.5 m beside the lane's middle gave 3 s, and 3 m beside it a disqualification on entering; both fit the limits above with the kart's width. The rules that need several karts are only read.
 
 ## Laps
 
 - **Lines.** Finish line, splits, speed trap and checkpoints are segments across the track. `0x14bf20` tests whether the kart's path between two ticks cuts one, and interpolates the moment, so times are finer than a tick. A line crossed backwards must be crossed back before it counts again.
 - **Start.** Outside races, timing starts at the first crossing of the finish line; the splits and speed traps before it do not count. The first `RaceSpeed` thus comes on the first lap (observed).
-- **A lap needs** both splits, the speed trap, and no visit to the pit (`0x12ef00`). Otherwise a race does not count the lap at all; a timed or test session counts it with lap time `0`.
+- **A lap needs** both splits, the speed trap, and no visit to the pit (`0x12ef00`). Otherwise a race does not count the lap at all, and its time runs on into the next one; a timed or test session counts it with lap time `0`.
 - **Missed checkpoints** are the game's track limits: there is no test for wheels off the track. Each checkpoint has a penalty in seconds in the `.rdf`; the missed ones are added up (`0x12d2f0`).
 
 | | Race | Timed and test session |
@@ -146,22 +152,22 @@ A result holds up to five penalties. A sixth offence disqualifies the kart (reas
 | ------- | ---- | ---- | ------- |
 | `1` | jump start | in the last 3 s of state `32`: kart not wholly in its stall, turned more than 8°, or faster than 0.5 m/s | 10 s (observed). Earlier than that: disqualified |
 | `2` | cutting | race lap with missed checkpoints | sum of the `.rdf` penalties (observed: 5) |
-| `3` | rolling start: speeding | see above | time |
-| `4` | rolling start: too slow | see above | time, or drop to last |
-| `5` | rolling start: corridor crossing | see above | 3 or 10 s |
+| `3` | rolling start: speeding | see above | time (observed) |
+| `4` | rolling start: too slow | see above | time (observed), or drop to last |
+| `5` | rolling start: corridor crossing | see above | 3 (observed) or 10 s, given when the race starts |
 | `6` | rolling start: overtaking | see above | 10 s per kart |
 
-Penalty types: `0` time in **seconds**, `1` drop to last. Time penalties are added to the race time when the classification is made; they do not change the lap times.
+Penalty types: `0` time in **seconds**, `1` drop to last; its value counts such drops in the session, and the kart dropped later is placed further back. Time penalties are added to the race time when the classification is made; they do not change the lap times.
 
 Kart state and reason of a disqualification:
 
 | State | Meaning | | Reason | Meaning |
 | ----- | ------- | - | ------ | ------- |
 | `0` | racing | | `0` | jump start |
-| `1` | DNS | | `1` | too many offences |
-| `2` | retired | | `2` | rolling start: speeding |
-| `3` | disqualified | | `3` | rolling start: too slow |
-| | | | `4` | rolling start: corridor crossing |
+| `1` | DNS (observed) | | `1` | too many offences (observed) |
+| `2` | retired (observed) | | `2` | rolling start: speeding |
+| `3` | disqualified (observed) | | `3` | rolling start: too slow (observed) |
+| | | | `4` | rolling start: corridor crossing (observed) |
 | | | | `5` | rolling start: overtaking |
 | | | | `6` | race director (observed with `0x131790`) |
 
@@ -170,7 +176,7 @@ Kart state and reason of a disqualification:
 - **Race** (`0x14c800`): more laps first, then the earlier end of the last lap plus time penalties. Before the first lap, the grid order counts, with karts dropped to last behind. Retired karts are ranked by their laps; behind all come the disqualified ones, then DNS.
 - **Timed** (`0x14a670`): best lap; on a tie, the one set first. Karts without a lap are ordered by race number. `0x14d910` makes the combined ranking of the groups.
 - **Grid** (`0x1323d0`): the prefinal's result, else the qualify ranking, else the order of the entries. Karts that are not there go last.
-- **Gaps** in a race (`0x1458c0`) change only at the finish line: a time if both karts have done the same laps, else a number of laps. They are `0` for the leader, and also when the other kart is DNS, retired or disqualified.
+- **Gaps** in a race (`0x1458c0`) change only at the finish line: a time if the kart is less than a full lap behind, taken at the last lap both have done, else a number of laps. A kart that has finished gets the difference in laps if there is one. They are `0` for the leader, when the other kart is DNS, retired or disqualified, and in a challenge.
 
 ## Flags and lights
 
@@ -182,16 +188,16 @@ Kart state and reason of a disqualification:
 | `2` | green | no yellow, and an incident at most 150 m behind |
 | `4` | blue | neither, and in a race after its first 10 s a kart with more laps is at most 100 m behind |
 
-An incident is a kart slower than 10 m/s on track area `0` (inferred: the asphalt), in races only after 10 s.
+An incident is a kart slower than 10 m/s on track area `0`, the track itself (not the pit lane), in races only after 10 s.
 
 | `b` | Flag | When |
 | --- | ---- | ---- |
-| `2` | green | first 20 s of the warm-up lap or rolling start |
+| `2` | green | first 20 s of the warm-up lap or rolling start (observed) |
 | `16` | white | the kart is about to start, or has just started, its last lap |
 | `32` | chequered | the time of a timed session is over |
 | `64` | chequered | the kart is about to finish its last lap, or the race is over (observed) |
 
-`16`, `32` and `64` show only from 200 m before the finish line to 100 m after it (observed for `64`). The HUD also knows `8`, black; nothing sets it.
+`16`, `32` and `64` show only from 200 m before the finish line to 100 m after it (observed). The HUD also knows `8`, black; nothing sets it.
 
 `0x1409e0(out int)`, the start lights:
 
@@ -199,9 +205,9 @@ An incident is a kart slower than 10 m/s on track area `0` (inferred: the asphal
 | ----- | ---- |
 | `1` to `4` | number of lights: at 2, 3, 4 and 5 s of state `32`; `4` stays until the start (observed) |
 | `5` | green: first 20 s of a race with a standing start (observed) |
-| `4` | also in `256` before a warm-up lap or rolling start, and in `2048` after 20 s |
+| `4` | also in `256` before a warm-up lap or rolling start and in a challenge, and in `2048` after 20 s (observed for the rolling start) |
 
-`0x140d90(out int)`, the pit exit light: `2` green while a session runs, `1` red in `256`, `128` and `32`, and when a timed session is over (observed in races and testing).
+`0x140d90(out int)`, the pit exit light: `2` green while a session runs, `1` red in `256`, `128` and `32`, and when a timed session is over (observed).
 
 The lamps on the track are set from these by `0x19940` and `0x19b10`; the flags are drawn by `0x1ad80`.
 
@@ -219,9 +225,10 @@ Offsets from `0x5BC1A0` (client) or `0x572410` (server). All fields are 4 bytes 
 | `0x88`, `0x8C` | warm-up lap, rolling start (flags) |
 | `0x90` | group size |
 | `0x98` | most karts in a prefinal or final: at most 34 |
-| `0x9C` | keep sessions running without karts (inferred). `1` in a test session (observed) |
-| `0xA0` | the admin may edit the grid before a race |
+| `0x9C` | `force_start` of a server: sessions start and go on without karts. `1` in a test session (observed) |
+| `0xA0` | `grid_edit`: the admin may edit the grid before a race |
 | `0xA4`, `0xA8`, `0xAC` | challenge: `0` practice or `1` race; practice minutes; race laps |
+| `0xB0` | a resumed event, 628 bytes, server only: number of entries, their race numbers and more. `0x17C`: the last session done; the order goes on after it. `0x320`: the last session to run (`pause_session`), `0` for the final |
 | `0x324` | physics world |
 | `0x328` | track id, `char[100]` |
 | `0x38C` | track length, `float` |
@@ -253,7 +260,7 @@ A stall: position along the centre line, lateral, angle, four corners (x, y, z e
 | `0x3E958`, `0x41660`, `0x44368` | second chance, prefinal, final |
 | `0x47070` | challenge sessions `1` and `2` |
 
-`0x14D30`, `0x1AFE8` and `0x212A0` hold the groups of practice, qualify and warmup: the number of groups, the entries per group (two `int`), and 50 race numbers per group.
+`0x14D30`, `0x1AFE8` and `0x212A0` hold the groups of practice, qualify and warmup: the number of groups, the entries per group (two `int`), and 50 race numbers per group. At `+0x19C` follows the combined ranking (`0x14d910`): 50 × 36 bytes with the race number, the group, the best lap (24 bytes) and its number.
 
 ### Entry (576 bytes)
 
@@ -273,6 +280,7 @@ A stall: position along the centre line, lateral, angle, four corners (x, y, z e
 | `0x110` | speed, m/s |
 | `0x11C` | four corners (x, y, z each): the corners of the wheelbase, front first |
 | `0x14C` | bit 0: incident, bit 2: about to be lapped |
+| `0x154` | the player is away: no input for 300 s (observed) |
 | `0x158` | the lap is spoilt by a pit visit |
 | `0x15C` | checkpoints passed in this lap, `int[50]`, server only |
 | `0x224` | lap timing: `0` running, `1` not started, `2` waiting for the race to start |
@@ -291,13 +299,16 @@ A stall: position along the centre line, lateral, angle, four corners (x, y, z e
 | `0x2800`, `0x2804` | most laps done by a kart, laps of the race |
 | `0x2808`, `0x280C` | the leader has finished, ms since then |
 | `0x2810` | random part of the start sequence, ms |
+| `0x2814` | how long all karts have been ready in state `256` or `128`, ms |
+| `0x2818` | number of drops to last |
 | `0x281C` | session time when the state last ended, ms |
 | `0x2828`, `0x282C` | length of the state, time in it, ms |
 | `0x2830` | classification, race numbers |
-| `0x28F8`, `0x29C0` | ranking by best lap, by ideal lap |
-| `0x2A88` | rankings by sector, `int[3][50]` |
+| `0x28F8` | ranking by best lap, only in races; in timed sessions the classification is that |
+| `0x29C0` | ranking by ideal lap, only in timed sessions |
+| `0x2A88` | rankings by sector, `int[3][50]`, only in timed sessions |
 | `0x2CE0`, `0x2CE4`, `0x2CE8` | conditions, air temperature, track temperature |
-| `0x2CEC`, `0x2CF0` | wind (inferred) |
+| `0x2CEC`, `0x2CF0` | wind speed, wind direction |
 
 ### Result (184 bytes)
 
@@ -305,7 +316,10 @@ A stall: position along the centre line, lateral, angle, four corners (x, y, z e
 | ------ | ------- |
 | `0x00`, `0x04` | state, reason of a disqualification ([values](#penalties)) |
 | `0x08` | laps done |
-| `0x1C`–`0x28` | sums of the rolling start limits |
+| `0x0C` | has made a jump start |
+| `0x10`, `0x14` | line crossings before the start and in the race |
+| `0x1C`, `0x20` | rolling start: excess speed not yet penalised, and in all (km/h × s, `float`) |
+| `0x24`, `0x28` | the same for too slow |
 | `0x2C` | has finished |
 | `0x30`, `0x34` | number of the best lap, of the lap with the best speed; `0` for none |
 | `0x38` | numbers of the laps with the best sectors, `int[3]` |
@@ -330,7 +344,7 @@ Functions of the client that only read its struct. They return `0`, or `1` when 
 | `0x146810` | race number, session, group, out | laps done |
 | `0x144ef0` | race number, session, group, out lap, out | last lap, and how many earlier laps were faster (`-1` without a time) |
 | `0x1450f0` | race number, session, group, out lap, out | best lap and its number |
-| `0x1473c0`, `0x1477d0` | session, group, position from 0, out | race number at a position of the classification, of the best-lap ranking |
+| `0x1473c0`, `0x1477d0` | session, group, position from 0, out | race number at a position of the classification; of the best-lap ranking (races only) |
 | `0x1471d0` | race number, session, group, out | position, from 0 |
 | `0x141660` | race number, session, group, out, out | state and reason |
 | `0x141c10` | race number, session, group, out | number of penalties |
@@ -349,25 +363,30 @@ A test session can be turned into a race, which helps to test scripts. The steps
 3. Place the kart in its grid stall with engine call 481 ([engine-calls.md](engine-calls.md#placing-a-vehicle)). The point it places is the middle of the front axle (observed). Stall 0 is at `0x5736A0`.
 4. Call `0x139000(7, 0, t)`, with `t` from `0x562F80` (`int`, the server's time).
 
+`0x139000` returns `0` when it starts the session, else `1`: with event types `1` and `4`, and for a session without a length. If a session is running, it ends that one and starts the new one 5 s later (observed).
+
+The same works for a timed session (its minutes in step 1, its number in step 4), a warm-up lap (`0x88`) and a rolling start (`0x8C`). Weather for them: qualify `0x410138`, warmup `0x410150`, all races `0x410168`.
+
 ## Runtime check
 
 Runtime check (2026-12-22, `release14`; the probe on the test track, nobody at the controls). Expected beforehand: the values the code predicts, as noted here.
 
 - **Test session.** Five laps driven, one of them with the first checkpoint moved away in the server's struct. The struct fields marked "observed" were read from dumps of both structs and matched the `.rdf`.
-- **Races.** The test session was turned into a race as above, several times. The races covered: a kart outside its stall, a standing start, three and four laps, a start 2.8 s too early, a lap with a missed checkpoint, and the end of a race up to its restart. Then `0x131790`, and a switch to type `4`.
+- **Races.** The test session was turned into a race as above, several times: a kart outside its stall, a standing start, one to four laps, a start 2.8 s too early, a lap with a missed checkpoint, a race up to its restart, and `0x131790`.
+- **A second, independent series** repeated the most important claims and added: a qualify session of 1 minute followed by the final, a warm-up lap, rolling starts (standing still, too fast, too slow, beside the lane), retiring, DNS, an away player, the penalty functions, and a challenge's practice and race.
 
 Observed, besides the marks above:
 
 - A lap with a missed checkpoint: `RunLap` `4, 0, 0, 0` in the test session (lap, invalid, time, rank); `1, 1, 49637, 1` in the race, just after `RaceCommunication` with offence `2` and time `5`.
 - The early start: `RaceCommunication` with offence `1`, lap `0`, time `10`, at the green light. With both penalties, `RaceClassification` showed 15,000 ms.
-- Both cases of `RaceSplit`, `RaceSpeed` and `RaceLap` in a race carried session `7`, group `0`.
+- `RaceSplit`, `RaceSpeed` and `RaceLap` carried session `7`, group `0` in the final.
+- `0x12fb40` with 4.2 s gave 5 s; the sixth penalty disqualified the kart with reason `1`. `0x141f30` then gave a sum of 20 s for four of them.
 - The challenge's practice started by itself after session `0`, whose waiting time was `0` here.
 
-Not covered: more than one kart, so gaps, blue flags, overtaking and lapped karts; rolling start and warm-up lap; penalties of type `1`; retiring; groups; the end of a timed session; a challenge's race; a real server.
+Not covered: more than one kart, so gaps, yellow and blue flags, overtaking, lapped karts and the distance to the leader; groups; editing the grid; a real server.
 
 ## Unknowns
 
-- Everything listed as not covered, in particular the rolling start limits, which are read from long decompiled code only.
-- The layout of the combined rankings behind the group lists, and of the block at `0xB0` (inferred: which entries may take part after a restart, booking).
-- What track area `0` is for the yellow flag.
+- Everything listed as not covered; it is read from the code only.
+- What the setting at `0x94` does.
 - How a player sees and hears flags and lights; only a person can check that.

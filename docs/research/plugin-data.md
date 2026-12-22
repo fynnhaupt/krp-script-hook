@@ -17,6 +17,7 @@ Field names come from the code: where a value is read, how it is converted, and 
 - **`RaceClassification` holds garbage in a challenge** (event type `4`): only its head is valid (observed).
 - **The green light sends no callback** at a standing start; see [sessions.md](sessions.md#race-step-by-step).
 - **`TrackCenterline`'s race data is `0`** outside replays; read the lines from the event struct instead.
+- **A challenge's race does not end by its laps** in `release14`; see [sessions.md](sessions.md#event-types-and-sessions).
 
 ## Shared values
 
@@ -48,15 +49,15 @@ What the sessions are and how they follow each other is in [sessions.md](session
 
 **Session group** (`int`): the index of a session among several of the same kind. The CSV export names practice, qualify and warmup files with group + 1, and qualify heats with two letters that `0x144c60` derives from the group.
 
-**Session state** (`int`): a value per session record (its `int` at `+0xC`). It is always `0` in a test session and in session `0`. The names are the ones the server logs (`0xad9b0`); more in [sessions.md](sessions.md#session-states).
+**Session state** (`int`): a value per session record (its `int` at `+0xC`). It is always `0` in a test session and in session `0`. The names are those of the server's live feed (`0xad9b0`); more in [sessions.md](sessions.md#session-states).
 
 | Value | Timed session (practice, qualify, warmup) | Race (sessions `4`–`7`, challenge session `2`) |
 | ----- | ----------------------------------------- | ----------------------- |
 | `4096`, `8192` | | an admin orders the grid; done |
 | `256` | | pre-start: the karts go to the grid; the session time counts down from 120 s (observed) |
-| `128` | | warm-up lap; the session time counts down, here from 180,000 (observed) |
-| `2048` | | rolling start |
-| `32` | over: `0x857d0` writes the CSV export, and the session time counts up from 0 (code and observed) | start lights, 8 to 11 s; the session time counts down (observed). `RaceSessionState` passes it on as `16` |
+| `128` | | warm-up lap; the session time counts down, from 180,000 or 120,000, by the track's length (observed) |
+| `2048` | | rolling start (observed) |
+| `32` | over: `0x857d0` writes the CSV export, and the session time counts up from 0 (code and observed) | start lights, 8 to 11 s; the session time counts down (observed). `RaceSessionState` passes it on as `16` in sessions `4`–`7` |
 | `16` | running; the session time is the remaining time (code and observed) | running; the session time is the elapsed time (observed) |
 | `512` | | over: `0x857d0` writes the CSV export; the session time counts up from 0 (code and observed) |
 | `1024` | | completed, 5 s before the next session (observed) |
@@ -130,7 +131,7 @@ Both are built in `0x85db0` from one network lap message. `RunLap` is sent only 
 | `0x14` | lap time in ms |
 | `0x18`, `0x1C` | split 1 and split 2 in ms (observed: the same values as `RunSplit`) |
 | `0x20` | the lap's speed from `RaceSpeed` (`float`; observed) |
-| `0x24` | `0`, `1` or `2`. The code sets it only when exactly one of the driver's earlier laps was faster (`0x144ef0` reports `1`), and then `2` if this driver leads the session (`0x1473c0`, `0x1477d0`), else `1`. Observed: `0` for the laps of 65.4 s and 55.9 s, `2` for the slower 60.6 s after them. The header calls it `m_iBest`: `1` a personal best, `2` the overall best. The code compares the count of faster laps with `1` instead of `0`, so the value comes with the second-best lap (inferred: a bug). In event type `4` only `1` occurs |
+| `0x24` | `0`, `1` or `2`. The code sets it only when exactly one of the driver's earlier laps was faster (`0x144ef0` reports `1`), and then `2` if this driver leads the session (`0x1473c0`, `0x1477d0`), else `1`. Observed: `0` for the laps of 65.4 s and 55.9 s, `2` for the slower 60.6 s after them. The header calls it `m_iBest`: `1` a personal best, `2` the overall best. The code compares the count of faster laps with `1` instead of `0`, so the value comes with the second-best lap (inferred: a bug). In event type `4` only `1` occurs (read) |
 
 ## `RunSplit` (12 bytes) and `RaceSplit` (24 bytes)
 
@@ -224,9 +225,9 @@ Built in `0x857d0`.
 | `0x00` | session |
 | `0x04` | session group |
 | `0x08` | session state |
-| `0x0C` | length of the state in ms (header: session length, `0` for no limit). Observed `180000` with state `128`, else `0` |
+| `0x0C` | length of the state in ms (header: session length, `0` for no limit). Observed: `180000` and, on a shorter track, `120000` with state `128`; the length of the start lights with state `32` in a challenge's race; else `0` |
 
-For sessions `4`–`7`, a state of `32` is passed on as `16`, and `0x0C` as the length `0x146d90` reports, which is `0` for these sessions. Observed: in a race, `RaceSessionState` came with `128`, `16` and `512`; the `32` that `RaceClassification` showed for 11 s arrived here as `16`, while the race was not yet running.
+For sessions `4`–`7`, a state of `32` is passed on as `16`, and `0x0C` as the length `0x146d90` reports, which is `0` for these sessions. Observed: in a race, `RaceSessionState` came with `128`, `16` and `512`; the `32` that `RaceClassification` showed for 11 s arrived here as `16`, while the race was not yet running. A second `16` came only at a rolling start, when the race began. In a challenge's race, `32` came as `32` with its length (`8573`), and nothing at the green.
 
 ## `RaceCommunication` (40 bytes)
 
@@ -243,9 +244,9 @@ Built in `0x86580`, which also writes the message into the chat. The meanings co
 | `0x18` | offence, with type `2`: `1` jump start, `2` cutting, `3` rolling start speeding, `4` rolling start too slow, `5` rolling start corridor crossing, `6` rolling start overtaking |
 | `0x1C` | with type `2`: index of the lap in which it happened, from 0 |
 | `0x20` | with type `2`, the penalty: `0` time, `1` position (dropped to last) |
-| `0x24` | with type `2`: the penalty time in **seconds** (observed: `10` for a jump start, `5` for a cut) |
+| `0x24` | with type `2`: the penalty time in **seconds** (observed: `10` for a jump start, `5` for a cut); with a position penalty, how many of these the session has seen so far (observed: `1`) |
 
-The server sets only the fields of the message's type. The others hold garbage (observed). The header's numbers differ: it leaves out reason `2` and offence `2` and counts on from `3`, gives the penalty types as `1` and `2`, and the time in milliseconds. The table follows the code; offences `1` and `2`, penalty type `0`, reasons `0` and `6` were observed.
+The server sets only the fields of the message's type. The others hold garbage (observed). The header's numbers differ: it leaves out reason `2` and offence `2` and counts on from `3`, gives the penalty types as `1` and `2`, and the time in milliseconds. The table follows the code; states `1` to `3`, offences `1` to `5`, both penalty types, and reasons `0`, `1`, `3`, `4` and `6` were observed (penalty type `1` and reason `1` by calling the server's penalty functions).
 
 Observed once, on joining a server: type `1` with state `0` and all other fields `0`.
 
@@ -305,7 +306,7 @@ Race data (16 bytes), from `0x13fc30`:
 | `0x04`, `0x08` | `0x5BC558`, `0x5BC57C`: the two splits |
 | `0x0C` | `0x5BC5A0`: the speed trap |
 
-On joining, all four are `0` (observed): `0x141fc0` clears the event struct just before `TrackCenterline`, and the lines come in a later message (`0x13fd90`). Afterwards the addresses hold them (observed: `60`, `250`, `400`, `90` on the test track, as in its `.rdf`). When a replay is loaded, the four come from the replay (`0x158e40`), so they are likely set there (inferred).
+On joining, all four are `0` (observed): `0x141fc0` clears the event struct just before `TrackCenterline`, and the lines come in a later message (`0x13fd90`). Afterwards the addresses hold them (observed: `60`, `250`, `400`, `90` on the test track, as in its `.rdf`). When a replay is loaded, the four come from the replay's header (`0x158e40`), and saved replays hold the right values (`60`, `250`, `400`, `90` in four files from the test track). So the race data is set there; the callback itself was not watched.
 
 ## `RaceVehicleData`
 
@@ -339,12 +340,11 @@ Observed:
 
 Not covered by that run: other karts on the server, sessions `1` and `3`–`6`, invalid laps, penalties, and event types `1` and `4`.
 
-Second runtime check (2026-12-22, `release14`; the probe on the test track, nobody at the controls): a test session (event type `1`), then that session turned into a race and into a challenge by writing to the game's structs. The method and what was driven are in [sessions.md](sessions.md#runtime-check). It gave the rows above on invalid laps, penalties, the unset fields, and event types `1` and `4`.
+Second runtime check (2026-12-22, `release14`; the probe on the test track, nobody at the controls): a test session (event type `1`), then that session turned into a race and into a challenge by writing to the game's structs. The method and what was driven are in [sessions.md](sessions.md#runtime-check). It gave the rows above on invalid laps, penalties, the unset fields, and event types `1` and `4`. An independent series added a qualify session, warm-up lap, rolling starts, retiring, DNS and a challenge's race.
 
-Not covered by either: several karts, sessions `1` and `3`–`6` with event type `2`, and replays.
+Not covered by any: several karts, sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
 
 ## Unknowns
 
 - How the callbacks look with several drivers, in particular gaps, `RaceRemoveEntry`, and `RaceAddEntry` when a driver leaves.
-- Whether the `TrackCenterline` race data is set in a replay.
 - What `RaceAddEntry`'s field at `0x194` is meant to say when it comes as `1` for the player's own kart.
