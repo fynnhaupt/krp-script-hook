@@ -27,7 +27,7 @@ def main(folder, seconds, speed):
     at, v, worst, last, heading, rest = 0, 0.0, 0.0, None, None, ""
     with open(os.path.join(folder, "log.txt")) as log:
         log.seek(0, 2)
-        send("watch 40", "steer 0", "throttle 0.5")
+        send("watch 40", "steer 0", "throttle 0.5", "brake 0")
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             time.sleep(.01)

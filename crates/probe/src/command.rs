@@ -23,7 +23,7 @@ pub enum Command {
     Leave,
     /// Close the game from anywhere.
     Quit,
-    /// Save a screenshot into a folder.
+    /// Save a screenshot into a folder. Refused if the game started minimized.
     Shot(String),
     /// Log the state once.
     State,
@@ -51,6 +51,16 @@ pub enum Command {
     Trace(usize, u32),
     /// Log how often each engine call came since the last time.
     Counts,
+    /// Go on with the rest of the commands after so many milliseconds.
+    Wait(u64),
+    /// Write a value before every frame: `hold <address> <type> <value>`; `hold off` ends all.
+    Hold(Option<(String, Vec<u8>)>),
+    /// Replace an argument each time the game makes an engine call: `set <id> <number>
+    /// <argument>`, counted from 1 after the id; `set off` ends all.
+    Set(Option<(usize, usize, Argument)>),
+    /// Run a command after each time the game makes an engine call, and before its next one:
+    /// `after <id> <command>`; `after off` ends all. Only the first run is logged.
+    After(Option<(usize, String)>),
     /// Log the data of a plugin callback, by name, or of `all` but the ones sent every frame.
     /// `off` stops.
     Callbacks(String),
@@ -66,6 +76,10 @@ pub enum Argument {
     Text(String),
     /// `p:<address>`
     Address(String),
+    /// `v:<address>`: the `i32` found there, such as a handle
+    Read(String),
+    /// `floats:1,0,0`: a buffer with these `float`s
+    Floats(Vec<f32>),
     /// `out:64`: a zeroed buffer of that size, logged after the call.
     Out(usize),
 }
@@ -81,6 +95,13 @@ impl Argument {
             "f32" => Self::Value(value.parse::<f32>().ok()?.to_bits().into()),
             "s" => Self::Text(value.to_owned()),
             "p" => Self::Address(value.to_owned()),
+            "v" => Self::Read(value.to_owned()),
+            "floats" => Self::Floats(
+                value
+                    .split(',')
+                    .map(|float| float.parse().ok())
+                    .collect::<Option<_>>()?,
+            ),
             "out" => Self::Out(size(value)?),
             _ => return None,
         })
@@ -131,6 +152,15 @@ impl Command {
             };
         }
         match (name, arg) {
+            ("after", "off") => Some(Self::After(None)),
+            ("after", rest) => {
+                let (id, command) = rest.split_once(' ')?;
+                // `after` holds a lock that another `after` would need
+                if matches!(Self::parse(command)?, Self::After(_)) {
+                    return None;
+                }
+                Some(Self::After(Some((id.parse().ok()?, command.to_owned()))))
+            }
             ("start", "") => Some(Self::Start),
             ("to-pit", "") => Some(Self::ToPit),
             ("leave", "") => Some(Self::Leave),
@@ -173,6 +203,18 @@ impl Command {
             ["engine", id, ref rest @ ..] => Self::Engine(id.parse().ok()?, arguments(rest)?),
             ["call", address, ref rest @ ..] => Self::Call(address.to_owned(), arguments(rest)?),
             ["trace", id, count] => Self::Trace(id.parse().ok()?, count.parse().ok()?),
+            ["wait", ms] => Self::Wait(ms.parse().ok()?),
+            ["hold", "off"] => Self::Hold(None),
+            ["hold", address, kind, value] => Self::Hold(Some((
+                address.to_owned(),
+                Type::parse(kind)?.encode(value)?,
+            ))),
+            ["set", "off"] => Self::Set(None),
+            ["set", id, number, argument] => Self::Set(Some((
+                id.parse().ok()?,
+                number.parse().ok()?,
+                Argument::parse(argument)?,
+            ))),
             ["counts"] => Self::Counts,
             ["callbacks", name] => Self::Callbacks(name.to_owned()),
             _ => return None,
@@ -223,6 +265,16 @@ mod tests {
     }
 
     #[test]
+    fn a_command_can_follow_an_engine_call() {
+        assert_eq!(
+            Command::parse("after 66 engine 5"),
+            Some(Command::After(Some((66, "engine 5".to_owned()))))
+        );
+        assert_eq!(Command::parse("after 66 fly"), None);
+        assert_eq!(Command::parse("after 66 after off"), None);
+    }
+
+    #[test]
     fn a_count_may_be_left_out() {
         assert_eq!(
             Command::parse("peek slot+4 i32"),
@@ -247,6 +299,9 @@ mod tests {
             r"dump 0x10 4 ..\file",
             "engine x",
             "engine 5 x:1",
+            "engine 5 floats:1,x",
+            "wait",
+            "set 176 1",
             r#"engine 5 "s:open"#,
         ] {
             assert_eq!(Command::parse(line), None, "{line:?}");
