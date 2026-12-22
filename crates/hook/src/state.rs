@@ -710,13 +710,20 @@ struct Point {
     beside: f32,
 }
 
+/// The engine makes an index from a number without checking that it is one.
+fn is_finite(point: Vec3) -> bool {
+    [point.x, point.y, point.z]
+        .iter()
+        .all(|part| part.is_finite())
+}
+
 pub fn ground(below: Vec3) -> Option<Ground> {
     const GROUND: usize = 0x1E54F0;
     type FindGround = unsafe extern "C" fn(usize, f32, f32, f32, i32, *mut Point) -> i32;
     /// Rubber, marbles and wetness too
     const EVERYTHING: i32 = 0;
 
-    track_length()?;
+    track_length().filter(|_| is_finite(below))?;
     let mut point = Point::default();
     // SAFETY: the track is loaded, and the function has this signature. The engine call for it
     // leaves out what is on the ground.
@@ -736,7 +743,7 @@ pub fn ground(below: Vec3) -> Option<Ground> {
 }
 
 pub fn track_position(point: Vec3) -> Option<TrackPosition> {
-    track_length()?;
+    track_length().filter(|_| is_finite(point))?;
     let [x, y, z] = [point.x, point.y, point.z].map(f64::from);
     let mut position = TrackPosition::default();
     // SAFETY: the track is loaded, and the engine writes one number through each pointer.
@@ -755,7 +762,7 @@ pub fn track_position(point: Vec3) -> Option<TrackPosition> {
 }
 
 pub fn track_pose(position: TrackPosition) -> Option<Pose> {
-    track_length()?;
+    track_length().filter(|_| position.along.is_finite() && position.beside.is_finite())?;
     let mut point = Point::default();
     // SAFETY: the track is loaded, and the engine writes the first 60 bytes of a point.
     let failed = unsafe {

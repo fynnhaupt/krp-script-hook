@@ -4,7 +4,7 @@
 //! in `docs/research/plugin-data.md`. Sessions and drivers are watched instead: no callback comes
 //! when the lights go out, nor always when a driver leaves.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_void};
 
 use krp_script_hook_sdk::{
@@ -23,6 +23,8 @@ struct Watched {
 
 thread_local! {
     static WATCHED: RefCell<Watched> = RefCell::default();
+    /// The game has started a session, maybe the same one again
+    static STARTED: Cell<bool> = const { Cell::new(false) };
 }
 
 impl Watched {
@@ -61,6 +63,9 @@ pub fn watch() {
     };
     let events = WATCHED.with_borrow_mut(|watched| {
         // While the game changes the session, there may be none for a moment
+        if now.session.is_some() && STARTED.take() {
+            watched.session = None;
+        }
         now.session = now.session.or(watched.session);
         let events = watched.changes(&now);
         *watched = now;
@@ -145,6 +150,11 @@ fn communication(data: &[u8]) -> Option<Event> {
     }
 }
 
+/// While joining, the game repeats the best laps, penalties and the like from before.
+fn is_joining() -> bool {
+    state::screen().ends_with("connection")
+}
+
 /// Decodes the data of a callback and tells the scripts.
 ///
 /// # Safety
@@ -161,7 +171,12 @@ unsafe fn tell(
     // SAFETY: guaranteed by the caller.
     let data = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), needed) };
     protect("an event", || {
-        if let Some(event) = decode(data) {
+        let event = decode(data);
+        if let Some(event @ Event::Opened(_)) = event {
+            host::event(event);
+        } else if let Some(event) = event
+            && !is_joining()
+        {
             host::event(event);
         }
     });
@@ -190,6 +205,11 @@ pub extern "C" fn RaceDeinit() {
         WATCHED.take();
         host::event(Event::Closed);
     });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn RaceSession(_data: *const c_void, _size: c_int) {
+    STARTED.set(true);
 }
 
 #[unsafe(no_mangle)]

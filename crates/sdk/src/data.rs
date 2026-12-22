@@ -254,17 +254,18 @@ pub struct Wheel {
     pub contact: Vec3,
     /// Where the ground's surface points there.
     pub normal: Vec3,
-    /// Its place and direction. Only for the player's kart.
+    /// Its place and direction. `0` for the karts of other players.
     pub pose: Pose,
     /// Slip along the wheel, as a multiple of where the tyre grips best.
     pub slip_ratio: f32,
     /// Slip to the side, as a multiple of where the tyre grips best.
     pub slip_angle: f32,
-    /// How fast it turns, in radians per second. Only for the player's kart.
+    /// How fast it turns, in radians per second. For the karts of other players only the front
+    /// wheels have it.
     pub angular_speed: f32,
     /// Its radius under load, in metres. Only for the player's kart.
     pub radius: f32,
-    /// Wear of the tread's three zones. Only for the player's kart.
+    /// Wear of the tread's three zones. `0` for the karts of other players.
     pub wear: [f32; 3],
 }
 
@@ -302,7 +303,7 @@ pub struct KartState {
     pub rpm: f32,
     /// The gear; `0` is neutral, or a kart without a gearbox.
     pub gear: i32,
-    /// The engine doesn't run. Only for the player's kart.
+    /// The engine doesn't run.
     pub is_stalled: bool,
     /// The driver is tucked in.
     pub is_tucked: bool,
@@ -639,6 +640,9 @@ codes! {
 /// Something that happened in the game; see [`Script::event`](crate::Script::event).
 ///
 /// `number` is the race number of the kart it is about, and may be the player's.
+///
+/// Laps and penalties from before the player joined don't come; ask
+/// [`Context::standings`](crate::Context::standings) for them.
 //
 // The C interface passes it as this tagged union. New ones go to the end.
 #[repr(C, u32)]
@@ -649,7 +653,8 @@ pub enum Event {
     Opened(EventKind),
     /// The event or the replay file was closed.
     Closed,
-    /// Another session runs now, also the first one after [`Opened`](Self::Opened).
+    /// Another session runs now, or the same one began again, which clears its laps. Also comes for
+    /// the first one after [`Opened`](Self::Opened).
     SessionStarted {
         /// Its kind.
         kind: SessionKind,
