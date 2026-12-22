@@ -46,7 +46,7 @@ What a script does with something that has one owner at a time, such as a drivin
 _Avoid_: lock, override, claim
 
 **World object**:
-A model, a simple shape or a solid box that a script has put into the world. It stays until the script drops it, stops, or the event closes.
+A model, a simple shape or a solid box that a script has put into the world. It stays until the script drops it or stops; a solid box also goes when the track closes.
 _Avoid_: prop, entity
 
 **Spawned kart**:

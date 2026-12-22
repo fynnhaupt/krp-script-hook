@@ -534,7 +534,7 @@ impl Context {
 
     /// Draws at places in the world, for this frame. As with [`draw`](Self::draw), only what
     /// [`Script::frame`](crate::Script::frame) and [`Script::hotkey`](crate::Script::hotkey) draw
-    /// shows up.
+    /// shows up, and nothing in the main menu.
     pub fn draw_in_world(&self) -> WorldDraw<'_> {
         WorldDraw {
             context: self,
@@ -611,7 +611,7 @@ impl Context {
     }
 
     /// Everything solid on a straight way of a length, the nearest first: ground, walls, objects,
-    /// solid boxes and karts. A kart has several parts and can be there more than once.
+    /// solid boxes and karts. Each kart is there once, with its nearest part.
     ///
     /// The [ground](Self::ground) below a point is cheaper to ask for.
     pub fn cast_ray(&self, from: Vec3, direction: Vec3, length: f32) -> Vec<RayHit> {

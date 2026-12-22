@@ -385,6 +385,7 @@ struct Spawned {
     script: ScriptId,
     number: u32,
     vehicle: c_int,
+    look: KartLook,
     model: Option<Model>,
     is_shown: bool,
     particles: Option<Memory>,
@@ -521,6 +522,7 @@ pub fn spawn(
             script,
             number,
             vehicle,
+            look: *look,
             model: None,
             is_shown: false,
             particles: None,
@@ -746,17 +748,22 @@ impl Ghost {
 }
 
 fn with_ghost(script: ScriptId, number: u32, change: impl FnOnce(&mut Ghost)) {
-    GHOSTS.with_borrow_mut(|ghosts| {
-        let own = |ghost: &&mut Ghost| (ghost.script, ghost.number) == (script, number);
-        if let Some(ghost) = ghosts.iter_mut().find(own) {
-            change(ghost);
-            ghost.show();
-        }
+    // Out of the list meanwhile, or it would stay borrowed after a crash in the game's functions
+    let ghost = GHOSTS.with_borrow_mut(|ghosts| {
+        let own = |ghost: &Ghost| (ghost.script, ghost.number) == (script, number);
+        let index = ghosts.iter().position(own)?;
+        Some(ghosts.swap_remove(index))
     });
+    if let Some(mut ghost) = ghost {
+        change(&mut ghost);
+        ghost.show();
+        GHOSTS.with_borrow_mut(|ghosts| ghosts.push(ghost));
+    }
 }
 
 pub fn place_ghost(script: ScriptId, number: u32, pose: &GhostPose) {
-    with_ghost(script, number, |ghost| ghost.pose = Some(*pose));
+    let pose = *pose;
+    with_ghost(script, number, |ghost| ghost.pose = Some(pose));
 }
 
 pub fn fade_ghost(script: ScriptId, number: u32, opacity: f32) {
@@ -835,7 +842,18 @@ fn free_all(fits: impl Fn(ScriptId, u32) -> bool) {
 pub fn frame() {
     let gone: Vec<_> = SPAWNED
         .with_borrow_mut(|karts| karts.extract_if(.., |kart| kart.script == NOBODY).collect());
+    for kart in &gone {
+        vehicle::forget(kart_number(kart.number));
+    }
     drop(gone);
+}
+
+/// The parts and paints that a spawned kart was made with.
+pub fn look(kart: i32) -> Option<KartLook> {
+    SPAWNED.with_borrow(|karts| {
+        let own = karts.iter().find(|own| kart_number(own.number) == kart)?;
+        Some(own.look)
+    })
 }
 
 /// Frees a kart or a ghost, if this script has it.

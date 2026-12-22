@@ -247,6 +247,17 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
                 .spawn_kart(&look, vector(0)?, number(3)?)
                 .map(|new| world.karts.push(new))
         }
+        // Two karts in one frame, and the first of them again
+        "both" => {
+            let [first, second] = [0, 1].map(|index| world.karts.get(index));
+            let [first, second] = [first?.number(), second?.number()];
+            let there = pose(4)?;
+            context
+                .move_kart(first, &pose(0)?)
+                .and_then(|()| context.move_kart(second, &there))
+                .and_then(|()| context.set_angular_velocity(first, Vec3::new(0.0, 1.0, 0.0)))
+        }
+        "lookof" => return Some(format!("{:?}", context.kart_look(number(0)? as i32))),
         "drive" => {
             let controls = KartControls {
                 steer: number(1)?,

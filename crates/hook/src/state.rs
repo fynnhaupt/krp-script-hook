@@ -191,17 +191,25 @@ pub fn connected() -> Vec<i32> {
     numbers
 }
 
+/// The recorder's entry for a kart.
+fn recorded(slot: usize) -> Option<usize> {
+    // SAFETY: the slots and the recorder's table are static data; the index is checked.
+    unsafe {
+        usize::try_from(game::read::<i32>(slot + 0x9ED0))
+            .ok()
+            .filter(|index| *index < SLOT_COUNT)
+            .map(|index| RECORDED + RECORDED_SIZE * index)
+            .filter(|entry| game::read::<i32>(*entry) != 0)
+    }
+}
+
 pub fn karts() -> Vec<Kart> {
     let player = if has_sessions() { player_slot() } else { None };
     slots()
         .map(|slot| {
             // SAFETY: the slots and the recorder's table are static data; the index is checked.
             unsafe {
-                let recorded = usize::try_from(game::read::<i32>(slot + 0x9ED0))
-                    .ok()
-                    .filter(|index| *index < SLOT_COUNT)
-                    .map(|index| RECORDED + RECORDED_SIZE * index)
-                    .filter(|entry| game::read::<i32>(*entry) != 0);
+                let recorded = recorded(slot);
                 let mut kart = Kart {
                     number: number(slot),
                     is_player: player == Some(slot),
@@ -348,9 +356,32 @@ pub fn remote_bodies() -> Vec<(i32, i32)> {
 
 /// The parts and paints of a kart.
 pub fn kart_look(race_number: i32) -> Option<KartLook> {
+    if race_number < 0 {
+        return karts::look(race_number);
+    }
     let slot = slots().find(|slot| number(*slot) == race_number)?;
-    // SAFETY: the slots are static data.
+    // SAFETY: the slots and the recorder's table are static data.
     unsafe {
+        // The slots of a replay file have no texts
+        if game::read::<u8>(slot + 0x30) == 0 {
+            let entry = recorded(slot)?;
+            return Some(KartLook {
+                kart: text32(entry + 36),
+                bodywork: text32(entry + 68),
+                paint: text32(entry + 100),
+                intake: text32(entry + 136),
+                intake_paint: text32(entry + 168),
+                helmet: text32(entry + 200),
+                helmet_paint: text32(entry + 232),
+                suit_paint: text32(entry + 264),
+                suit_font: text32(entry + 296),
+                dash: text32(entry + 328),
+                dash_paint: text32(entry + 360),
+                name: text32(entry + 396),
+                plate_number: race_number,
+                has_colored_plates: game::read::<i32>(entry + 132) != 0,
+            });
+        }
         Some(KartLook {
             kart: text32(slot + 0x30),
             bodywork: text32(slot + 0x50),

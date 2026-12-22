@@ -353,6 +353,8 @@ pub fn restart(name: &str) -> Result<(), String> {
 /// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
 /// would crash the game otherwise.
 fn remove(id: ScriptId) -> String {
+    // First of all, so that a crash further down doesn't leave a crashed script running
+    let script = with(|host| host.scripts.remove(&id));
     input::remove(id);
     screen::remove(id);
     scene::remove(id);
@@ -362,11 +364,8 @@ fn remove(id: ScriptId) -> String {
     vehicle::remove(id);
     with(|host| {
         host.commands.retain(|_, command| command.script != id);
-        host.scripts
-            .remove(&id)
-            .map(|script| script.name)
-            .unwrap_or_default()
-    })
+    });
+    script.map(|script| script.name).unwrap_or_default()
 }
 
 /// Counts a call into a script while it runs. The call must come back even if the script crashes.

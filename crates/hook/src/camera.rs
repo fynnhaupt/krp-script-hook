@@ -55,7 +55,9 @@ thread_local! {
     static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
     static IS_HELD: Cell<bool> = const { Cell::new(false) };
     /// What the engine got last.
-    static SEEN: Cell<Option<Camera>> = const { Cell::new(None) };
+    static SEEN_FROM: Cell<Option<Pose>> = const { Cell::new(None) };
+    /// The game's own field of view. In the pit and the menu it only sends it once.
+    static GAME_FIELD: Cell<Option<f64>> = const { Cell::new(None) };
     /// The engine reads the matrix while the call runs.
     static OWN_MATRIX: Cell<Matrix> = const { Cell::new([[0.0; 4]; 4]) };
     /// The view that the player had chosen before a script held the camera.
@@ -84,7 +86,11 @@ fn matrix(pose: &Pose) -> Matrix {
 
 /// Where the last picture was seen from.
 pub fn seen() -> Option<Camera> {
-    SEEN.get()
+    let held = HELD.with_borrow(|held| held.as_ref().map(|held| held.camera.field_of_view));
+    Some(Camera {
+        pose: SEEN_FROM.get()?,
+        field_of_view: held.or(GAME_FIELD.get().map(|field| field as f32))?,
+    })
 }
 
 pub fn hold(script: ScriptId, camera: &Camera) -> Result<(), Refusal> {
@@ -121,8 +127,11 @@ pub fn release(script: ScriptId) {
 
 /// Gives the camera back.
 pub fn close() {
-    HELD.take();
+    let was_held = HELD.take().is_some();
     IS_HELD.set(false);
+    if was_held && let Some(field) = GAME_FIELD.get() {
+        send_field(field);
+    }
     if let Some(view) = VIEW_BEFORE.take() {
         // SAFETY: static data; the value was there before.
         unsafe { game::write(CHOSEN_VIEW, view) };
@@ -170,6 +179,10 @@ pub fn change(call: &mut EngineCall) {
     if !matches!(id, FIELD_OF_VIEW | MATRIX | EAR_POSITION..=EAR_VELOCITY) {
         return;
     }
+    let is_main = call.argument(0) == VIEW;
+    if id == FIELD_OF_VIEW && is_main {
+        GAME_FIELD.set(Some(f64::from_bits(call.argument(1))));
+    }
     if IS_HELD.get() {
         HELD.with_borrow(|held| {
             if let Some(held) = held {
@@ -177,16 +190,15 @@ pub fn change(call: &mut EngineCall) {
             }
         });
     }
-    if matches!(id, FIELD_OF_VIEW | MATRIX) && call.argument(0) == VIEW {
-        let mut seen = SEEN.get().unwrap_or_default();
-        if id == FIELD_OF_VIEW {
-            seen.field_of_view = f64::from_bits(call.argument(1)) as f32;
-        } else {
-            // SAFETY: the call carries a pointer to a matrix.
-            seen.pose = pose(unsafe { &*(call.argument(1) as *const Matrix) });
-        }
-        SEEN.set(Some(seen));
+    if id == MATRIX && is_main {
+        // SAFETY: the call carries a pointer to a matrix.
+        SEEN_FROM.set(Some(pose(unsafe { &*(call.argument(1) as *const Matrix) })));
     }
+}
+
+fn send_field(degrees: f64) {
+    // SAFETY: the call takes a view and a number.
+    unsafe { game::engine()(FIELD_OF_VIEW as i32, VIEW as i32, degrees) };
 }
 
 fn replace(call: &mut EngineCall, held: &Held) {
@@ -207,6 +219,7 @@ fn replace(call: &mut EngineCall, held: &Held) {
         _ if !is_main => {}
         FIELD_OF_VIEW => call.set_double(1, f64::from(camera.field_of_view)),
         _ => {
+            send_field(f64::from(camera.field_of_view));
             OWN_MATRIX.set(matrix(&camera.pose));
             call.set_pointer(1, OWN_MATRIX.with(Cell::as_ptr) as usize);
         }

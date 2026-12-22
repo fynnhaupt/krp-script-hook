@@ -453,13 +453,31 @@ struct Moved {
 }
 
 thread_local! {
-    static MOVED: Cell<Option<Moved>> = const { Cell::new(None) };
+    static MOVED: RefCell<Vec<Moved>> = const { RefCell::new(vec![]) };
 }
 
 fn moved(vehicle: Vehicle) -> Option<Moved> {
+    let last = |all: &Vec<Moved>| all.iter().find(|moved| moved.vehicle == vehicle).copied();
     MOVED
-        .get()
-        .filter(|moved| moved.vehicle == vehicle && moved.matrix == vehicle.read::<Matrix>(MATRIX))
+        .with_borrow(last)
+        .filter(|moved| moved.matrix == vehicle.read::<Matrix>(MATRIX))
+}
+
+fn remember(moved: Moved) {
+    MOVED.with_borrow_mut(|all| {
+        all.retain(|other| other.vehicle != moved.vehicle);
+        all.push(moved);
+    });
+}
+
+/// Forgets a kart that is about to go for good, with what scripts hold of it.
+pub fn forget(kart: i32) {
+    if let Ok(vehicle) = find(kart) {
+        MOVED.with_borrow_mut(|all| all.retain(|moved| moved.vehicle != vehicle));
+    }
+    HELD.with_borrow_mut(|held| {
+        held.retain(|held| !matches!(held.what, What::Kart(own, _) if own == kart))
+    });
 }
 
 fn velocity(vehicle: Vehicle) -> Vec3 {
@@ -566,12 +584,12 @@ pub fn move_to(kart: i32, to: &Pose) -> Result {
         }
     }
     let velocity = turn.direction(velocity(vehicle));
-    MOVED.set(Some(Moved {
+    remember(Moved {
         vehicle,
         matrix: vehicle.read(MATRIX),
         pose: to,
         velocity,
-    }));
+    });
     if vehicle.read::<i32>(IS_FROZEN) != 0 {
         vehicle.write(FROZEN_AT, to.position);
     }
@@ -595,12 +613,12 @@ pub fn set_velocity(kart: i32, velocity: Vec3) -> Result {
         vehicle.write(WHEELS + WHEEL_SIZE * wheel + WHEEL_SPEED, turning(wheel));
     }
     vehicle.write(AXLE_SPEED, turning(2));
-    MOVED.set(Some(Moved {
+    remember(Moved {
         vehicle,
         matrix: vehicle.read(MATRIX),
         pose: pose(vehicle),
         velocity,
-    }));
+    });
     Ok(())
 }
 

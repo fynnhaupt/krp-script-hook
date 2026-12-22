@@ -56,6 +56,7 @@ const MAXIMUM_OBJECTS: usize = 5_000;
 
 type Matrix = [[f32; 4]; 4];
 
+#[derive(Clone, Copy)]
 enum Kind {
     /// The engine's handle
     Model(c_int),
@@ -333,26 +334,25 @@ fn place_kind(kind: &Kind, pose: &Pose) {
     }
 }
 
-fn with_object(script: ScriptId, number: u32, run: impl FnOnce(&Kind)) {
+fn own_object(script: ScriptId, number: u32) -> Option<Kind> {
     OBJECTS_MADE.with_borrow(|objects| {
-        if let Some((_, kind)) = objects.get(&number).filter(|(owner, _)| *owner == script) {
-            run(kind);
-        }
-    });
+        let (owner, kind) = objects.get(&number)?;
+        (*owner == script).then_some(*kind)
+    })
 }
 
 pub fn place(script: ScriptId, number: u32, pose: &Pose) {
-    if let Ok(pose) = vehicle::check_pose(pose) {
-        with_object(script, number, |kind| place_kind(kind, &pose));
+    if let (Ok(pose), Some(kind)) = (vehicle::check_pose(pose), own_object(script, number)) {
+        place_kind(&kind, &pose);
     }
 }
 
 pub fn fade(script: ScriptId, number: u32, opacity: f32) {
-    with_object(script, number, |kind| {
-        if let Kind::Model(handle) = kind {
-            fade_model(*handle, opacity);
-        }
-    });
+    if let Some(Kind::Model(handle)) = own_object(script, number)
+        && opacity.is_finite()
+    {
+        fade_model(handle, opacity);
+    }
 }
 
 fn free_kind(kind: &Kind) {
@@ -474,7 +474,10 @@ fn sort(hits: &mut Vec<RayHit>) {
     hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     let mut karts = vec![];
     hits.retain(|hit| {
-        let is_new = hit.kind != HitKind::KART || !karts.contains(&hit.kart);
+        if hit.kind != HitKind::KART {
+            return true;
+        }
+        let is_new = !karts.contains(&hit.kart);
         karts.push(hit.kart);
         is_new
     });
@@ -581,10 +584,11 @@ mod tests {
             hit(3.0, HitKind::KART, 7),
             hit(5.0, HitKind::KART, -1),
             hit(2.0, HitKind::WALL, 0),
+            hit(6.0, HitKind::KART, 0),
         ];
         sort(&mut hits);
         let order: Vec<_> = hits.iter().map(|hit| hit.distance).collect();
-        assert_eq!(order, [2.0, 3.0, 5.0, 9.0]);
+        assert_eq!(order, [2.0, 3.0, 5.0, 6.0, 9.0]);
     }
 
     #[test]
