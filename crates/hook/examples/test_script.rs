@@ -2,9 +2,10 @@
 //! `shared` start with the script's name, so that several copies can run at once.
 
 use krp_script_hook_sdk::{
-    Aid, Align, Camera, Color, Context, Control, Event, Focus, Font, Ghost, GhostPose, Hotkey,
-    Image, KartControls, KartLook, KartValue, Key, Pose, Result, Script, SetupChange, SetupItem,
-    SpawnedKart, Telemetry, Vec3, WorldObject, WorldValue, script,
+    Aid, Align, Camera, Color, Context, Control, Event, Focus, Font, GameSound, Ghost, GhostPose,
+    Hotkey, Image, KartControls, KartLook, KartValue, Key, Playback, PlayingSound, Pose, Result,
+    Script, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, Vec3, WorldObject,
+    WorldValue, script,
 };
 
 struct TestScript {
@@ -14,6 +15,7 @@ struct TestScript {
     /// Logs what comes while it has the input
     has_input: bool,
     world: World,
+    sounds: Sounds,
 }
 
 /// What the test has put into the world.
@@ -82,6 +84,117 @@ fn recurse(context: &mut Context) {
     let _ = context.register_command("deeper", "");
     recurse(context);
     std::hint::black_box(context);
+}
+
+/// What the test plays.
+#[derive(Default)]
+struct Sounds {
+    made: Vec<Sound>,
+    playing: Vec<PlayingSound>,
+}
+
+/// Plays and changes sounds: a word for the function, then its numbers. Kart 0 stands for all.
+fn change_sounds(
+    sounds: &mut Sounds,
+    context: &mut Context,
+    arguments: &[String],
+) -> Option<String> {
+    const RATE: u32 = 48_000;
+    let numbers: Vec<f32> = arguments
+        .iter()
+        .skip(1)
+        .filter_map(|text| text.parse().ok())
+        .collect();
+    let number = |index: usize| numbers.get(index).copied();
+    let kart = |index: usize| Some(number(index)? as i32).filter(|kart| *kart != 0);
+    let sample = |index: usize| {
+        number(index)
+            .filter(|index| *index >= 0.0)
+            .map(|index| index as usize)
+    };
+    let playback = |first: usize| {
+        let mut playback = Playback {
+            volume: number(first).unwrap_or(1.0),
+            pitch: number(first + 1).unwrap_or(1.0),
+            ..Playback::default()
+        };
+        if let (Some(x), Some(y), Some(z)) =
+            (number(first + 2), number(first + 3), number(first + 4))
+        {
+            playback.is_placed = true;
+            playback.position = Vec3::new(x, y, z);
+        }
+        playback
+    };
+    let result = match arguments.first()?.as_str() {
+        // tone frequency seconds
+        "tone" => {
+            let step = std::f32::consts::TAU * number(0)? / RATE as f32;
+            let samples: Vec<f32> = (0..(number(1)? * RATE as f32) as usize)
+                .map(|index| 0.5 * (index as f32 * step).sin())
+                .collect();
+            context
+                .create_sound(&samples, RATE, 1)
+                .map(|sound| sounds.made.push(sound))
+        }
+        "file" => context
+            .load_sound(arguments.last()?)
+            .map(|sound| sounds.made.push(sound)),
+        "play" => context
+            .play_sound(sounds.made.get(number(0)? as usize)?, &playback(1))
+            .map(|playing| sounds.playing.push(playing)),
+        "loop" => context
+            .play_sound(sounds.made.get(number(0)? as usize)?, &playback(1).looped())
+            .map(|playing| sounds.playing.push(playing)),
+        "change" => {
+            let playing = sounds.playing.get_mut(number(0)? as usize)?;
+            playing.change(&playback(1));
+            Ok(())
+        }
+        "playing" => {
+            let playing: Vec<_> = sounds
+                .playing
+                .iter()
+                .map(PlayingSound::is_playing)
+                .collect();
+            return Some(format!("{playing:?} music {}", context.is_music_playing()));
+        }
+        "stop" => {
+            sounds.playing.drain(..).for_each(PlayingSound::stop);
+            context.stop_music();
+            Ok(())
+        }
+        "drop" => {
+            sounds.made.clear();
+            Ok(())
+        }
+        "music" => context.play_music(arguments.last()?, 1.0),
+        "musicvolume" => {
+            context.set_music_volume(number(0)?);
+            Ok(())
+        }
+        "volume" => context.hold_volume(kart(0), SoundGroup(number(1)? as i32), number(2)?),
+        "unvolume" => {
+            context.release_volume(kart(0), SoundGroup(number(1)? as i32));
+            Ok(())
+        }
+        // replace kart what sample sound
+        "replace" => context.replace_sound(
+            kart(0),
+            GameSound(number(1)? as i32),
+            sample(2),
+            sounds.made.get(number(3)? as usize)?,
+        ),
+        "restore" => {
+            context.restore_sound(kart(0), GameSound(number(1)? as i32), sample(2));
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })
 }
 
 /// Every function that draws in the world, around a place.
@@ -402,7 +515,7 @@ impl Script for TestScript {
         let name = context.name();
         for command in [
             "say", "frames", "panic", "fault", "overflow", "recurse", "draw", "take", "release",
-            "hotkey", "keys", "kart", "world",
+            "hotkey", "keys", "kart", "world", "sound",
         ] {
             context.register_command(&format!("{name}-{command}"), "For the tests")?;
         }
@@ -414,6 +527,7 @@ impl Script for TestScript {
             picture: None,
             has_input: false,
             world: World::default(),
+            sounds: Sounds::default(),
         })
     }
 
@@ -511,6 +625,10 @@ impl Script for TestScript {
                 .player_kart()
                 .and_then(|kart| change(context, kart.number, arguments))
             {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            Some("sound") => match change_sounds(&mut self.sounds, context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },

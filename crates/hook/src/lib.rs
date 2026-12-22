@@ -19,8 +19,10 @@ mod paint;
 mod scene;
 mod screen;
 mod setup;
+mod sounds;
 mod state;
 mod vehicle;
+mod wave;
 mod window;
 
 use std::cell::{Cell, RefCell};
@@ -94,6 +96,9 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     vehicle::change(call);
     camera::change(call);
+    if sounds::change(call) {
+        return true;
+    }
     // SAFETY: the call is on its way to the engine.
     unsafe { input::answer(call) }
 }
@@ -145,6 +150,7 @@ fn frame() {
     karts::frame();
     host::frame(elapsed);
     camera::frame(elapsed);
+    sounds::frame();
 }
 
 fn on_swap(dc: HDC) {

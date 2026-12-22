@@ -60,6 +60,7 @@ mod log;
 mod panel;
 #[doc(hidden)]
 pub mod runtime;
+mod sound;
 mod world;
 
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
@@ -70,6 +71,7 @@ pub use error::{Error, Result};
 pub use input::*;
 pub use log::Log;
 pub use panel::{Panel, Ui};
+pub use sound::*;
 pub use world::*;
 
 /// A script. Register it with [`script!`].

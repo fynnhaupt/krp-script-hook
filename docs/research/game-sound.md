@@ -78,6 +78,10 @@ Section `[SOUND]` of `kart.ini` in the game folder, read in `0x11d400` and passe
 - **WAV files:** format tag 1 (PCM) only.
 - **A buffer can be filled only once.** Loading into a filled buffer changes nothing, though 668 still returns `0`. To change a sound, create a new buffer.
 - Two buffers with the same samples share the data.
+- **No device while plugins load.** The engine loads the library first (`0x2e95c0`), then the plugins, and opens the device later (`0x2e9010`). Until `0x625808` is not 0, 666 returns `1` and gives handle `0`, and 668 into that handle still returns `0`: a sound loaded then stays silent for good, without an error (observed). Load again once the device is there.
+- **Handles come back.** The engine gives out the lowest free number (`0x1c06e0`), so a source or buffer made after one was deleted gets the same handle. Whoever keeps handles has to watch 665 and 667. Two places of the game keep dead ones: `0x410190` after the event has closed, and the gear, starter and brake sources in the slot of a driver who has left, whose state at slot `+0x194` is then above 2 (read).
+- **A buffer put into an impact set is deleted with it.** When the event closes, the game sends 667 with a pointer to each entry of the table at `0x6B07C0` (observed). Put its own handles back before.
+- **A gain of 0 keeps a one-shot waiting.** A script that silences an impact by its gain must also keep 653 from the engine. Otherwise 662 goes on returning `1`, and the game never gets the entry in its table of 20 impacts back (read; with 653 kept away, the table was free again after seven silent hits, observed).
 
 ## Sound layers: `.scl`
 

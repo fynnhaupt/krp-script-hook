@@ -1,8 +1,11 @@
 //! The game uses Windows' ANSI functions, so its texts are in the code page of the system.
 
 use std::ffi::CString;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 
 use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToMultiByte};
+use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
 
 pub fn decode(bytes: &[u8]) -> String {
     let mut wide = vec![0; bytes.len()];
@@ -48,6 +51,22 @@ pub fn encode(text: &str) -> CString {
     CString::new(bytes).unwrap_or_default()
 }
 
+/// A path for the game, which finds only files whose names its code page has. Windows may know
+/// another one by a short name.
+pub fn path(path: &Path) -> Option<CString> {
+    let exact = |path: &str| Some(encode(path)).filter(|name| decode(name.as_bytes()) == path);
+    let name = path.to_string_lossy();
+    exact(&name).or_else(|| {
+        let long: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = vec![0_u16; 1024];
+        // SAFETY: the name ends with a zero, and the buffer has the size given.
+        let size = unsafe {
+            GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) as usize
+        };
+        exact(&String::from_utf16_lossy(short.get(..size)?)).filter(|_| size > 0)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +75,13 @@ mod tests {
     fn keeps_plain_text() {
         assert_eq!(decode(br"C:\Users\Driver"), r"C:\Users\Driver");
         assert_eq!(decode(b""), "");
+    }
+
+    #[test]
+    fn a_path_the_game_cannot_name_is_none() {
+        let name = |text: &str| path(Path::new(text));
+        assert!(name(r"C:\Users\Driver\horn.wav").is_some());
+        assert!(name("C:\\nowhere\\\u{4e00}.wav").is_none());
     }
 
     #[test]

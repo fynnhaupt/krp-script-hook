@@ -354,6 +354,17 @@ pub fn remote_bodies() -> Vec<(i32, i32)> {
         .collect()
 }
 
+/// The race numbers of the karts, and the addresses of what the game keeps for their sounds.
+pub fn kart_sounds() -> Vec<(i32, usize)> {
+    /// Above this the driver has left, the sounds are gone, and only the recording needs the slot
+    const PRESENT: i32 = 2;
+    slots()
+        // SAFETY: the slots are static data.
+        .filter(|slot| unsafe { game::read::<i32>(slot + 0x194) } <= PRESENT)
+        .map(|slot| (number(slot), game::base() + slot + 0x5FB8))
+        .collect()
+}
+
 /// The parts and paints of a kart.
 pub fn kart_look(race_number: i32) -> Option<KartLook> {
     if race_number < 0 {
