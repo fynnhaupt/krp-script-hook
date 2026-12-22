@@ -127,7 +127,7 @@ So, for a chat box or a console on the track:
 2. [Block the controls](#blocking-the-games-input) while the box has the focus. The frozen throttle and steering then went to `0`, and typing still worked (observed).
 3. Ignore your own hotkeys as long as `0x663610` is not `0`.
 
-The focus ends with Escape (event 17, value `2`), or with a click elsewhere (event 17, value `4`; both observed), or with Enter (value `1`, see [ui.md](ui.md#events)).
+The focus ends with Escape (event 17, value `2`), Enter (value `1`) or a click elsewhere (value `4`; all observed).
 
 ## Blocking the game's input
 
