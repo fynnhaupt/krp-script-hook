@@ -350,7 +350,7 @@ Observed:
 - With far 20 and height 0.5, the formula gives a limit of 9.1 m. A label 8.6 m away showed, one 9.6 m away did not.
 - A label 0.6 m below the ground showed through it.
 
-Turning and moving nodes (122, 123), attaching (83), animations and textures were tried in another check and work, see [model-files.md](model-files.md#runtime-check).
+Turning and moving nodes (122, 123), attaching (83), animations (129–133) and texture frames (112) were tried in another check and work, see [model-files.md](model-files.md#runtime-check).
 
 Not covered: what calls 94 and 95 change in the picture.
 
@@ -372,7 +372,7 @@ All of these draw at once, into the current target, and load identity matrices. 
 | 243, the same | As 241, in parts of the whole window |
 | 244, 245 `(f x1, f y1, f x2, f y2, i colour)` | Line between two points; 245 in parts of the whole window |
 
-The remaining calls and the runtime check of all of them are in [ui.md](ui.md#drawing).
+The remaining calls are in [ui.md](ui.md#drawing), where all but 188, 234 and 238 were tried in the game.
 
 Coordinates are 0–1 with (0, 0) at the top left. Except for 189, 243 and 245 they are **not** parts of the window, but of a rectangle with the UI's aspect (`0x9770F0`), in the middle of the window. If the window has another aspect, values below 0 and above 1 reach the edges. `0x26bbd0 (float* left, float* top, float* right, float* bottom)` gives that rectangle in parts of the window.
 
