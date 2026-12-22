@@ -76,7 +76,7 @@ Nothing changes the tyres on a switch. To fit another type while driving (observ
 2. Engine call 489 `(vehicle, record)` reads the current setup record, an array of `int`s (177 are enough).
 3. Write the type to index 26 and the number of a set of that type to index 27. The set counts over all types.
 4. Engine call 488 `(vehicle, record)` applies it at once and returns `0`.
-5. Write both to `0x66C8A0 + 104` and `+ 108` as well, so the next start uses them.
+5. Write both to `0x66C8A0 + 104` and `+ 108` as well, or the garage shows the old tyres and "Done" puts them back ([setup.md](setup.md)).
 
 `vehicle` is the `int` at `0x6F8544 + 0x9ED8 × (slot − 1)`; the own slot is at `0x67AD10`. On the stock KF1 the types are `0` soft, `1` medium, `2` wet, and set `8` is the first wet one. A server can limit tyres (`0x67BA3C`, `0x67BA40`, `0x67BA44`); engine call 488 was only tried without limits. More on the record in [setup.md](setup.md).
 
