@@ -20,6 +20,7 @@ What a kart setup is, how to read and change it from a script, what each value m
 | Load or save a file anywhere | Engine calls 485 and 486 take a full path (observed) |
 | Write a setup file from outside the game | The format is plain, with no checksum: [Setup files](#setup-files) (observed) |
 | Read live tyre temperature, wear, pressure, fuel | Engine call 491 (observed) |
+| Change to another tyre type while driving, such as wet tyres | Engine call 488 (observed), see [When a value takes effect](#when-a-value-takes-effect) |
 | Fit fresh tyres, or set their wear | Engine calls 492 and 493 (observed) |
 
 Take care:
@@ -155,7 +156,7 @@ All take a vehicle handle (from engine call 479) first, unless noted. They retur
 | 485 | `0x1dc5d0` | `0x15fe80` | record out (708), path | Clears the record and loads a setup file. If the path is empty, the file is missing, or it is for another kart, fills in the kart's defaults and returns `1` (observed) |
 | 486 | `0x1dbc00` | `0x15fec0` | record, path | Writes a setup file. Returns `1` if it can't open it |
 | 487 | `0x1dc2e0` | `0x15ff00` | record | Writes the record's indexes into the vehicle. If the tyre set isn't of the given type, picks the least worn set of that type |
-| 488 | `0x1dc3d0` | `0x15ff30` | record | Writes the record, and puts fuel, tyre type and set, pressures, toe, camber and caster into effect at once. The rest waits as after 487. The game uses it only for the garage's preview kart |
+| 488 | `0x1dc3d0` | `0x15ff30` | record | Writes the record, and puts fuel, tyre type and set, pressures, toe, camber and caster into effect at once. The rest waits as after 487. Unlike 487, it doesn't correct a tyre set of another type. The game uses it only for the garage's preview kart, but it works on the driven kart too (observed for the tyres) |
 | 489 | `0x1db790` | `0x15ff60` | record out (204 bytes) | **Reads** the vehicle's setup |
 | 490 | `0x1dd600` | `0x15ff90` | record or `0`, description out (7,520) | Fills the kart description. The record only selects whose tyre type the pressures and radii are for |
 | 491 | `0x1dd650` | `0x15ffd0` | out (164), tyre set: `0` the current one, else counted from `1` | Live values, below |
@@ -165,9 +166,9 @@ All take a vehicle handle (from engine call 479) first, unless noted. They retur
 | 503 | `0x1ddea0` | `0x160290` | `float` | Sets the radiator cover in effect, clamped to the kart's range |
 | 514 | `0x1e03e0` | `0x160800` | two files, 7 texts out; no handle | Reads the ids of a kart's parts: chassis, engine, tyres, driver from the kart file, front bumper, sidepods, rear bumper from the bodywork kit's file. Either file may be `0`. Returns `1` if it can't read one (observed) |
 | 515 | `0x1e0e50` | `0x160890` | 11 `int` out, 9 files; no handle | Adds up 16-bit checksums over the kart's files and the files they name. The result goes to the server (`0x8f2d0`) |
-| 524 | `0x1e04f0` | `0x1609d0` | handle out, 9 files | Creates a vehicle in a second pool, `0x96C4C0`, that isn't simulated. The game keeps one per kart (slot `+0x9EBC`), and others for previews. The files are those of the kart, bodywork kit, chassis, engine, tyres, driver, front bumper, sidepods and rear bumper, as paths like `karts\c_mini60\c_mini60.cfg` (observed) |
+| 524 | `0x1e04f0` | `0x1609d0` | handle out, 9 files | Creates a vehicle in a second pool, `0x96C4C0`, that isn't simulated. The game keeps one per kart (slot `+0x9EBC`), and others for previews. The files are those of the kart, bodywork kit, chassis, engine, tyres, driver, front bumper, sidepods and rear bumper, as paths like `karts\c_mini60\c_mini60.cfg` (observed). The driver's file is the physics file whose id the kart file names under `driver`, such as `driver\senior.cfg`; with `driver\driver.cfg` the call returns `1` (observed). [Example of the nine files](kart-models.md#the-nine-files-of-524) |
 | 525 | `0x1e0690` | `0x160a70` | record out | The kart's default setup, for a vehicle of that pool. Writes only the gears the kart has, and no notes or flag, so clear the record first (observed) |
-| 526 | `0x1e09a0` | `0x160aa0` | [512 struct](engine-calls.md#the-512-struct) out, pose, record | Places the parts of a vehicle of that pool for a pose and a setup, and writes the result into the 512 struct. The pose starts with a 4×4 matrix; steer (−1 to 1) is at `120`. Of the setup it uses what can be seen: steer ratio, Ackermann, toe, camber, caster, ride height, spacers, tyre set, radiator cover (observed for tyre set, and for steer ratio and camber together) |
+| 526 | `0x1e09a0` | `0x160aa0` | [512 struct](engine-calls.md#the-512-struct) out, pose, record | Places the parts of a vehicle of that pool for a pose and a setup, and writes the result into the 512 struct. The pose is 132 bytes: a 4×4 matrix, then chassis flex, wheel rotation and speed, front wheel angles, steer and radiator cover, see [The pose of 526](kart-models.md#the-pose-of-526). The call neither clears nor fills the whole struct, so clear it before the first use: leftovers in it crashed the game when the kart was drawn (observed). Of the setup it uses what can be seen: steer ratio, Ackermann, toe, camber, caster, ride height, spacers, tyre set, radiator cover (observed for tyre set, and for steer ratio and camber together) |
 | 527 | `0x1e0b50` | `0x160af0` | description out (7,520) | As 490 without a record, for a vehicle of that pool (observed) |
 | 528 | `0x1e0b90` | `0x160b20` | — | Destroys a vehicle of that pool (observed) |
 | 840 | `0x2ffc10` | `0x163180` | type `0`, data, 840, player; no handle | Shares a setup with a player |
@@ -206,6 +207,11 @@ Driving out of the pits resets the kart, so every value counts from then on. Of 
 A reset also puts the tyres back to the starting temperature. It clears the wear of the fitted set if the tyre change aid is on (`0x66DE9C`, `autotyreschange` in the profile's `[aids]`, on by default) and tyre sets aren't limited (observed with the aid on and off).
 
 For brake bias and radiator cover, engine calls 502 and 503 act at once. They leave the index alone, so the next placing brings the setup's value back. The game makes the same calls when the player uses the keys for them; with a "direct" axis for one of them, it sets that value every frame (`0x91b20`).
+
+Engine call 488 puts another tyre type on the player's kart at once, while driving (observed on the KF1: from medium to wet). Read the record with 489, set index 26 to the type and 27 to a set of that type, and write it back; [live-conditions.md](live-conditions.md#tyres) has the steps and the effect on grip.
+
+- The change stays after going to the pit and starting again (observed). Write both values to `0x66C8A0` `+104` and `+108` too, or the garage shows the old tyres and "Done" puts them back.
+- 488 also sets the fuel to the full load of the record's fuel index, and the pressures to their cold values (read). To keep the fuel, write the litres from call 491 back to the working value below.
 
 For other values, a script can write the vehicle's working value instead of the index. Of these, only the sprocket ratio was changed in the game (observed: the kart ran the new ratio straight away); the others were only read.
 
