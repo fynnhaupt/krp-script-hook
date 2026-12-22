@@ -81,7 +81,7 @@ Names from the server's live feed (`0xad9b0`).
 
 | State | Name | Race | Practice, qualify, warmup |
 | ----- | ---- | ---- | ------------------------- |
-| `4096` | `GRIDEDITING` | an admin orders the grid; only with the setting `grid_edit` (`0xA0`) | |
+| `4096` | `GRIDEDITING` | an admin orders the grid; only with the setting `grid_edit` (`0xA0`). Ends with [`0x13ea00`](result-exports.md#functions-that-change-something) (observed) | |
 | `8192` | `GRIDEDITINGCOMPLETE` | 5 s, then `256` | |
 | `256` | `PRESTART` | karts go to their grid stalls, at most 120 s | |
 | `128` | `WARMUPLAP` | warm-up lap, if set | |
@@ -337,7 +337,7 @@ Functions of the client that only read its struct. They return `0`, or `1` when 
 | `0x13ff10` | race number, out, out | [flags](#flags-and-lights) |
 | `0x1409e0`, `0x140d90` | out | start lights, pit light |
 | `0x144370` | out `int[5]` | session, group, two heat letters, state. The letters are only written for heats |
-| `0x1444d0` | out | session time in ms |
+| `0x1444d0` | out | session time in ms. Time left: timed session in state `16`, race in states `256`, `128`, `32`. Time passed: timed session in state `32`, race in the other states, test session. Observed for a race in `256`, `32` and `16`. `0x1468c0` gives the time passed in a timed session (read); more in [result-exports.md](result-exports.md#session-time) |
 | `0x144140`; `0x144180` | out; index, out | number of entries; race number of an entry |
 | `0x144290` | race number, four out strings | driver, kart, short name, categories |
 | `0x146d90`, `0x146e80` | session, group, out | length in minutes, in laps |
@@ -354,18 +354,22 @@ Functions of the client that only read its struct. They return `0`, or `1` when 
 
 `offset` is `0` for the gap to the leader, `-1` to the kart ahead, `1` to the one behind.
 
+The server's versions and further getters, such as any lap, ideal lap, best sectors, race time and the start of the current lap, are in [result-exports.md](result-exports.md#getters).
+
 ## Trying a race alone
 
 A test session can be turned into a race, which helps to test scripts. The steps, on the main thread:
 
 1. In both structs, set `0xC608` (session) to `0`, `0x00` (type) to `2`, `0x80` to the laps, `0x84` to `1`, `0x90` to `36`, `0x94` to `6`, `0x98` to `10`, and the other lengths and flags to `0`.
-2. Fill the race's weather at `0x410168` (`int` conditions, then `float` air temperature, track temperature, air density, wind) from the test session's at `0x410120` ([layout](effects-and-weather.md#the-weather-record)). With the air density at `0`, the motor gives no power (observed).
+2. Fill the race's weather at `0x410168` (`int` conditions, then `float` air temperature, track temperature, air density, wind) from the test session's at `0x410120` ([layout](effects-and-weather.md#the-weather-record)). With the air density at `0`, the motor gives no power (observed). Fill the server's record for races at `0x562FD8` the same way (the test session's is at `0x562F90`); without it, the [live feed and the XML export](result-exports.md) show `0` for both temperatures (observed).
 3. Place the kart in its grid stall with engine call 481 ([engine-calls.md](engine-calls.md#placing-a-vehicle)). The point it places is the middle of the front axle (observed). Stall 0 is at `0x5736A0`.
 4. Call `0x139000(7, 0, t)`, with `t` from `0x562F80` (`int`, the server's time).
 
 `0x139000` returns `0` when it starts the session, else `1`: with event types `1` and `4`, and for a session without a length. If a session is running, it ends that one and starts the new one 5 s later (observed).
 
-The same works for a timed session (its minutes in step 1, its number in step 4), a warm-up lap (`0x88`) and a rolling start (`0x8C`). Weather for them: qualify `0x410138`, warmup `0x410150`, all races `0x410168`.
+The same works for a timed session (its minutes in step 1, its number in step 4), a warm-up lap (`0x88`) and a rolling start (`0x8C`). Weather for them: qualify `0x410138`, warmup `0x410150`, all races `0x410168`; on the server `0x562FA8`, `0x562FC0`, `0x562FD8`.
+
+With `0xA0` set to `1` in both structs, the race starts in state `4096`. `0x13ea00(7, 0, -1, t, 0, 0, 0)` keeps the grid as it is and moves on to `8192`, then `256` follows (observed).
 
 ## Runtime check
 
@@ -383,7 +387,9 @@ Observed, besides the marks above:
 - `0x12fb40` with 4.2 s gave 5 s; the sixth penalty disqualified the kart with reason `1`. `0x141f30` then gave a sum of 20 s for four of them.
 - The challenge's practice started by itself after session `0`, whose waiting time was `0` here.
 
-Not covered: more than one kart, so gaps, yellow and blue flags, overtaking, lapped karts and the distance to the leader; groups; editing the grid; a real server.
+Checked separately, in [result-exports.md](result-exports.md#runtime-check): the client's race gap with an added entry that has no kart (0.7191 s, then 1 lap), and grid editing with mode `-1`.
+
+Not covered: more than one real kart, so gaps between karts, yellow and blue flags, overtaking, lapped karts and the distance to the leader; groups; ordering the grid with mode `1`; a real server.
 
 ## Unknowns
 

@@ -15,6 +15,8 @@ Field names come from the code: where a value is read, how it is converted, and 
 - **An invalid lap has two forms.** In a race: `invalid = 1` and a lap time. In a timed or test session: `invalid = 0` and lap time `0` (observed). Check both.
 - **`RaceLap`'s best-lap marker is off by one**: it marks the second-best lap. Work out the best lap from the lap times, or from `RunLap`'s rank.
 - **`RaceCommunication` leaves unused fields unset.** Read only the fields that belong to its type. Its numbers differ from the header's.
+- **The gap in `RaceClassification` can be negative**: in a timed or test session, a driver without a lap has minus the leader's best time there (observed). Check for a best lap first.
+- **Changing the weather during a session sends no callback** (observed); see [live-conditions.md](live-conditions.md#plugins).
 - **`RaceClassification` holds garbage in a challenge** (event type `4`): only its head is valid (observed).
 - **The green light sends no callback** at a standing start; see [sessions.md](sessions.md#race-step-by-step).
 - **`TrackCenterline`'s race data is `0`** outside replays; read the lines from the event struct instead.
@@ -105,7 +107,7 @@ Built when a track screen opens (`0x1243d0`, `0x12c880`), right after the kart i
 | `0x00` | session (`0x5C87A8`) |
 | `0x04` | session group; `0` with event types `1` and `4` |
 | `0x08` | conditions |
-| `0x0C`, `0x10` | air and track temperature in °C |
+| `0x0C`, `0x10` | air and track temperature in °C. After a [complete live weather switch](live-conditions.md#the-complete-weather-switch), the next `RunInit` has the new conditions and temperatures (observed: `2`, `14.0`, `16.5`) |
 | `0x14` | setup name, `char[100]` (`0x66CB64`), with a prefix: `*` for unsaved changes (observed), `\` for a shipped setup, `:` for the server's; empty for the kart's defaults. More in [setup.md](setup.md#names) |
 
 ## `RunLap` (16 bytes) and `RaceLap` (40 bytes)
@@ -196,7 +198,7 @@ Opening a replay file sends it with type `-1`; closing the file sends `RaceDeini
 | `0x068` | kart name, `char[100]`: `name` from the kart's `.ini` |
 | `0x0CC` | kart short name, `char[100]`: `short name` from the kart's `.ini` |
 | `0x130` | categories, `char[100]` |
-| `0x194` | `0`: the game has loaded this entry's kart. `1`: it has not, and the next two fields are `0`. `1` comes for the entries in the server's messages while joining (`0x87260`), and for a kart in a replay file whose data is not fully loaded (`0xef5a0`). Observed on joining a server: the player's own entry came twice within 1 ms, first with `0`, then with `1`. The header calls it `m_iUnactive`, the driver has left the event; do not rely on that |
+| `0x194` | `0`: the game has loaded this entry's kart, but not always its models: when another driver joins while the player is on track, the game builds them only once the player has left the track (`0x7fc00`, `0x93290`; read). See [lifetimes.md](lifetimes.md#when-to-do-what). `1`: it has not, and the next two fields are `0`. `1` comes for the entries in the server's messages while joining (`0x87260`), and for a kart in a replay file whose data is not fully loaded (`0xef5a0`). Observed on joining a server: the player's own entry came twice within 1 ms, first with `0`, then with `1`. The header calls it `m_iUnactive`, the driver has left the event; do not rely on that |
 | `0x198` | number of gears, from the [kart description](setup.md#kart-description) (engine call 527), as `EventInit` `0x130` |
 | `0x19C` | maximum engine speed in RPM, as `EventInit` `0x134` |
 
@@ -252,7 +254,7 @@ Built in `0x86580`, which also writes the message into the chat. The meanings co
 
 The server sets only the fields of the message's type. The others hold garbage (observed). The header's numbers differ: it leaves out reason `2` and offence `2` and counts on from `3`, gives the penalty types as `1` and `2`, and the time in milliseconds. The table follows the code; states `1` to `3`, offences `1` to `5`, both penalty types, and reasons `0`, `1`, `3`, `4` and `6` were observed (penalty type `1` and reason `1` by calling the server's penalty functions).
 
-Observed once, on joining a server: type `1` with state `0` and all other fields `0`.
+On joining, `0x87260` passes on the states and penalties the server already has, with all unused fields `0`. So type `1` can come with state `0`, racing (observed).
 
 ## `RaceClassification` (20 bytes, entries of 40 bytes)
 
@@ -266,7 +268,7 @@ Built in `0x93290`.
 | `0x0C` | session time in ms from `0x1444d0`; whether it counts up or down depends on the session state (see [Shared values](#shared-values)) |
 | `0x10` | number of entries (`0x5BEA14`) |
 
-Entry, in the order of the classification (session record `+0x2830`):
+Entry, in the order of the classification (session record `+0x2830`). A driver who has left stays listed with his laps (observed):
 
 | Offset | Content |
 | ------ | ------- |
@@ -276,10 +278,10 @@ Entry, in the order of the classification (session record `+0x2830`):
 | `0x0C` | the best lap's speed (`float`, the lap record's `+0x14`; observed: the `RaceSpeed` value of that lap) |
 | `0x10` | best lap's number (`0x14ab00`) |
 | `0x14` | number of laps |
-| `0x18` | gap in ms (`0x1455c0`, `0x1458c0` against position 0): the gap to the leader. In a race it changes only at the finish line |
+| `0x18` | gap in ms (`0x1455c0`, `0x1458c0` against position 0): the gap to the leader. In a race it changes only at the finish line. In a timed or test session, an entry without a lap has minus the leader's best time (observed: `-54082` against a best lap of 54,082 ms) |
 | `0x1C` | gap in laps, for sessions `4`–`7` |
 | `0x20` | sum of the penalty times in ms, for sessions `4`–`7` (`0x141f30`; observed: `15000` for 10 s and 5 s) |
-| `0x24` | a value of the entry's record (`0x5BC1A0` `+ 0x2948 + 0x240 × i`). Observed `1` while the driver was off track (between `RunDeinit` and the next `RunStart`), `0` while on track: in the pit (header) |
+| `0x24` | `1` in the pit, `0` on track (observed; the [entry](sessions.md#entry-576-bytes)'s `+0xD0`) |
 
 With event type `4`, the code fills no entries: they hold stack garbage, with the count set (observed). When there are no session records yet, the entries carry only the race number and `1` at `0x24`.
 
@@ -348,8 +350,14 @@ Not covered by that run: other karts on the server, sessions `1` and `3`–`6`, 
 
 Second runtime check (2026-12-22, `release14`; the probe on the test track, nobody at the controls): a test session (event type `1`), then that session turned into a race and into a challenge by writing to the game's structs. The method and what was driven are in [sessions.md](sessions.md#runtime-check). It gave the rows above on invalid laps, penalties, the unset fields, and event types `1` and `4`. An independent series added a qualify session, warm-up lap, rolling starts, retiring, DNS and a challenge's race.
 
-Not covered by any: several karts, sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
+A third check joined a session over the network with a second game; the method is in [two-clients.md](two-clients.md). Another driver had driven a lap there and left. Observed on joining:
+
+- `RaceAddEntry` came three times instead of two: also for the driver who had left.
+- `RaceCommunication` came twice, and `RaceLap` for the best lap of the driver who had left.
+- `RaceClassification` had both entries, `RaceTrackPosition` only the kart on track.
+
+Not covered by any: two drivers connected at once, sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
 
 ## Unknowns
 
-- How the callbacks look with several drivers, in particular gaps and `RaceRemoveEntry`.
+- How the callbacks look with several drivers connected at once, in particular race gaps and `RaceRemoveEntry`.
