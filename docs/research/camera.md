@@ -62,6 +62,8 @@ The server uses 837 to send the near karts first (`0x307780`): it measures from 
 | `0x408860` | `int` | `0` cockpit (from the driver's head), `1` chase. Loaded from `[view] curview` in `profile.ini` when the track opens (`0x1bcb0`), saved when it closes (`0x21050`) |
 | `0x408864` | `int` | cockpit forced: `0` in `mtrack`, the race's setting `0x67BA34` in `mtrackm` |
 
+A script that forces the chase view has to keep it out of the profile: the game saves it before any plugin hears that the track closes (observed: the next start began with the forced view). The save is the engine call 42 `(file, section, key, value)` with the key `curview`; replacing the value there worked.
+
 While `0x408864` is not `0`, the game shows the cockpit whatever `0x408860` says, and `0x1c230` does nothing (both observed). Don't clear it on a server: it is a rule of the race.
 
 `0x1c280(out int)` tells whether the cockpit is active.

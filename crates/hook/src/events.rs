@@ -12,7 +12,7 @@ use krp_script_hook_sdk::{
     Telemetry,
 };
 
-use crate::{host, protect, state};
+use crate::{camera, host, karts, objects, protect, state};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Watched {
@@ -201,6 +201,10 @@ pub unsafe extern "C" fn RaceEvent(data: *const c_void, size: c_int) {
 #[unsafe(no_mangle)]
 pub extern "C" fn RaceDeinit() {
     protect("an event", || {
+        // The game frees the track next, but nothing that isn't its own
+        camera::close();
+        karts::close();
+        objects::close();
         state::close_event();
         WATCHED.take();
         host::event(Event::Closed);
@@ -294,12 +298,13 @@ pub unsafe extern "C" fn RunTelemetry(data: *const c_void, size: c_int, time: f3
     };
     protect("the telemetry", || {
         if let Some(state) = state::player_state() {
-            host::telemetry(&Telemetry {
+            let telemetry = Telemetry {
                 time,
                 lap_position: position,
                 steering_torque,
                 state,
-            });
+            };
+            karts::in_step(|| host::telemetry(&telemetry));
         }
     });
 }

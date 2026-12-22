@@ -275,6 +275,7 @@ Functions for any geom or space (ODE names inferred from their code). Floats are
 | `0x30f690`, `0x30f6a0` | `(geom, bits)` | Set the category bits, the collide bits |
 | `0x314b10` | `(space, sx, sy, sz)` | Create a box, returns the geom |
 | `0x312130` | `(space)` | Create a space inside another |
+| `0x311c30` | `(geom)` | Destroy a geom or a space with all that is in it (observed) |
 | `0x30f6f0` | `(geom, geom, int room, out hits, int 64)` | Test two geoms or spaces against each other, as in [Ray casts](#ray-casts) |
 
 | Offset in a geom | Content |
@@ -285,6 +286,7 @@ Functions for any geom or space (ODE names inferred from their code). Floats are
 | `0x18` | body, `0` for everything static |
 | `0x28` | pointer to position (3 `float`, 1 unused) and rotation (12 `float`) |
 | `0x38` | next geom in the same space |
+| `0x58` | the space it is in, or 0 (observed: a kart's space has the world's, the ground's has the static one) |
 | `0x78`, `0x7C` | category bits, collide bits |
 | `0x80` | a box: size (3 `float`). A space: number of geoms, and the first geom at `0x88` |
 

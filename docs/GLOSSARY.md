@@ -45,6 +45,18 @@ _Avoid_: shortcut, key binding
 What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops.
 _Avoid_: lock, override, claim
 
+**World object**:
+A model, a simple shape or a solid box that a script has put into the world. It stays until the script drops it, stops, or the event closes.
+_Avoid_: prop, entity
+
+**Spawned kart**:
+A kart that a script has made and drives, with physics of its own. Its number is negative.
+_Avoid_: bot, AI kart, NPC
+
+**Ghost**:
+A kart that is only a picture: nothing touches it and it makes no sound.
+_Avoid_: trainer (that is the game's own)
+
 **Panel**:
 A window with buttons and other widgets that the SDK draws for a script. Not a window of the game's own interface.
 _Avoid_: menu, dialog

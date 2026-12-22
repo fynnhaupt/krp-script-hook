@@ -304,6 +304,10 @@ pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
         }
     }
 
+    let is_player = state::player_vehicle().is_some_and(|(number, _)| number == kart);
+    if !is_player {
+        return Ok(());
+    }
     // The garage opens with the game's copy, and the others learn about it from the network
     // SAFETY: static data with room for the record, which starts the longer one that is sent.
     unsafe {

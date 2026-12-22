@@ -79,7 +79,7 @@ pub fn width() -> f32 {
 }
 
 /// The height of a text in pixels, and how much larger to draw it.
-fn pixels(size: f32, scale: f32) -> (i32, f32) {
+pub fn pixels(size: f32, scale: f32) -> (i32, f32) {
     let wanted = (size * scale).round() as i32;
     let largest = *fonts::SIZES.end();
     if wanted > largest {
@@ -89,7 +89,7 @@ fn pixels(size: f32, scale: f32) -> (i32, f32) {
     }
 }
 
-fn line_width(font: Font, (size, stretch): (i32, f32), text: &str) -> f32 {
+pub fn line_width(font: Font, (size, stretch): (i32, f32), text: &str) -> f32 {
     fonts::width(font, size, text) as f32 * stretch
 }
 
@@ -149,6 +149,15 @@ pub fn has_items() -> bool {
 /// be minimized and show nothing.
 pub fn clear() {
     with(|screen| screen.items.values_mut().for_each(Vec::clear));
+}
+
+/// Shows a picture to a function, unless it is freed.
+pub fn with_image(script: ScriptId, number: u32, run: impl FnOnce(&Image)) {
+    with(|screen| {
+        if let Some(image) = screen.images.get(&(script, number)) {
+            run(image);
+        }
+    });
 }
 
 /// The size of the window, whether or not there is something to paint.

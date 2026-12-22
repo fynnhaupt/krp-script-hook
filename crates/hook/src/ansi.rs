@@ -1,6 +1,8 @@
 //! The game uses Windows' ANSI functions, so its texts are in the code page of the system.
 
-use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+use std::ffi::CString;
+
+use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToMultiByte};
 
 pub fn decode(bytes: &[u8]) -> String {
     let mut wide = vec![0; bytes.len()];
@@ -18,13 +20,48 @@ pub fn decode(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&wide[..count.max(0) as usize])
 }
 
+/// The text of a field, which ends at a zero.
+pub fn text(field: &[u8]) -> String {
+    let end = field.iter().position(|byte| *byte == 0);
+    decode(&field[..end.unwrap_or(field.len())])
+}
+
+/// A text for the game. What its code page doesn't have becomes a question mark.
+pub fn encode(text: &str) -> CString {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut bytes = vec![0_u8; wide.len() * 4];
+    // SAFETY: both buffers have the sizes given.
+    let count = unsafe {
+        WideCharToMultiByte(
+            CP_ACP,
+            0,
+            wide.as_ptr(),
+            wide.len() as i32,
+            bytes.as_mut_ptr(),
+            bytes.len() as i32,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        )
+    };
+    bytes.truncate(count.max(0) as usize);
+    bytes.retain(|byte| *byte != 0);
+    CString::new(bytes).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::*;
 
     #[test]
     fn keeps_plain_text() {
         assert_eq!(decode(br"C:\Users\Driver"), r"C:\Users\Driver");
         assert_eq!(decode(b""), "");
+    }
+
+    #[test]
+    fn there_and_back() {
+        assert_eq!(decode(encode("Kart 7").as_bytes()), "Kart 7");
+        assert_eq!(encode("a\0b").as_bytes(), b"ab");
+        assert_eq!(text(b"ab\0cd"), "ab");
     }
 }

@@ -8,12 +8,12 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
 use krp_script_hook_sdk::{
-    Conditions, Driver, DriverState, EventKind, Ground, Kart, KartState, Lap, Player, Pose,
-    Segment, Session, SessionKind, SessionState, Standing, Surface, Text, TrackInfo, TrackPosition,
-    Vec3, Wheel,
+    Conditions, Driver, DriverState, EventKind, Ground, Kart, KartLook, KartState, Lap, Player,
+    Pose, Segment, Session, SessionKind, SessionState, Standing, Surface, Text, TrackInfo,
+    TrackPosition, Vec3, Wheel,
 };
 
-use crate::{ansi, game};
+use crate::{ansi, game, karts};
 
 const SCREEN_NAMES: usize = 0x3E98E0;
 const SCREEN_STACK: usize = 0x66E300;
@@ -85,12 +85,12 @@ fn open() -> EventKind {
     }
 }
 
-fn is_open() -> bool {
+pub fn is_open() -> bool {
     open() != EventKind::NONE
 }
 
 /// Whether an event runs that has sessions, which a replay file hasn't.
-fn has_sessions() -> bool {
+pub fn has_sessions() -> bool {
     !matches!(open(), EventKind::NONE | EventKind::REPLAY)
 }
 
@@ -328,17 +328,65 @@ pub fn player_entity() -> Option<i32> {
     player_slot().map(|slot| unsafe { game::read(slot + 0x8594) })
 }
 
+/// The number of the set of cameras on the player's kart.
+pub fn player_cameras() -> Option<i32> {
+    // SAFETY: the slots are static data.
+    player_slot().map(|slot| unsafe { game::read(slot + 0x8588) })
+}
+
+/// The race numbers of the other players' karts, and the engine's handles for their bodies.
+pub fn remote_bodies() -> Vec<(i32, i32)> {
+    if !has_sessions() {
+        return vec![];
+    }
+    slots()
+        // SAFETY: the slots are static data.
+        .map(|slot| (number(slot), unsafe { game::read(slot + 0x8598) }))
+        .filter(|(_, body)| *body != 0)
+        .collect()
+}
+
+/// The parts and paints of a kart.
+pub fn kart_look(race_number: i32) -> Option<KartLook> {
+    let slot = slots().find(|slot| number(*slot) == race_number)?;
+    // SAFETY: the slots are static data.
+    unsafe {
+        Some(KartLook {
+            kart: text32(slot + 0x30),
+            bodywork: text32(slot + 0x50),
+            paint: text32(slot + 0x70),
+            intake: text32(slot + 0x94),
+            intake_paint: text32(slot + 0xB4),
+            helmet: text32(slot + 0xD4),
+            helmet_paint: text32(slot + 0xF4),
+            suit_paint: text32(slot + 0x114),
+            suit_font: text32(slot + 0x134),
+            dash: text32(slot + 0x154),
+            dash_paint: text32(slot + 0x174),
+            name: text32(slot + 0x10),
+            plate_number: race_number,
+            has_colored_plates: game::read::<i32>(slot + 0x90) != 0,
+        })
+    }
+}
+
 /// The player's kart, read from the vehicle itself: the copy in the slot is up to a frame old.
 pub fn player_state() -> Option<KartState> {
-    let (_, vehicle) = player_vehicle()?;
+    vehicle_state(player_vehicle()?.1)
+}
+
+fn vehicle_state(vehicle: i32) -> Option<KartState> {
     let mut block = Block([0; LIVE_BLOCK_SIZE]);
-    // SAFETY: the handle belongs to a vehicle as long as the slot is in use, and the engine writes
+    // SAFETY: the handle belongs to a vehicle as long as its kart is there, and the engine writes
     // a block of this size.
     unsafe { game::engine()(READ_VEHICLE, vehicle, block.0.as_mut_ptr(), OWN_INDEX) };
     block.decode()
 }
 
 pub fn kart_state(race_number: i32) -> Option<KartState> {
+    if race_number < 0 {
+        return vehicle_state(karts::handle(race_number)?);
+    }
     let slot = slots().find(|slot| number(*slot) == race_number)?;
     // A replay shows the player's kart as it was, which only the slot has
     if has_sessions()
