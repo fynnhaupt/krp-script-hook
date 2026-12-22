@@ -55,6 +55,7 @@ All observed unless marked.
 - **The player's settings.** A changed global can [end up in `profile.ini`](profile-and-config.md#what-a-script-can-do-with-it), so put the old value back. Writing an INI file [deletes comment lines](profile-and-config.md#ini-files), and a crash meanwhile can lose the file (read). While the debug overlay shows in a test session, Ctrl+K and Ctrl+B [overwrite `registration.bin`](input.md#fixed-keys) of the kart or bodywork (read).
 - **Setups.** Engine call 487 [checks nothing](setup.md#what-a-script-can-do): a wrong index can read foreign memory (read), and the garage's "Done" writes the old setup back.
 - **Dedicated server.** Starting the event again [crashes the game of every driver on track](server-scripting.md#starting-the-event-again) and of everybody who [watches live](server-scripting.md#who-watches-live), and going to a track [without `line.tga`](server-scripting.md#a-track-without-linetga) that of everybody, an unknown track the server itself. A chat text over 99 bytes [overwrites a file pointer](server-scripting.md#when-a-message-arrives).
+- **Data from clients.** A server trusts the sizes in it: 1,384 bytes through engine call 840 [crash it](network.md#data-of-a-script), and by the code so do smaller ones over 1,000 (read).
 - **Blocking the main thread.** The game [makes up for the time in one go](frame-order.md#long-frames), and the kart drives on with its last controls. Do slow work in a thread that never calls the game.
 
 ## With other players in the session

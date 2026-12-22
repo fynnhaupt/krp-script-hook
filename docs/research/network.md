@@ -424,10 +424,12 @@ The game's own connection carries data of a script in both directions (observed,
 - **The sender is certain.** The server takes the client id from the connection the packet came through, not from its content (read).
 - **It is reliable and in order**, like [chat](connection-quality.md#chat-and-other-reliable-messages): the same delivery, which shares its queue with laps, splits and session states. A lost packet holds up all of them (derived).
 - **How much.** Each side sends at most 50,000 bytes per second to the other (observed at `+0x4C` of the delivery struct: `0x9A3790` for the server's first client, `0xE06F88` in the client). What isn't used adds up without a limit (read), so 60 messages of 1,000 bytes, sent in one frame, arrived within about 5 ms. Whether the `bandwidth` of a dedicated server changes the value was not checked.
-- **How early.** The server's sending skips clients with a state below `3` (read). From game event 11 on it works: a message sent right after the first session message of a join was in the client about 25 ms after that one, before it had loaded (observed). So a server can tell the hook something before the player gets to the pit. When a client can first send was not checked.
+- **How early.** The server's sending skips clients with a state below `3` (read). From game event 11 on it works: a message sent right after the first session message of a join was in the client about 25 ms after that one, before it had loaded (observed). So a server can tell the hook something before the player gets to the pit. A client can send from state `7` on, which it reaches with the first kart packet `0x29`. The server sends that only to clients whose game event 9 returned `0`, so data comes only from players who are already let in (read; the first data came 0.11 s after event 9, observed).
 - **The same on a dedicated server.** A server hook sent 791 with 8 bytes right after the game's handler of event 11. The guest's call 853 for it came 0.17 to 0.24 s after his game had started to connect and about 5.8 s before he was in the pit, so the game reads an unknown kind also while it loads (observed). After an event restart event 11 comes again, so the server hook sends it again.
-- **Not more than 1,372 bytes.** The packet buffers hold 1,400 bytes. With more, first the end mark of the delivery's packet is lost, and from 1,389 on the data itself, without an error (read, not tried).
-- **Not more than 1,000 bytes to the server.** The game's handler of event 20 copies the data into 1,008 bytes on its stack, also for an unknown kind, and the client's record has room for 1,112 (`+0xC98` to `+0x10F0`). Nothing checks the size (read). So a changed client could crash any server this way (derived). A server hook can look at the size at `+0xC94` before the game's handler runs, and skip that handler for its own kinds.
+- **Not more than 1,372 bytes.** The packet buffers hold 1,400 bytes. With more, first the end mark of the delivery's packet is lost, and from 1,389 on the data itself, without an error (read). 840 with 1,384 bytes, sent by a guest, crashed a dedicated server (observed, three times): the client's packet then gives sizes that don't add up, and the receiver of the delivery (`0x2FA940`, taken apart later by `0x2FAD10`) trusts them (read).
+- **Not more than 1,000 bytes to the server.** Nothing checks the size that the packet gives (read), so a changed client could crash any server (derived). The handler of a client's messages, `0x30A200(client record, reader)`, copies the data for packet `0x1F` into 2,000 bytes on its stack (`0x30AE98`), then into the client's record, where 1,112 bytes are free (`+0xC98` to `+0x10F0`); behind them lies the delivery struct. Only then it raises event 20, whose handler copies the data into 1,008 bytes on its stack, also for an unknown kind. So a check in event 20 comes too late for more than 1,112 bytes.
+- **Not 0 bytes to the server.** Call 800 returns `1` then, and the game's handler of event 20 goes on with a kind that nobody has set (read).
+- **What a server hook must check** is the packet in front of `0x2FA940` (type `0x3001`: number, then size and bytes of each message, then `-1`) and the message in front of `0x30A200` (`0x1F`: target, kind, size, data). The start of `0x30A200` holds a relative call to `__alloca_probe` (`0x381690`), which a moved copy must replace. The game itself sends only 32 (kind 1) and 840 bytes (kind 0) (read).
 
 **Between clients** there is packet `0x20`: 840 with another client id as target, read with 842 in game event 30. The server passes it on without looking at it, and the receiver ignores kinds other than `0` (read, not tried). For scripts the way through the server is better, since a server script can check it there.
 
@@ -647,9 +649,19 @@ Not covered: data from a client to a dedicated server, whose code for this is th
 
 Not covered: a session opened from the game's own hosting screen, which announces itself when logged in.
 
+## Runtime check: messages between scripts (2026-12-23, `release14`)
+
+A dedicated server with the server hook, started with `--private`, and a guest on the same PC with the hook.
+
+- **Both ways at once.** 100 messages of 864 bytes (name and data) in each direction, at most 16 KiB at once and 16 KiB per second: all arrived unchanged and in order, in about 4.6 s.
+- **Too large.** The guest sent kind 1 with 1,001, 1,112 and 1,372 bytes through 840. With the check in front of `0x30A200` the server dropped them and went on. With 1,384 bytes that check wasn't reached and the server crashed: in the copy of `0x2FAD10`, or later through a destroyed stack. With a check in front of `0x2FA940` as well it went on. What the unchanged game does with 1,001 to 1,372 bytes was not tried.
+- **The guest's side of it.** A packet that the check refuses is not confirmed, so everything the guest sends reliably after it should wait behind it (derived). He could still leave normally (observed).
+- **Event restart.** The server got event 10 for the guest. After he had pressed Start again, messages worked in both directions.
+- **Without a server hook.** In a session [hosted by another game](two-clients.md#repeating-the-setup) the guest's scripts stayed off, so nothing was sent.
+
 ## Unknowns
 
-- For [data of a script](#data-of-a-script): when a joining client can first send, and whether `bandwidth` changes how much fits.
+- For [data of a script](#data-of-a-script): whether `bandwidth` changes how much fits.
 - The fields of a remote kart marked as inferred. The smoothing was checked with a [simulated network](connection-quality.md), not over the internet.
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.

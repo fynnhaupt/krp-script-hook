@@ -148,7 +148,7 @@ impl Packet {
     }
 }
 
-/// The name of a script. An empty one is no folder's.
+/// The name of a script, which is that of its folder and so never empty.
 fn put_script(content: &mut Vec<u8>, script: &str) -> Result<(), String> {
     if script.len() > MOST_SCRIPT_NAME {
         return Err(format!(
