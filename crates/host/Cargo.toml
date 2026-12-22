@@ -11,7 +11,7 @@ publish = false
 krp-script-hook-sdk = { path = "../sdk" }
 
 [dependencies.windows-sys]
-version = "0.61"
+version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_Globalization",
