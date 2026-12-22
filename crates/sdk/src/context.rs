@@ -222,7 +222,7 @@ impl Context {
         (ask(&mut out) == abi::OK).then_some(out)
     }
 
-    fn list<T: Clone + Default>(&self, list: abi::List<T>) -> Vec<T> {
+    pub(crate) fn list<T: Clone + Default>(&self, list: abi::List<T>) -> Vec<T> {
         // SAFETY: on the main thread, with room for as many as it says.
         fill(|out, room| unsafe { list(self.script, out, room) })
     }

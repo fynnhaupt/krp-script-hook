@@ -13,10 +13,11 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, Button, Camera, Control, Driver, Event, Focus, Font, GameSound, GhostPose, Ground, Hotkey,
-    ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key, Lap, Mouse, ObjectShape,
-    Playback, Player, Pose, RayHit, Segment, Session, SetupChange, SetupChoices, SetupItem, Shape,
-    SoundGroup, Standing, Telemetry, TrackInfo, TrackPosition, Vec3, WorldShape, WorldValue,
+    Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
+    GhostPose, Ground, Hotkey, ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key,
+    Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit, Segment, Session, SessionPlan,
+    SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry, TrackInfo,
+    TrackPosition, Vec3, Weather, WorldShape, WorldValue,
 };
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
@@ -24,7 +25,10 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use crate::vehicle::{self, Refusal};
-use crate::{camera, guard, input, karts, log, objects, scene, screen, setup, sounds, state};
+use crate::{
+    camera, chat, guard, input, karts, log, objects, race, scene, screen, setup, sounds, state,
+    time, weather,
+};
 
 struct Script {
     name: String,
@@ -142,6 +146,22 @@ static API: Api = Api {
     release_volume: api_release_volume,
     replace_sound: api_replace_sound,
     restore_sound: api_restore_sound,
+    weather: api_weather,
+    hold_weather: api_hold_weather,
+    release_weather: api_release_weather,
+    light: api_light,
+    hold_light: api_hold_light,
+    release_light: api_release_light,
+    hold_time: api_hold_time,
+    release_time: api_release_time,
+    hold_pause: api_hold_pause,
+    release_pause: api_release_pause,
+    start_session: api_start_session,
+    end_session: api_end_session,
+    grid: api_grid,
+    chat: api_chat,
+    show_chat: api_show_chat,
+    send_chat: api_send_chat,
 };
 
 /// The hook's own commands, with their help.
@@ -377,6 +397,10 @@ fn remove(id: ScriptId) -> String {
     objects::remove(id);
     sounds::remove(id);
     vehicle::remove(id);
+    time::remove(id);
+    race::end(id);
+    weather::release_light(id);
+    weather::release_weather(id);
     with(|host| {
         host.commands.retain(|_, command| command.script != id);
     });
@@ -1120,6 +1144,82 @@ unsafe extern "C" fn api_replace_sound(
     sound: u32,
 ) -> Status {
     attempt(id, || sounds::replace(id, kart, what, sample, sound))
+}
+
+unsafe extern "C" fn api_weather(_id: ScriptId, out: *mut Weather) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, weather::weather) }
+}
+
+unsafe extern "C" fn api_hold_weather(id: ScriptId, to: *const Weather) -> Status {
+    // SAFETY: the script passes weather.
+    attempt(id, || weather::hold_weather(id, unsafe { &*to }))
+}
+
+unsafe extern "C" fn api_release_weather(id: ScriptId) {
+    ask((), || weather::release_weather(id));
+}
+
+unsafe extern "C" fn api_light(_id: ScriptId, out: *mut Light) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, weather::light) }
+}
+
+unsafe extern "C" fn api_hold_light(id: ScriptId, light: *const Light) -> Status {
+    // SAFETY: the script passes a light.
+    attempt(id, || weather::hold_light(id, unsafe { &*light }))
+}
+
+unsafe extern "C" fn api_release_light(id: ScriptId) {
+    ask((), || weather::release_light(id));
+}
+
+unsafe extern "C" fn api_hold_time(id: ScriptId, speed: f32) -> Status {
+    attempt(id, || time::hold(id, speed))
+}
+
+unsafe extern "C" fn api_release_time(id: ScriptId) {
+    ask((), || time::release(id));
+}
+
+unsafe extern "C" fn api_hold_pause(id: ScriptId) -> Status {
+    attempt(id, || time::hold_pause(id))
+}
+
+unsafe extern "C" fn api_release_pause(id: ScriptId) {
+    ask((), || time::release_pause(id));
+}
+
+unsafe extern "C" fn api_start_session(id: ScriptId, plan: *const SessionPlan) -> Status {
+    // SAFETY: the script passes a plan.
+    attempt(id, || race::start(id, unsafe { &*plan }))
+}
+
+unsafe extern "C" fn api_end_session(id: ScriptId) {
+    ask((), || race::end(id));
+}
+
+unsafe extern "C" fn api_grid(_id: ScriptId, out: *mut Pose, room: usize) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, race::grid) }
+}
+
+unsafe extern "C" fn api_chat(_id: ScriptId, out: *mut ChatLine, room: usize) -> usize {
+    // SAFETY: as above.
+    unsafe { give_list(out, room, chat::lines) }
+}
+
+unsafe extern "C" fn api_show_chat(id: ScriptId, name: Str, text: Str, color: Color) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes valid texts.
+        let (name, text) = unsafe { (name.read(), text.read()) };
+        chat::show(&name, &text, color)
+    })
+}
+
+unsafe extern "C" fn api_send_chat(id: ScriptId, text: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || chat::send(&unsafe { text.read() }))
 }
 
 unsafe extern "C" fn api_restore_sound(id: ScriptId, kart: i32, what: GameSound, sample: i32) {

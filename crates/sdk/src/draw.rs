@@ -23,6 +23,12 @@ pub struct Color {
     pub alpha: f32,
 }
 
+impl Default for Color {
+    fn default() -> Self {
+        Self::WHITE
+    }
+}
+
 impl Color {
     #[allow(missing_docs)]
     pub const WHITE: Self = Self::rgb(1.0, 1.0, 1.0);

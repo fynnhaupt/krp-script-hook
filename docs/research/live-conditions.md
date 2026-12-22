@@ -126,7 +126,7 @@ The game has no time of day, but all parts of the light can be set at any moment
 | 72 | density, r, g, b | fog |
 | 73 | none | works out the light on the track's static objects again |
 
-Karts, ground and background trees react at once. The track's static objects (walls, fences, boards and the trees beside the track on `essay`) keep the old light until engine call 73 (observed). That call took 15–21 ms on `essay`. So send 180, 181, 71 and 72 on every frame, together 1–5 µs, and 73 only every few seconds or in steps.
+Karts, ground and background trees react at once. The track's static objects (walls, fences, boards, the trees beside the track and the paddock's ground on `essay`) keep the old light until engine call 73 (observed). That call took 15–21 ms on `essay`. So send 180, 181, 71 and 72 on every frame, together 1–5 µs, and 73 only every few seconds or in steps.
 
 These values gave a believable day (observed as pictures at 12, 17, 18 and 20 h). With `a` = (hour − 6) ÷ 12 × π, the sun's direction is (cos a, max(sin a, 0.05), −0.3). The colours blend with the sun's height `sin a`:
 
