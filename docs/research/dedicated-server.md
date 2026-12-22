@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and four [runs of a server of our own](#runtime-check-2026-12-22-release14). Statements are read from the code unless marked "observed", "derived" or "inferred".
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and five [runs of a server of our own](#runtime-check-2026-12-22-release14). Statements are read from the code unless marked "observed", "derived" or "inferred".
 
 What runs when the game is started with `-dedicated`, whether a script hook can live there, and what the server tells the outside. All settings are in [network.md](network.md#dedicated-server) and [profile-and-config.md](profile-and-config.md#serverini), the live feed and the remote admin in [result-exports.md](result-exports.md#live-feed).
 
@@ -74,7 +74,7 @@ So check after a start that the log names the right track, and that the port bel
 | Game events | 45 at the start, 46 every frame, 47 for a console line, 48 at the end, and the [server events](network.md#server-events) 5–23. Events 0, 1, 2 and the client's 24–44 don't come |
 | Karts | no kart slot, no client, no screen (observed: slot 1, client state and screen stack all `0`) |
 
-**Rate.** The main loop waits until 5 ms have passed; it made about 98 turns per second (observed, sampled from outside). The server works in ticks of 30 ms, 33.3 per second (observed), like [everywhere](network.md#network-tick).
+**Rate.** The main loop waits until 5 ms have passed; it made about 85 to 98 turns per second (observed in two runs, sampled from outside). The server works in ticks of 30 ms, 33.3 per second (observed), like [everywhere](network.md#network-tick).
 
 ### Plugins and hooks
 
@@ -116,14 +116,16 @@ As described in [result-exports.md](result-exports.md#live-feed), with these add
 
 ## An event from start to end
 
-Observed with one driver and these lengths: practice 4 min, qualify 1 min, no warmup, no prefinal, final 1 lap.
+Observed with one driver, first with these lengths: practice 4 min, qualify 1 min, no warmup, no prefinal, final 1 lap.
 
 1. The server waits until a driver has loaded, then starts the practice by itself.
 2. The practice ends, and the qualify starts 5 s later.
 3. `!start final` ended the running qualify at once, and the final began 5 s later.
 4. After the race: `RACEOVER` for 60 s with `raceover_length=1`, `COMPLETE` for 5 s, **then the final starts again**.
 
-**`restart_delay` above 5 s didn't bring the next track** while a driver was there. The server counts the delay only while the event is over (`0x139b00`), and that lasted the 5 s of `COMPLETE`; then the final began again and the count started at `0`. With the delay at 15 the final was repeated; with 3, written into `0x40F288`, the next event came 3.3 s after `COMPLETE`. That the default of 300 s never gets there either is derived. `!start` and `!restart` work at any time.
+**`restart_delay` above 5 s didn't bring the next track** while a driver was there. The server counts the delay (ms in `0x40F284`) only while the event is over (`0x139b00`), and that lasted the 5 s of `COMPLETE`; then the final began again and the count went back to `0` (observed). With the delay at 15 the final was repeated, after a disqualification and also after a race that the driver had finished; with 3, written into `0x40F288`, the next event came 3.3 s after `COMPLETE`. That the default of 300 s never gets there either is derived. `!start` and `!restart` work at any time. `restart_delay` and `force_quit` are read only for a race event, not with `testing_day=1`.
+
+An event with all lengths but the final at `0` stays in `WAITING` with a driver there, until `!start final` (observed).
 
 When the next event starts, the guest's plugin gets `EventDeinit` and `RaceDeinit`, and his game goes to `home/bike_choose` (observed).
 
@@ -163,7 +165,7 @@ Its start always ends with engine call 811, and no setting turns that off. The p
 | `RACEDATA` | when a final goes to `RACEOVER` | length, weather and the result |
 | `CLOSE` | at a clean end (observed: 7 bytes) | the listing ends (inferred) |
 
-`HOSTDATA` in order; the sizes add up to the 108 bytes that were sent (observed):
+`HOSTDATA` in order; the sizes add up to the 108 bytes in the packet log (observed; 112 with `krptest`, whose name is in it twice). On the wire the packet is [encrypted](network.md#packets):
 
 | Field | Form |
 | ----- | ---- |
@@ -184,7 +186,7 @@ The passwords are not in it, only that there is one. The list of drivers stayed 
 | Way | Result |
 | --- | ------ |
 | `Quit` button (window message `WM_COMMAND` 1), or `QUIT` through the remote admin | the normal end: engine shutdown with game event 48, `CLOSE` to the master server, ports free. Gone after 0.1 s (both observed) |
-| `WM_CLOSE`, the X of the window | **doesn't end it**: the window hides behind an icon in the notification area |
+| `WM_CLOSE`, the X of the window | **doesn't end it**: the window hides (observed) behind an icon in the notification area |
 | `[race] force_quit=1` | ends by itself once the event is over |
 | Killing the process | no `CLOSE`, so the listing stays until the master server drops it (inferred) |
 
@@ -192,7 +194,7 @@ The exit code says nothing: `2` after the remote admin's `QUIT`, `1` after the b
 
 ## Runtime check (2026-12-22, `release14`)
 
-Method: four runs of a server with a neutral name, a random password, two places and ports of its own, on a PC where other games ran. A script outside read its memory, switched the packet log `0x663B10` on, followed the live feed and gave commands through the remote admin. In the first run the real announcement was watched for about a minute. Before anyone joined, and in the other three runs within the first 10 s, the master server's address in the server's memory was pointed to a port on the same PC, so that no lap or driver was reported. The guest was a game with the probe.
+Method: five runs of a server with a neutral name, a random password, two places and ports of its own, on a PC where other games ran. A script outside read its memory, switched the packet log `0x663B10` on, followed the live feed and gave commands through the remote admin. In the first run the real announcement was watched for about a minute. Before any guest joined, the master server's address in the server's memory was pointed to a port on the same PC, so that no lap or driver was reported; in runs 2 to 4 already within the first 10 s. The guest was a game with the probe.
 
 | Run | Checked |
 | --- | ------- |
@@ -200,14 +202,16 @@ Method: four runs of a server with a neutral name, a random password, two places
 | 2 | race event: password, joining, chat, one lap, qualify, final, next event, files |
 | 3 | unknown track, port taken, `testing_day` with `force_start`, feed into a file, `Quit` button |
 | 4 | testing day: admin password, chat to all and private, leaving |
+| 5 | race event with only a final: a race finished by the driver, the final repeating with `restart_delay=15`, `WM_CLOSE` |
 
-In runs 2 and 4 the guest read the track surface setting at `0x67BA2C`: `1` with `[dynamicsurface] disable=1`, `0` without.
+Run 5 was an independent check with its own scripts. There the first announcement, the `PING` and the `ECHO` went to the real master server before the address was changed, and the guest joined after that. It also repeated the plugin count (`0` on the server, `4` in the guest at the same address), the modules, joining with the password, chat both ways, leaving and `QUIT`.
 
-Not covered: a finished race (the only driver was disqualified for a jump start), two drivers, whitelist and blacklist, `resume`, polls, a super server, fixed setups, IPv6, joining over the internet.
+The guest read the track surface setting at `0x67BA2C`: `1` with `[dynamicsurface] disable=1` (runs 2 and 5; `0` before joining), `0` without (run 4).
+
+Not covered: the content of `RACEDATA`, two drivers, whitelist and blacklist, `resume`, polls, a super server, fixed setups, IPv6, joining over the internet.
 
 ## Unknowns
 
 - Whether a hook loaded by a launcher works on a server: the points above were read, but no code of our own was put into the server.
 - How the server looks in the game's public list, and how long a listing stays without `CLOSE`. The list was not queried.
-- Whether the final also repeats after a race that a driver has finished; here the driver was out.
 - Whether a player who is logged in to the master server is listed with his id in `HOSTDATA`.
