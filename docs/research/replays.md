@@ -476,8 +476,8 @@ A record, read from the writer; the values of one record fitted the kart where m
 | `0xF14` | acceleration in g, kart axes |
 | `0xF20` | load on all wheels, N (observed) |
 | `0xF24` | matrix of the driver |
-| `0xF64` | three matrices of the chassis (inferred) |
-| `0x1024` | 4 values of how the chassis bends |
+| `0xF64` | matrices of the three bodies of the chassis |
+| `0x1024`, `0x102C` | the two hinges between them: angle in degrees each, then its rate in degrees per second each (`0x1d9500`) |
 
 A wheel:
 
