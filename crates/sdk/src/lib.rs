@@ -46,7 +46,11 @@
 //! Alone, as in a test session, and in the menus they always run.
 //!
 //! So a script can be loaded and unloaded several times while the game runs. What has to last goes
-//! into a file in [`Context::folder`]: the DLL stays in memory, so a `static` keeps its value too.
+//! into a file in [`Context::folder`]. The DLL stays in memory, so a `static` still has its old value
+//! when the script starts anew: set it again in [`Script::load`].
+//!
+//! A script that starts during an event gets [`Event::Opened`] first, then the session and the
+//! drivers, as if it had been there from the beginning.
 //!
 //! # Threads
 //!

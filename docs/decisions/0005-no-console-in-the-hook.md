@@ -1,6 +1,6 @@
 # No console in the hook
 
-The hook has no console, no commands and no way to start, stop or reload a script while the game runs: it loads the scripts when the game starts, and what goes wrong is in its log. A console is a feature of its own that players of a finished script don't need, so the hook stays small and leaves the picture and all keys to the scripts.
+The hook has no console, no commands and no way for the player to start, stop or reload a script while the game runs. The hook starts the scripts with the game, and by itself stops and starts them only [for a server](0007-let-the-server-allow-scripts.md); what goes wrong is in its log. A console is a feature of its own that players of a finished script don't need, so the hook stays small and leaves the picture and all keys to the scripts.
 
 ## Consequences
 

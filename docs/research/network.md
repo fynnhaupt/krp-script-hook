@@ -16,7 +16,7 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 | Read where the other karts are and what they do | the state struct in each kart slot | [Karts of other players](#karts-of-other-players) |
 | Read a player's ping | engine call 856 | [Client calls](#client-calls) |
 | Send or receive chat | engine calls 822 and 841, game event 29 | [Chat and commands](#chat-and-commands) |
-| Send data between a server script and a client script | engine calls 790, 791 and 840 with a kind of your own | [Data of a script](#data-of-a-script) |
+| Send data between a server script and a script of a player | engine calls 790, 791 and 840 with a kind of your own | [Data of a script](#data-of-a-script) |
 | Know what the event forbids | cockpit only `0x67BA34`, no aids `0x67BA38`, no tucking `0x67BA48` | [Event settings](#event-settings) |
 | Pause the session, only when alone | engine call 834 | [Client calls](#client-calls) |
 | React to joins, leaves, polls, session changes | game events 24–44 | [Client events](#client-events) |
@@ -425,7 +425,7 @@ The game's own connection carries data of a script in both directions (observed,
 - **It is reliable and in order**, like [chat](connection-quality.md#chat-and-other-reliable-messages): the same delivery, which shares its queue with laps, splits and session states. A lost packet holds up all of them (derived).
 - **How much.** Each side sends at most 50,000 bytes per second to the other (observed at `+0x4C` of the delivery struct: `0x9A3790` for the server's first client, `0xE06F88` in the client). What isn't used adds up without a limit (read), so 60 messages of 1,000 bytes, sent in one frame, arrived within about 5 ms. Whether the `bandwidth` of a dedicated server changes the value was not checked.
 - **How early.** The server's sending skips clients with a state below `3` (read). From game event 11 on it works: a message sent right after the first session message of a join was in the client about 25 ms after that one, before it had loaded (observed). So a server can tell the hook something before the player gets to the pit. When a client can first send was not checked.
-- **The same on a dedicated server.** A server hook sent 791 with 8 bytes right after the game's handler of event 11. The guest's call 853 for it came 0.17 to 0.24 s after his game had started to connect and about 5.8 s before he was in the pit, so the game reads an unknown kind also while it loads (observed). After an event restart event 11 comes again, so the hook sends it again.
+- **The same on a dedicated server.** A server hook sent 791 with 8 bytes right after the game's handler of event 11. The guest's call 853 for it came 0.17 to 0.24 s after his game had started to connect and about 5.8 s before he was in the pit, so the game reads an unknown kind also while it loads (observed). After an event restart event 11 comes again, so the server hook sends it again.
 - **Not more than 1,372 bytes.** The packet buffers hold 1,400 bytes. With more, first the end mark of the delivery's packet is lost, and from 1,389 on the data itself, without an error (read, not tried).
 - **Not more than 1,000 bytes to the server.** The game's handler of event 20 copies the data into 1,008 bytes on its stack, also for an unknown kind, and the client's record has room for 1,112 (`+0xC98` to `+0x10F0`). Nothing checks the size (read). So a changed client could crash any server this way (derived). A server hook can look at the size at `+0xC94` before the game's handler runs, and skip that handler for its own kinds.
 
@@ -631,13 +631,14 @@ Two games as in [Repeating the setup](two-clients.md#repeating-the-setup), both 
 - **During a join.** The host sent a message of 777 bytes after its own session messages. A freshly started guest got to the pit as usual. The time of arrival is from a guest that left and connected again with `0x842d0`. That guest then stayed in client state `6`, but it did so without the messages too.
 - Both games ran on, and the guest's state stayed `4` in call 828.
 
-Not covered: a dedicated server, whose code for this is the same (derived), a real connection with losses, and sizes above the limits.
+Not covered: data from a client to a dedicated server, whose code for this is the same (derived), a real connection with losses, and sizes above the limits. From a dedicated server to a client, see [the next check](#runtime-check-permission-for-scripts-2026-12-23-release14).
 
 ## Runtime check: permission for scripts (2026-12-23, `release14`)
 
 `krp-server.exe --private` with the server hook, and a guest with the hook on the same PC, over `127.0.0.1`. The hook read the client state (`0xE07124`), the address family (`0xE06E40`), the server state and the maximum of clients in every frame.
 
 - **Joining** began in state `2` or `3`, and the message of the server hook was there 0.17 to 0.24 s later. A guest without the hook joined the same server, drove and left as usual.
+- **The message comes after the plugin callback `RaceEvent`**, by about 50 ms in the join whose times were compared, so a script that starts with the permission has missed that callback. The hook tells it of the open event itself. With a server hook changed to send 9 s late, the guest's script started in the pit and got the event, the session and the driver at once.
 - **A refused join** (reason 1, code 2) and one without an answer (reason 5, after 5 s) went to state `1` with no event open.
 - **A removal** with engine call 808, by a server script and by a player's host, left state `1` with the pit screen and the event still open.
 - **An event restart** gave state `5` on `home/bike_choose` and `7` when the guest was back. In between, the hook never saw a state below `2`.

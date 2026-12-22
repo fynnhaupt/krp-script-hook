@@ -81,6 +81,11 @@ pub fn set_replay_lines(lines: [f32; 4]) {
     REPLAY_LINES.set(lines);
 }
 
+/// The event that the game has opened, as it told its plugins.
+pub fn opened() -> EventKind {
+    OPEN.get()
+}
+
 /// The open event. `NONE` without the game, so nothing below reads its memory then.
 fn open() -> EventKind {
     if game::is_hooked() {
@@ -139,11 +144,14 @@ pub fn is_paused() -> bool {
 
 /// The game's own test: it runs the server, which takes a single player.
 pub fn is_alone() -> bool {
-    has_sessions()
-        // SAFETY: static data.
-        && unsafe {
-            game::read::<i32>(SERVER_STATE) != 0 && game::read::<i32>(MAXIMUM_CLIENTS) == 1
-        }
+    // The game is hooked if it has sessions
+    has_sessions() && serves_one_player()
+}
+
+/// Whether a server for a single player runs in this game. Only for the hooked game.
+fn serves_one_player() -> bool {
+    // SAFETY: static data.
+    unsafe { game::read::<i32>(SERVER_STATE) != 0 && game::read::<i32>(MAXIMUM_CLIENTS) == 1 }
 }
 
 /// What the game is connected to.
@@ -179,9 +187,8 @@ pub fn connection() -> Connection {
             Connection::None
         };
     }
-    // The last two keep their values when the server ends
-    if read(ADDRESS_FAMILY) == IN_THIS_GAME && read(SERVER_STATE) != 0 && read(MAXIMUM_CLIENTS) == 1
-    {
+    // The family and the maximum of clients keep their values when the server ends
+    if read(ADDRESS_FAMILY) == IN_THIS_GAME && serves_one_player() {
         return Connection::Alone;
     }
     match client {

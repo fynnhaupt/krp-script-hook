@@ -34,7 +34,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 | Laps, gaps, results | [Getters](result-exports.md#getters), [CSV, HTML and XML](result-exports.md#what-a-script-can-do-with-it), [plugin callbacks](plugin-data.md#runlap-16-bytes-and-racelap-40-bytes) | observed, some getters read |
 | Run a race alone | Turn a test session [into a race](sessions.md#trying-a-race-alone) | observed |
 | Know who else is there, chat | [Alone or online](network.md#alone-or-online), [player list](network.md#player-list), [other karts](network.md#karts-of-other-players); [chat calls 822 and 841](engine-calls.md#chat); [with two drivers](two-drivers.md) and [simulated ones](two-clients.md#simulating-other-drivers) | observed |
-| Send data between server and client scripts | [Engine calls 790, 791 and 840](network.md#data-of-a-script) with a kind of your own | observed |
+| Send data between a server script and a script of a player | [Engine calls 790, 791 and 840](network.md#data-of-a-script) with a kind of your own | observed |
 | Replays | [Save, open, seek, change speed](replays.md#what-a-script-can-do); the [file format](replays.md#the-rpy-file) is decoded | observed |
 | Swap paint, bodywork, helmet, whole look | [Without a new session](live-swaps.md#what-a-script-can-do); the physics stays that of the loaded kart | observed |
 | Add karts, paints, tracks | [Files in the mods folder](content-files.md#adding-content), read at game start; [track files](track-files.md#what-a-script-can-do-with-it) | observed |

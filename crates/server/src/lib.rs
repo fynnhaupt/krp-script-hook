@@ -55,9 +55,9 @@ const PLAYER_LOADS: c_int = 11;
 const ANNOUNCE: u32 = 811;
 /// Whether it does
 const IS_ANNOUNCED: usize = 0x9A14D0;
-/// The engine call that sends a session message to all clients. Another one sends it to a single
-/// client, which only repeats what was before.
+/// The engine call that sends a session message to all clients
 const MESSAGE: u32 = 790;
+/// The one that sends it to a single client. The game uses it only to repeat what was before
 const MESSAGE_TO_ONE: c_int = 791;
 
 type TimeGetTime = unsafe extern "system" fn() -> u32;
@@ -243,7 +243,9 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
             unsafe { game::hook_engine_calls(on_engine_call) };
         }),
         // Before the server closes, so scripts still find it whole
-        SERVER_END => protect("the end of the scripts", host::stop_all),
+        SERVER_END => protect("the end of the scripts", || {
+            host::stop_all();
+        }),
         _ => protect("an event", || events::before(id, a, b)),
     }
     // SAFETY: the detour stored the original before this could be called.

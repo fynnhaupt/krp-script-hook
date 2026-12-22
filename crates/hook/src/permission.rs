@@ -7,7 +7,7 @@ use krp_script_hook_host::channel::{self, Permission};
 use krp_script_hook_host::scripts;
 
 use crate::state::{self, Connection};
-use crate::{game, host, log};
+use crate::{events, game, host, log};
 
 /// The session message that the game has just got: kind, sub kind and data, and the size of all.
 const MESSAGE: usize = 0x12393D8;
@@ -85,6 +85,8 @@ impl Gate {
 thread_local! {
     static GATE: RefCell<Gate> = RefCell::default();
     static ARE_RUNNING: Cell<bool> = const { Cell::new(false) };
+    /// Scripts were stopped that would run if the server allowed them
+    static ARE_WAITING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Starts the scripts with the game.
@@ -129,14 +131,16 @@ pub fn frame() -> (bool, Option<&'static str>) {
     if ARE_RUNNING.replace(is_open) != is_open {
         if is_open {
             host::start_all();
+            // The permission can come late, when the event is already open
+            events::tell_open();
         } else {
             if host::has_scripts() {
                 log::info("joining a server: scripts are off until it allows them");
             }
-            host::stop_all();
+            ARE_WAITING.set(host::stop_all());
         }
     }
-    let reason = reason.filter(|_| !scripts::startable().is_empty());
+    let reason = reason.filter(|_| ARE_WAITING.get());
     if let Some(reason) = reason {
         log::warning(reason.text());
     }
