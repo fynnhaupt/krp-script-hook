@@ -46,12 +46,14 @@ Afterwards the caller sends 177 and 176 and keeps copies:
 | Address | Content |
 | ------- | ------- |
 | `0x572364` / `0x5723E4` | view number in `mtrack` / `mtrackm` |
-| `0x66C834` | handle of the kart the camera is on (slot offset `0x8594`) |
+| `0x66C834` | entity id of the kart the camera is on (slot offset `0x8594`, the network's id of a kart, see [game-state.md](game-state.md#kart-slots)). `0` in the pit, and for free roam and the headset camera of a live replay screen |
 | `0x66C838` | camera matrix, 16 `float`s |
 | `0x66C878` | camera velocity |
 | `0x66C884` | look yaw. Game event 24 (`0x91b20`) reads it (inferred: to turn the driver's head) |
 
-The sound listener (`0x7d3f0`) and engine call 837 (inferred: tells the server where this player is looking) take the game's own camera. A camera replaced in 177 does not change them.
+The sound listener (`0x7d3f0`) and engine call 837, which tells the server what this player watches, take the game's own camera. A camera replaced in 177 does not change them.
+
+The server uses 837 to send the near karts first (`0x307780`): it measures from the kart with the id in `0x66C834`, and from the camera's position in `0x66C838` only if there is no such kart. See [network.md](network.md#how-fresh-the-values-are).
 
 ### View choice
 
@@ -411,4 +413,3 @@ Not covered: how any of it looks, because the window was minimized; other player
 - What the picture looks like with a replaced camera in the cockpit view: which parts of the driver and kart are hidden, and what the visor does. A person has to look.
 - Whether `SpectateCameras` really switches the camera when a plugin answers. The probe doesn't export it.
 - VR: everything beyond the code.
-- Whether servers do anything with the camera position in engine call 837.
