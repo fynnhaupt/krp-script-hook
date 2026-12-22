@@ -29,16 +29,16 @@ pub fn check(port: u16) -> Result<()> {
 
 /// The ports of all UDP sockets on this PC.
 fn taken() -> Result<Vec<u16>> {
-    let mut ports = ports(AF_INET, |row: &MIB_UDPROW_OWNER_PID| row.dwLocalPort)?;
+    let mut ports = ports_of(AF_INET, |row: &MIB_UDPROW_OWNER_PID| row.dwLocalPort)?;
     // Another error comes from a PC without IPv6, and says nothing about the port
-    if let Ok(more) = self::ports(AF_INET6, |row: &MIB_UDP6ROW_OWNER_PID| row.dwLocalPort) {
+    if let Ok(more) = ports_of(AF_INET6, |row: &MIB_UDP6ROW_OWNER_PID| row.dwLocalPort) {
         ports.extend(more);
     }
     Ok(ports)
 }
 
 /// The ports in Windows' table for one kind of address, whose rows are `Row`s.
-fn ports<Row>(family: u16, port: fn(&Row) -> u32) -> Result<Vec<u16>> {
+fn ports_of<Row>(family: u16, port: fn(&Row) -> u32) -> Result<Vec<u16>> {
     let mut size = 0_u32;
     // Numbers of 4 bytes, as which the rows are aligned
     let mut table: Vec<u32> = vec![];
