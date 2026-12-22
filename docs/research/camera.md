@@ -374,13 +374,15 @@ The player moves the camera (`0x32c30`) only in the viewer, the kart selection a
 
 ## VR
 
-Read only; there was no headset.
+Checked with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14) unless marked "read"; nobody wore a real one.
 
 - Engine call 63 tells whether VR is on (`0x621B54`). 718 (`0x1ab180`) reads the headset through `Oculus.dll` or `OpenVR.dll`: three angles in radians (yaw, pitch, roll) and three distances. It returns `1` without VR.
-- 65 sets the headset's zero position. 64 switches the stereo view on or off (`0x26bb70`). 720 with `1` freezes the pose that 718 returns, `0` lets it go on. The game uses both together: stereo and moving while driving and for the replay's headset camera, flat and frozen for the replay's other cameras and off the track.
-- The game sends a pose 1.4 m in front of the eyes with engine call 80 (inferred: where the panel with the interface floats).
-- The chase camera takes the headset's pose as well, in place of the look.
-- A forwarder that replaces 177 replaces the camera with the head movement already in it. To keep the headset working, add its pose from 718 to your own camera.
+- 718 counts yaw to the right, pitch down and roll to the right as positive, and the distances right, up and forward in metres. The camera at `0x66C838` turned and moved by exactly the pose set.
+- 719 sets the zero of the pose that 718 returns: with the head turned by 0.35, yaw was 0 afterwards. 65 only passes the reset on to the headset's library. The game sends both together (read). 64 switches the stereo view on or off (`0x26bb70`). 720 with `1` freezes the pose that 718 returns, `0` lets it go on. The game uses both together: stereo and moving while driving and for the replay's headset camera, flat and frozen for the replay's other cameras and off the track.
+- The game sends a pose 1.4 m in front of the eyes with engine call 80 (observed: the panel with the interface is there, see [rendering.md](rendering.md#vr)).
+- The chase camera takes the headset's pose as well, in place of the look (observed for yaw and height, where 0.2 m moved the camera by 0.2 m).
+- In the pit the pose does not move the camera, although 718 returns it.
+- A forwarder that replaces 177 replaces the camera with the head movement already in it. To keep the headset working, add its pose from 718 to your own camera. Observed: both eyes followed the replaced camera, each from its own place, and turning the head changed nothing.
 
 ## Runtime check
 
@@ -412,4 +414,4 @@ Not covered: how any of it looks, because the window was minimized (for a replac
 
 ## Unknowns
 
-- VR: everything beyond the code.
+- VR in a real headset, and VR in the replay.

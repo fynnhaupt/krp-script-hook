@@ -534,6 +534,27 @@ It works only when `CTRL_STEER` is bound to an axis of a DirectInput device with
 
 To add an effect, change the first `float` behind the pointer of 730, or add an own force there. The force is not smoothed further, only averaged over 10 ms.
 
+### What a wheel would get
+
+Recorded in the running game with the call that sends the force (`0x2f3c90`) replaced in memory by a recorder, so without a wheel or driver. `c_kf1`, strength 100 %, deadzone and linearity 0. The force is the one of 730; "sent" is what would go to the motor, −1 to 1:
+
+| Situation | Force | Sent |
+| --------- | ----- | ---- |
+| Straight at up to 16 m/s on flat asphalt, grass, sand, kerb surface | at most 3.4, mostly below 1 | at most 0.08 |
+| Laps of the test track at 11 m/s | RMS 13, at most 27; changes by 0.8 from one send to the next (RMS) | at most 0.90 |
+| Corner at 1.5 m/s, steering 0.3 | 29.6, nearly constant | 0.99 |
+| Corner at 1 m/s, steering 0.6 | 37 on average, at most 61 | at the limit 89 % of the time |
+| Wall head-on at 12.6 m/s | at most 3.1, over after 25 ms | 0.11 |
+| Wall at an angle at 12.3 m/s | from 0 to 19 within one interval, 22 at most, still 7.6 after 70 ms | 0.82 |
+| Standing kart hit straight from behind, 9.7 m/s | at most 4 | 0.12 |
+| The same, 0.7 m to one side, twice per side | a push of about 0.1 s up to 75–79, the other way round on the other side | at the limit for about 0.07 s |
+
+- **Surfaces make no shaking.** On the flat surfaces of the test track grass, sand and kerb differ little from asphalt. Real kerbs also have a shape; that was not tried.
+- Tight slow corners reach the limit at 100 % already, so a script's own effect is not felt there. Lower the strength or scale the force in 730 to leave room.
+- The force was sent every 12 ms (middle value) with `ffupdateperiod` 10: once per frame at most, as soon as the period is over.
+
+The settings, in the corner with force 29.6: 100 % sent 0.99, 150 % exactly 1 (cut off), reversed −0.99, linearity −0.4 (0 %) 0.99, because it raises only small forces. Deadzone 0.2 with the control near its center left 0.03.
+
 ### Life of the effect
 
 | When | Calls |
@@ -601,10 +622,10 @@ A second, independent check with another test `.dli` (a new game, same setup) re
 - After 741 with max force `30`, the torque was `-18.93` and the force in the control `18.93`.
 - The bindings of [Stored bindings](#stored-bindings), and a slider and a hat on `CTRL_STEER`.
 
-Not covered: everything that needs a real device. That is DirectInput joysticks, calibration, the force at the wheel, the rev lights, a mouse, head tracking and VR.
+Not covered: everything that needs a real device. That is DirectInput joysticks, calibration, the rev lights, a mouse and head tracking. The force was recorded [later](#what-a-wheel-would-get), VR checked with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14).
 
 ## Unknowns
 
-- How the force feedback and the settings above feel on a wheel, and whether the rev lights work on other wheels than Logitech's. Only a person with the hardware can tell.
+- How the force feedback and the settings above feel on a wheel (the numbers are [above](#what-a-wheel-would-get)), the force on kerbs with a real shape, and whether the rev lights work on other wheels than Logitech's. Only a person with the hardware can tell.
 - The value of a pulse when several run on one motor was read, but only one was tried.
 - How the gestures look: only a person can watch them.

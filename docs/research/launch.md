@@ -250,7 +250,7 @@ The plugin is now [`crates/probe`](../../crates/probe/src/lib.rs). That version,
 
 A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens. The later checks marked "observed" above, on the weather keys, the ways out of the track and the pit, trainers, mods, joining with `-directconnect` and screenshots of a minimized game, come from the research on the topics linked there.
 
-Not covered: sessions with several drivers at once, a normal start, and starting with `-connect`, `-connect2` or the VR options. `-dedicated` was tried in [dedicated-server.md](dedicated-server.md).
+Not covered: sessions with several drivers at once, a normal start, and starting with `-connect` or `-connect2`. `-vrs` was tried with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14), `-vr` and `-vro` were not. `-dedicated` was tried in [dedicated-server.md](dedicated-server.md).
 
 ## Unknowns
 

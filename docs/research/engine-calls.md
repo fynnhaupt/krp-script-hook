@@ -508,13 +508,13 @@ So a script that reads keys through 703 and 704 gets nothing while the player ty
 | -- | --------------- | --------- | ---- |
 | 62 | `0x26bb60` | `(int option)` | Aspect of the screen, with the user interface's and the mouse's |
 | 63 | in the case | – | Returns the VR system: `0` none, `1` Oculus, `2` OpenVR |
-| 64 | `0x26bb70` | `(int on)` | Picture in the headset on or off; the game sends it when a screen with a 3D view opens, pauses or closes (inferred) |
-| 65 | in the case | – | Makes the headset's current place the zero position (inferred) |
+| 64 | `0x26bb70` | `(int on)` | VR: `1` stereo with the interface on a panel, `0` one flat picture (observed), see [rendering.md](rendering.md#vr) |
+| 65 | in the case | – | VR: passes a reset to the headset's library; 719 sets the zero of the pose (observed) |
 | 66 | `0x2b4f40` | `(int time in ms)` | Draws the world, see [rendering.md](rendering.md#the-world-pass-call-66) |
 | 67 | `0x26b7d0` | `(options)` | Sets the [render options](rendering.md#render-options) |
 | 68 | `0x2b8860` | `(folder)` | Opens the texture cache in a folder. The game does it once at the start, with `textures\` in its cache folder |
 | 69–73 | `0x26b500` … `0x26b760` | | Sky, ambient light, fog, lighting of the track, see [rendering.md](rendering.md#lighting-fog-and-sky) |
-| 80 | `0x272ad0` | `(matrix, float)` | In VR: places the panel with the user interface in the world |
+| 80 | `0x272ad0` | `(matrix, float)` | In VR: places the panel with the user interface in the world; the second is its width in metres (observed) |
 
 **Display modes (74–79).** The dialog with the graphics settings (`0x10a630`) fills its lists with these. They are read, not observed. The engine's own list of modes is behind the pointer `0x624848`, with its length at `0x6248DC`: 20 bytes each, starting with width, height, colour depth and refresh rate as `int`.
 
