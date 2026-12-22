@@ -82,7 +82,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
-**Not tried:** drawing over everything before [`SwapBuffers`](frame-order.md#unknowns), most [inline hooks](hook-points.md#unknowns), and a [dedicated server](launch.md#unknowns), which always announces itself.
+**Not tried:** drawing over everything before [`SwapBuffers`](frame-order.md#unknowns) and most [inline hooks](hook-points.md#unknowns). On a [dedicated server](dedicated-server.md#plugins-and-hooks) the game loads no plugins, and a hook loaded another way was not tried.
 
 ## All files
 
@@ -118,6 +118,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [replays.md](replays.md): recording, `.rpy` files, playback, trainers
 - [network.md](network.md): client, server, player list, chat, packets
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
+- [dedicated-server.md](dedicated-server.md): what runs there, no plugins, commands, what it announces
 - [content-files.md](content-files.md): how files are found, content lists, mods
 - [track-files.md](track-files.md): track formats, and asking the running game
 - [profile-and-config.md](profile-and-config.md): every setting, its global, and whether it acts live

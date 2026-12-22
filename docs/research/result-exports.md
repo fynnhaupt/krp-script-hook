@@ -218,7 +218,7 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | ------- | ------ | -------- |
 | `EVENT` | `TESTINGDAY`, `RACE` or `CHALLENGE`; name; track; track length (m); categories and karts, or `OPEN`. A challenge adds its kind, length and tries | test session |
 | `ENTRY` | race number, driver, kart, kart's short name, categories, GUID, extra | yes |
-| `ENTRYREMOVE` | race number | no |
+| `ENTRYREMOVE` | race number | [dedicated server](dedicated-server.md#live-feed) |
 | `SESSION` | session; state, `--` in a test session and in `WAITING`; minutes or laps | yes |
 | `SESSIONSTATUS` | session; state, **empty** for the two grid editing states | yes |
 | `SESSIONENTRY` | race number | yes |
@@ -233,7 +233,7 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | `DRIVERSTATUS` | race number; `DNS`, `RET` or `DSQ`. After `DSQ` one more field, the reason, such as `JUMPSTART` or `DIRECTOR` | `DSQ` |
 | `CONTACT` | time, race number 1, race number 2 (`-1`: not a kart), relative speed. Needs contacts on, see below | no |
 | `CHALLENGEDATA` | name, kart, short name, GUID, extra, tries and result of a driver | no |
-| `END` | none; the server stops | yes |
+| `END` | none; the server stops, or [the event changes or restarts](dedicated-server.md#live-feed) | yes |
 | `CLASSIFICATION` | session, state, session time, minutes, laps of the leader, laps of the race, then the karts in order; every 2 s as `DATA`, not in `WAITING` | yes |
 | `TRACKPOSITION` | race number, x, y, z (m) for **every** kart on the track, one after the other in one message; none if nobody is on it. Every second as `DATA`. Only with positions on | one kart |
 
@@ -386,7 +386,7 @@ A second, independent check followed this file step by step in two more runs. Wh
 - **Third run.** In the test session: a feed reader written from the message table, reconnecting, stopping and restarting the feed, a wall hit, own HTML and XML files, seven writers, the remote admin. The first lap had `59577`, `43297`, `13863`, `24923`, `14.0` in the feed's `LAP`, and `RunLap` gave 43,297. Then a race with weather and grid editing on, up to the driver's disqualification through `0x131790` and the end of the server.
 - **Fourth run.** Own messages of 1,300 and 1,450 bytes. The second size blocked the feed with 815 and hung the game with 816.
 
-Not covered: a second real kart, a dedicated or remote server, practice, qualify and warmup, challenges, groups, contacts between karts, `ENTRYREMOVE`, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
+Not covered: a second real kart, a remote server, warmup, challenges, groups, contacts between karts, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
 
 ## Unknowns
 

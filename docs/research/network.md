@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md). Nothing was tried with two drivers at once or a dedicated server.
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md), a dedicated server in [dedicated-server.md](dedicated-server.md). Nothing was tried with two drivers at once.
 
 How Kart Racing Pro runs a session. Every session has a game **server** and a game **client**, also a test session with nobody else in it.
 
@@ -372,7 +372,7 @@ A poll lasts 15 s, and the next one can start 60 s after the last one started. Y
 
 `-dedicated <port>` runs the game as a server without graphics; `0` keeps the default port 54410. Game event 45 (`0x37dd0`) reads the settings from `server.ini`, or from the file in `-set params <file>`.
 
-**It always announces itself to the master server:** `0x37dd0` ends with engine call 811, and no key turns that off. So a dedicated server is not a way to test alone.
+**It always announces itself to the master server:** `0x37dd0` ends with engine call 811, and no key turns that off. So a dedicated server is not a way to test alone. How it behaves, what it sends and why plugins don't run there: [dedicated-server.md](dedicated-server.md).
 
 | Section | Keys (defaults in brackets) |
 | ------- | --------------------------- |
@@ -398,7 +398,7 @@ A poll lasts 15 s, and the next one can start 60 s after the last one started. Y
 - With `race_use_laps` off, `race_length` is a percentage of the kart's race distance, and the laps follow from the track's length.
 - `qualifyheats_length` and `secondchance_length` have no effect in `release14`: game event 5 (`0xa8de0`) sets both to `0`.
 - The whitelist file has `[booking] enable` and sections `[entry0]`, `[entry1]`, … with `guid` or `steamid`, `race_number`, `name`, `name_prefix`, `kart_id`, `spectator` and `extra`. The blacklist file has the same sections with `guid` or `steamid`. With `booking` on, listed players keep a place and others may join; off, only listed players may.
-- After an event the server starts the next track after `restart_delay`. With `force_quit` it ends.
+- After an event the server starts the next track after `restart_delay`, but with a driver there a delay of 15 s never ran out, one of 3 s did (observed, see [dedicated-server.md](dedicated-server.md#an-event-from-start-to-end)). With `force_quit` it ends.
 
 Console commands (game event 47): the chat commands above except `!yes` and `!no`, and also `!admin <player>` (gives level 2), `!restart`, `!whitelist update`, `!blacklist update`, `!keygen server` and `!keygen track`. `@` sends a private message, any other line goes to everyone. The `add` and `remove` forms of the lists are accepted but do nothing.
 
@@ -531,7 +531,7 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two drivers at once, a dedicated server (it would announce itself), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two drivers at once, polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 

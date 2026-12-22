@@ -36,7 +36,7 @@ What still happens, as at every start of the game:
 - The server's socket listens on all addresses of the PC, not only on `127.0.0.1`. Use the setup in a network you trust.
 - A server whose maximum number of clients (`0x9A22A0`) is not `1` answers a search in the local network (`0x30bbe0`). The search asks ports 54410 to 54413 only. The setup uses another port and leaves the maximum at `1`.
 
-**A dedicated server is no alternative.** Its start (`0x37dd0`) always ends with call 811, so it always announces itself. It was not started.
+**A dedicated server is no alternative.** Its start (`0x37dd0`) always ends with call 811, so it always announces itself, and it reports laps to the master server. See [dedicated-server.md](dedicated-server.md).
 
 ## Repeating the setup
 
@@ -203,7 +203,7 @@ Observed, callbacks in the guest when a second driver is in the entry list. The 
 - **`RaceClassification`** had two entries. The driver who left stays listed with his best lap. The guest had no lap yet, and his gap (`+0x18`) was minus the leader's best time. `+0x24` was `1` in the pit and `0` on track.
 - **`RaceTrackPosition`** had only the kart on track.
 
-Not covered: two drivers connected at once, polls, a ban, ping limits, a password, a dedicated server.
+Not covered: two drivers connected at once, polls, a ban, ping limits. A password and private chat from the server were checked with a [dedicated server](dedicated-server.md#joining-it).
 
 ## Unknowns
 
@@ -211,5 +211,5 @@ These need two people who each own the game, on a server of their own:
 
 - Remote karts: their slots, the smoothing, and what `RaceTrackPosition` and `RaceVehicleData` hold with several karts on track.
 - The player list with someone in it, and `RaceRemoveEntry`.
-- Chat between two clients, and private chat.
+- Chat between two clients, also private.
 - How a collision between two karts looks and feels on both sides.

@@ -262,7 +262,7 @@ The profile (`profile.ini`) is loaded into globals by `0x11b3c0`. The useful one
 | `0x66C82C`, `0x66C830` | `int` | time in the session: in steps of 30 ms, and the same interpolated for the frame. Stand still while paused (observed) |
 | `0x66C8A0` | 708 bytes | the player's [setup record](setup.md#setup-record); its file name at `0x66CB64` |
 
-Rules of the server, copied when joining (all settings: [network.md](network.md#event-settings)): `0x67BA28` damage off, `0x67BA30` realistic weather, `0x67BA34` cockpit view only, `0x67BA38` aids off, `0x67BA3C` limited tyre sets, `0x67BA40` setup restricted (with `0x67BA44` `0` it is fixed, otherwise that holds bits for what may be changed), `0x67BA48` tucking off (`0x91b20` then sends `0` to engine call 508). `0x67BA2C` turns the changing track surface off (inferred: it goes into the same argument of engine call 309 as the server's `[dynamicsurface] disable`). In the test session all were `0` but realistic weather (observed).
+Rules of the server, copied when joining (all settings: [network.md](network.md#event-settings)): `0x67BA28` damage off, `0x67BA2C` changing track surface off (observed on a [dedicated server](dedicated-server.md#runtime-check-2026-12-22-release14)), `0x67BA30` realistic weather, `0x67BA34` cockpit view only, `0x67BA38` aids off, `0x67BA3C` limited tyre sets, `0x67BA40` setup restricted (with `0x67BA44` `0` it is fixed, otherwise that holds bits for what may be changed), `0x67BA48` tucking off (`0x91b20` then sends `0` to engine call 508). `0x67BA2C` turns the changing track surface off (inferred: it goes into the same argument of engine call 309 as the server's `[dynamicsurface] disable`). In the test session all were `0` but realistic weather (observed).
 
 `0x67BA4C` is the session mode, not a rule: `0` test session, `1` and `2` race event, `3` testing day, `4` challenge. The `connection` screen (`0xc5700`) picks the pit screen by it, see [network.md](network.md#alone-or-online).
 
@@ -375,6 +375,5 @@ Not covered: remote karts, spectating, a server, saved replays, drivers who leav
 ## Unknowns
 
 - Which fields a remote kart fills in practice; the table above comes from the decoder.
-- What a server with the changing track surface turned off looks like at `0x67BA2C` (not run).
 - Whether each control in `0x6F7AA0` reaches its value range with a real wheel and pedals (needs a person).
 - Whether the instant replay opened with the player's key closes after 10 s, as the code says.

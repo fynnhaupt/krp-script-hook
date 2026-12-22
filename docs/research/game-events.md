@@ -70,7 +70,7 @@ Meanings are read from what the handler does and from the strings it uses. Those
 | 42 | | Client: request for a data check. No case in `0x3beb0`, which returns `1` |
 | 43 | `0x91430` | Client: session data (`practice%d`, `qualify%d`, `prefinal`, …); from here come `RaceSession`, `RaceSessionState`, `RaceLap`, `RaceSplit`, `RaceSpeed`, `RaceCommunication`, `RaceRemoveEntry`, `RunLap` and `RunSplit`. The race logic's ten reports are listed in [sessions.md](sessions.md#server-and-client) |
 | 44 | `0x962f0` | Client: leaves the session. Destroys the karts (engine call 480), saves trainers, sends `RaceDeinit` and `EventDeinit` |
-| 45 | `0x37dd0` | Dedicated server: init. Reads `global.ini`, `kart.ini`, and `server.ini` or the file given with `-set params`, starts the server and announces it to the master server. See [network.md](network.md#dedicated-server) |
+| 45 | `0x37dd0` | Dedicated server: init. Reads `global.ini`, `kart.ini`, and `server.ini` or the file given with `-set params`, starts the server and announces it to the master server. See [dedicated-server.md](dedicated-server.md) |
 | 46 | `0x3b2d0` | Frame on a dedicated server |
 | 47 | `0x3ba90` | Dedicated server: a line typed in the console, or sent by a remote admin; from `0x1a7d30` and `0x1a7dc0`. See [network.md](network.md#dedicated-server) |
 | 48 | `0x3bd70` | Dedicated server: shutdown. Stops the server (engine call 771) and frees the content lists; does not write `usage.ini` |
