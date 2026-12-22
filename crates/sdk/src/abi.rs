@@ -14,6 +14,7 @@ use crate::data::{
 };
 use crate::draw::{Font, ImageInfo, Shape};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
+use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
 
 /// The version of this interface, as a script and the hook each were built with it.
 #[repr(C)]
@@ -26,7 +27,7 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 4 };
+pub const VERSION: Version = Version { major: 0, minor: 5 };
 
 impl Version {
     /// Whether a hook with this version can run a script built with `script`.
@@ -306,6 +307,54 @@ pub struct Api {
         changes: *const SetupChange,
         count: usize,
     ) -> Status,
+    /// Where the last picture of the world was seen from.
+    pub camera: Ask<Camera>,
+    /// Holds the camera.
+    pub hold_camera: unsafe extern "C" fn(ScriptId, *const Camera) -> Status,
+    /// Gives the camera back.
+    pub release_camera: unsafe extern "C" fn(ScriptId),
+    /// Copies the name of one of the game's cameras, as `setup_choice`.
+    pub game_camera_name:
+        unsafe extern "C" fn(ScriptId, index: i32, buffer: *mut c_char, size: usize) -> usize,
+    /// Where one of the game's cameras is.
+    pub game_camera: unsafe extern "C" fn(ScriptId, index: i32, out: *mut Camera) -> Status,
+    /// Draws a shape into this frame's world. Copies the text in it.
+    pub draw_in_world: unsafe extern "C" fn(ScriptId, *const WorldShape, through_walls: bool),
+    /// Puts an object into the world and gives its number, which is never `0`.
+    pub create_object:
+        unsafe extern "C" fn(ScriptId, *const ObjectShape, *const Pose, out: *mut u32) -> Status,
+    /// Moves an object.
+    pub place_object: unsafe extern "C" fn(ScriptId, object: u32, *const Pose),
+    /// Sets how much of an object or a ghost is visible.
+    pub fade_object: unsafe extern "C" fn(ScriptId, object: u32, opacity: f32),
+    /// Frees an object, a spawned kart or a ghost.
+    pub free_object: unsafe extern "C" fn(ScriptId, object: u32),
+    /// What a ray hits, the nearest first.
+    pub cast_ray: unsafe extern "C" fn(
+        ScriptId,
+        from: Vec3,
+        direction: Vec3,
+        length: f32,
+        out: *mut RayHit,
+        room: usize,
+    ) -> usize,
+    /// The parts and paints of a kart.
+    pub kart_look: unsafe extern "C" fn(ScriptId, kart: i32, out: *mut KartLook) -> Status,
+    /// Makes a simulated kart and gives its object's number. The kart's own number is the same
+    /// below zero.
+    pub spawn_kart: unsafe extern "C" fn(
+        ScriptId,
+        *const KartLook,
+        position: Vec3,
+        heading: f32,
+        out: *mut u32,
+    ) -> Status,
+    /// Sets the controls of a spawned kart.
+    pub drive_kart: unsafe extern "C" fn(ScriptId, kart: i32, KartControls),
+    /// Makes a ghost and gives its object's number.
+    pub create_ghost: unsafe extern "C" fn(ScriptId, *const KartLook, out: *mut u32) -> Status,
+    /// Shows a ghost at a place.
+    pub place_ghost: unsafe extern "C" fn(ScriptId, ghost: u32, *const GhostPose),
 }
 
 impl std::fmt::Debug for Api {

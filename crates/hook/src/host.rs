@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, Button, Control, Driver, Event, Focus, Font, Ground, Hotkey, ImageInfo, Kart, KartState,
-    KartValue, Key, Lap, Mouse, Player, Pose, Segment, Session, SetupChange, SetupChoices,
-    SetupItem, Shape, Standing, Telemetry, TrackInfo, TrackPosition, Vec3, WorldValue,
+    Aid, Button, Camera, Control, Driver, Event, Focus, Font, GhostPose, Ground, Hotkey, ImageInfo,
+    Kart, KartControls, KartLook, KartState, KartValue, Key, Lap, Mouse, ObjectShape, Player, Pose,
+    RayHit, Segment, Session, SetupChange, SetupChoices, SetupItem, Shape, Standing, Telemetry,
+    TrackInfo, TrackPosition, Vec3, WorldShape, WorldValue,
 };
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
@@ -23,7 +24,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use crate::vehicle::{self, Refusal};
-use crate::{guard, input, log, screen, setup, state};
+use crate::{camera, guard, input, karts, log, objects, scene, screen, setup, state};
 
 struct Script {
     name: String,
@@ -111,6 +112,22 @@ static API: Api = Api {
     setup_item: api_setup_item,
     setup_choice: api_setup_choice,
     change_setup: api_change_setup,
+    camera: api_camera,
+    hold_camera: api_hold_camera,
+    release_camera: api_release_camera,
+    game_camera_name: api_game_camera_name,
+    game_camera: api_game_camera,
+    draw_in_world: api_draw_in_world,
+    create_object: api_create_object,
+    place_object: api_place_object,
+    fade_object: api_fade_object,
+    free_object: api_free_object,
+    cast_ray: api_cast_ray,
+    kart_look: api_kart_look,
+    spawn_kart: api_spawn_kart,
+    drive_kart: api_drive_kart,
+    create_ghost: api_create_ghost,
+    place_ghost: api_place_ghost,
 };
 
 /// The hook's own commands, with their help.
@@ -336,16 +353,19 @@ pub fn restart(name: &str) -> Result<(), String> {
 /// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
 /// would crash the game otherwise.
 fn remove(id: ScriptId) -> String {
+    // First of all, so that a crash further down doesn't leave a crashed script running
+    let script = with(|host| host.scripts.remove(&id));
     input::remove(id);
     screen::remove(id);
+    scene::remove(id);
+    camera::release(id);
+    karts::remove(id);
+    objects::remove(id);
     vehicle::remove(id);
     with(|host| {
         host.commands.retain(|_, command| command.script != id);
-        host.scripts
-            .remove(&id)
-            .map(|script| script.name)
-            .unwrap_or_default()
-    })
+    });
+    script.map(|script| script.name).unwrap_or_default()
 }
 
 /// Counts a call into a script while it runs. The call must come back even if the script crashes.
@@ -958,6 +978,115 @@ unsafe extern "C" fn api_change_setup(
     })
 }
 
+unsafe extern "C" fn api_hold_camera(id: ScriptId, camera: *const Camera) -> Status {
+    // SAFETY: the script passes a camera.
+    attempt(id, || camera::hold(id, unsafe { &*camera }))
+}
+
+unsafe extern "C" fn api_release_camera(id: ScriptId) {
+    ask((), || camera::release(id));
+}
+
+unsafe extern "C" fn api_game_camera_name(
+    id: ScriptId,
+    index: i32,
+    buffer: *mut c_char,
+    size: usize,
+) -> usize {
+    let name = ask(None, || camera::game_camera_name(index)).unwrap_or_default();
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| name) }
+}
+
+unsafe extern "C" fn api_draw_in_world(
+    id: ScriptId,
+    shape: *const WorldShape,
+    through_walls: bool,
+) {
+    // SAFETY: the script passes a shape with a valid text.
+    ask((), || unsafe { scene::draw(id, &*shape, through_walls) });
+}
+
+/// Makes something and gives the script its number.
+///
+/// # Safety
+/// `out` must be a place for the answer.
+unsafe fn create(
+    id: ScriptId,
+    out: *mut u32,
+    make: impl FnOnce() -> Result<u32, Refusal>,
+) -> Status {
+    attempt(id, || {
+        let number = make()?;
+        // SAFETY: guaranteed by the caller.
+        unsafe { out.write(number) };
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn api_create_object(
+    id: ScriptId,
+    shape: *const ObjectShape,
+    pose: *const Pose,
+    out: *mut u32,
+) -> Status {
+    let folder = with(|host| host.scripts.get(&id).map(|script| script.folder.clone()));
+    // SAFETY: the script passes a shape with a valid text, a pose and a place for the answer.
+    unsafe {
+        create(id, out, || {
+            objects::create(id, &*shape, &folder.unwrap_or_default(), &*pose)
+        })
+    }
+}
+
+unsafe extern "C" fn api_place_object(id: ScriptId, object: u32, pose: *const Pose) {
+    // SAFETY: the script passes a pose.
+    ask((), || objects::place(id, object, unsafe { &*pose }));
+}
+
+unsafe extern "C" fn api_fade_object(id: ScriptId, object: u32, opacity: f32) {
+    ask((), || {
+        objects::fade(id, object, opacity);
+        karts::fade_ghost(id, object, opacity);
+    });
+}
+
+unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
+    ask((), || {
+        objects::free(id, object);
+        karts::free(id, object);
+    });
+}
+
+unsafe extern "C" fn api_spawn_kart(
+    id: ScriptId,
+    look: *const KartLook,
+    position: Vec3,
+    heading: f32,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a look and a place for the answer.
+    unsafe { create(id, out, || karts::spawn(id, &*look, position, heading)) }
+}
+
+unsafe extern "C" fn api_drive_kart(id: ScriptId, kart: i32, controls: KartControls) {
+    ask((), || karts::drive(id, kart, controls));
+}
+
+unsafe extern "C" fn api_create_ghost(
+    id: ScriptId,
+    look: *const KartLook,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: as above.
+    unsafe { create(id, out, || karts::create_ghost(id, &*look)) }
+}
+
+unsafe extern "C" fn api_place_ghost(id: ScriptId, ghost: u32, pose: *const GhostPose) {
+    // SAFETY: the script passes a pose.
+    ask((), || karts::place_ghost(id, ghost, unsafe { &*pose }));
+}
+
 /// Makes the functions that only pass a question on. In all of them the script passes a place for
 /// what it asks for.
 macro_rules! questions {
@@ -994,6 +1123,9 @@ questions! {
     api_ground(below: Vec3) -> Ground = state::ground;
     api_track_position(point: Vec3) -> TrackPosition = state::track_position;
     api_track_pose(position: TrackPosition) -> Pose = state::track_pose;
+    api_camera() -> Camera = camera::seen;
+    api_game_camera(index: i32) -> Camera = camera::game_camera;
+    api_kart_look(kart: i32) -> KartLook = state::kart_look;
 }
 
 lists! {
@@ -1003,6 +1135,7 @@ lists! {
     api_laps(number: i32) -> Lap = state::laps;
     api_players() -> Player = state::players;
     api_centre_line() -> Segment = state::centre_line;
+    api_cast_ray(from: Vec3, direction: Vec3, length: f32) -> RayHit = objects::cast_ray;
 }
 
 #[cfg(test)]

@@ -278,7 +278,7 @@ Argument types: `i` integer, `p` pointer, `f` `double`. All return 0 when it wor
 | 92 | `0x2917c0` | `(i model)` | Removes the model. Models attached to it stay where they are, with parent 0 (observed) |
 | 93 | `0x291870` | `(i model, i hide)` | 1 hides, 0 shows |
 | 94, 95 | `0x2918c0`, `0x291900` | `(i model, i view)` | Never in this view; only in this view. `view` is the viewport's handle + 1 (observed with a second viewport); 0 ends it. The game hides a kart's outside models and shows its cockpit models in one viewport this way (`0x64040`, `0x641a0`) |
-| 96 | `0x291940` | `(i model, f alpha)` | Fades the whole model. No visible effect on a model in the sky pass (observed by one checker) |
+| 96 | `0x291940` | `(i model, f alpha, i keep depth)` | Fades the whole model, see [below](#fading-a-model-96). The game's own wrapper `0x15a190` leaves the last number out, so it is whatever was in the register. No visible effect on a model in the sky pass (observed by one checker) |
 | 97 | `0x297f30` | `(i model)` | Draws the see-through parts of the model before all other see-through parts, see [below](#drawing-order-97). The game calls it for the pit stalls |
 | 153 | `0x28f740` | `(p out, p path)` | Reads an `.edf` or `.hrc` into memory without showing it. Refuses `.map` |
 | 154 | `0x28f480` | `(p out, p path, p scene)` | The same with a named scene |
@@ -458,6 +458,21 @@ An object starts with its name:
 The flags of a texture are at `+100` of its struct, with the values from [Texture](#texture). Setting `0x2` there makes a loaded texture see-through, and the material colours can be changed in place (observed; the recipe that uses both is in [live-conditions.md](live-conditions.md#fading-the-sky)).
 
 With one kart in a test session on the test track, the game had 71 models of its own (observed).
+
+## Fading a model (96)
+
+Observed on the test track with a kart and a cone: after call 96 alone, everything with a texture got darker instead of see-through, down to black at 0.15. A box from call 89 was right.
+
+- The engine takes a part for see-through only by its texture's flag `0x2`, or, if it has no texture, by the model's alpha (`0x2ac430`). So a faded part with a texture is sorted among the solid ones, by texture and distance (`0x2ad9b0`). If it comes before the ground, it blends with the empty picture, and then hides the ground.
+- With the last argument 0, faded parts don't write depth (`0x2ada70`), and the ground can cover them.
+
+What works, for every part of the model (levels of detail: count at model `+492`, pointers from `+496`; nodes: count at `+16` and list at `+24` of a level, 1,016 bytes each; parts: count at `+672` and list at `+680` of a node, 128 bytes each; the model of a handle: `0x1c0910([0x975990], handle)`):
+
+1. Set the bit `0x10` in the `int` at part `+8`. Parts with it are drawn after all other solid ones. No model had it set.
+2. Add 10,000 to the `float` at part `+60`, the height of its middle, which only the sorting reads. Parts that share a texture are drawn together, the nearest first, so without this a faded kart next to a solid one with the same textures would be drawn with it.
+3. Call 96 with 1 as the last argument.
+
+To make it solid again, take back both and call 96 with alpha 1.
 
 ## Drawing order (97)
 

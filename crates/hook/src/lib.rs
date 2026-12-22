@@ -1,6 +1,7 @@
 //! The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts.
 
 mod ansi;
+mod camera;
 pub mod config;
 pub mod console;
 pub mod events;
@@ -9,17 +10,20 @@ mod game;
 pub mod guard;
 pub mod host;
 mod input;
+mod karts;
 mod keyboard;
 pub mod log;
+mod objects;
 mod overlay;
 mod paint;
+mod scene;
 mod screen;
 mod setup;
 mod state;
 mod vehicle;
 mod window;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -37,6 +41,8 @@ use paint::Painter;
 
 /// Comes once per frame on every screen, before the screen's own function.
 const FRAME: u32 = 868;
+/// Draws the world.
+const WORLD: u32 = 66;
 const NOTICE_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -57,6 +63,8 @@ struct Notice {
 
 thread_local! {
     static HOOK: RefCell<Hook> = RefCell::default();
+    /// Whether the engine has just drawn the world, and nothing else since.
+    static IS_WORLD_DRAWN: Cell<bool> = const { Cell::new(false) };
     static NOTICE: RefCell<Option<Notice>> = const { RefCell::new(None) };
 }
 
@@ -73,12 +81,36 @@ fn protect(part: &str, run: impl FnOnce()) {
 }
 
 fn on_engine_call(call: &mut EngineCall) -> bool {
-    if call.id() == FRAME {
-        protect("the frame", frame);
+    if IS_WORLD_DRAWN.take() {
+        protect("drawing in the world", draw_in_world);
+    }
+    match call.id() {
+        FRAME => protect("the frame", frame),
+        WORLD => {
+            protect("the karts", karts::pose);
+            IS_WORLD_DRAWN.set(true);
+        }
+        _ => {}
     }
     vehicle::change(call);
+    camera::change(call);
     // SAFETY: the call is on its way to the engine.
     unsafe { input::answer(call) }
+}
+
+/// The engine is back from drawing the world, and the game hasn't drawn anything over it yet.
+fn draw_in_world() {
+    if !scene::has_items() {
+        return;
+    }
+    if let Some((width, height)) = scene::target_size() {
+        HOOK.with_borrow_mut(|hook| {
+            // SAFETY: the engine has drawn with the game's context on this thread.
+            unsafe { hook.painter.paint_on(width, height, scene::paint) };
+        });
+    }
+    // Or a second picture of the world in the same frame would show it too
+    scene::clear();
 }
 
 fn frame() {
@@ -104,12 +136,15 @@ fn frame() {
     }
     // Nothing was shown since the last frame if the window is minimized
     screen::clear();
+    scene::clear();
     for (script, hotkey) in input::frame() {
         host::hotkey(script, hotkey);
     }
     events::watch();
     vehicle::frame();
+    karts::frame();
     host::frame(elapsed);
+    camera::frame(elapsed);
 }
 
 fn on_swap(dc: HDC) {

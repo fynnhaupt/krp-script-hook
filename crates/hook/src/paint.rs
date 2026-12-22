@@ -6,13 +6,14 @@ use std::collections::HashMap;
 use std::ffi::CStr;
 use std::mem::transmute;
 
-use krp_script_hook_sdk::{Color, Font, Point};
+use krp_script_hook_sdk::{Color, Font, Point, Pose, Vec3};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Graphics::OpenGL::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use crate::fonts;
+use crate::scene::View;
 use crate::screen::{self, Image};
 
 const GL_TEXTURE0: u32 = 0x84C0;
@@ -255,6 +256,18 @@ impl Canvas<'_> {
 
     /// Draws a picture. `places` are the parts of it at the corners, from 0 to 1.
     pub fn image(&self, image: &Image, corners: [Point; 4], places: [Point; 4], color: Color) {
+        self.textured(image, color, || {
+            for (corner, place) in corners.iter().zip(places) {
+                // SAFETY: as above.
+                unsafe {
+                    glTexCoord2f(place.x, place.y);
+                    glVertex2f(corner.x, corner.y);
+                }
+            }
+        });
+    }
+
+    fn textured(&self, image: &Image, color: Color, corners: impl FnOnce()) {
         // SAFETY: as above, and an image has as many pixels as its size says.
         unsafe {
             let texture = *self
@@ -270,11 +283,94 @@ impl Canvas<'_> {
             glBindTexture(GL_TEXTURE_2D, texture);
             set_color(color);
             glBegin(GL_QUADS);
-            for (corner, place) in corners.iter().zip(places) {
-                glTexCoord2f(place.x, place.y);
-                glVertex2f(corner.x, corner.y);
+            corners();
+            glEnd();
+        }
+    }
+
+    /// From here on, places are in the world of a view, until [`leave`](Self::leave).
+    pub fn enter(&self, view: &View) {
+        let [left, bottom, width, height] = view.area;
+        // SAFETY: as above. The painter puts all of it back.
+        unsafe {
+            glViewport(left, bottom, width, height);
+            glMatrixMode(GL_PROJECTION);
+            glPushMatrix();
+            glLoadMatrixf(view.projection().as_ptr());
+            glMatrixMode(GL_MODELVIEW);
+            glPushMatrix();
+            glLoadMatrixf(view.world().as_ptr());
+            glDepthFunc(GL_LEQUAL);
+            glDepthMask(0);
+            // Or a surface on the ground would flicker
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-1.0, -4.0);
+        }
+    }
+
+    pub fn leave(&self) {
+        // SAFETY: as above, after `enter`.
+        unsafe {
+            glMatrixMode(GL_PROJECTION);
+            glPopMatrix();
+            glMatrixMode(GL_MODELVIEW);
+            glPopMatrix();
+        }
+    }
+
+    /// Whether what stands in front hides what follows.
+    pub fn hide_behind_things(&self, hide: bool) {
+        // SAFETY: as above.
+        unsafe {
+            if hide {
+                glEnable(GL_DEPTH_TEST);
+            } else {
+                glDisable(GL_DEPTH_TEST);
+            }
+        }
+    }
+
+    /// A surface in the world.
+    pub fn surface(&self, corners: [Vec3; 4], color: Color) {
+        // SAFETY: as above.
+        unsafe {
+            glDisable(GL_TEXTURE_2D);
+            set_color(color);
+            glBegin(GL_QUADS);
+            for corner in corners {
+                glVertex3f(corner.x, corner.y, corner.z);
             }
             glEnd();
+        }
+    }
+
+    /// A picture in the world, with `places` as for [`image`](Self::image).
+    pub fn picture(&self, image: &Image, corners: [Vec3; 4], places: [Point; 4], color: Color) {
+        self.textured(image, color, || {
+            for (corner, place) in corners.iter().zip(places) {
+                // SAFETY: as above.
+                unsafe {
+                    glTexCoord2f(place.x, place.y);
+                    glVertex3f(corner.x, corner.y, corner.z);
+                }
+            }
+        });
+    }
+
+    /// Draws in pixels, as on the screen, on a surface in the world that faces the camera. A pixel
+    /// is as long as `unit`.
+    pub fn facing(&self, camera: &Pose, at: Vec3, unit: f32, draw: impl FnOnce()) {
+        let (right, down) = (camera.right * unit, camera.up * -unit);
+        let matrix = [
+            right.x, right.y, right.z, 0.0, down.x, down.y, down.z, 0.0, 0.0, 0.0, 0.0, 0.0, at.x,
+            at.y, at.z, 1.0,
+        ];
+        // SAFETY: as above.
+        unsafe {
+            glPushMatrix();
+            glMultMatrixf(matrix.as_ptr());
+            draw();
+            glPopMatrix();
         }
     }
 
@@ -342,11 +438,19 @@ impl Painter {
     pub unsafe fn paint(&mut self, dc: HDC, draw: impl FnOnce(&Canvas)) {
         let mut area = RECT::default();
         // SAFETY: guaranteed by the caller.
-        let context = unsafe {
+        unsafe {
             GetClientRect(WindowFromDC(dc), &mut area);
-            wglGetCurrentContext()
-        };
-        let (width, height) = (area.right - area.left, area.bottom - area.top);
+            self.paint_on(area.right - area.left, area.bottom - area.top, draw);
+        }
+    }
+
+    /// The same, on a target of this size in pixels.
+    ///
+    /// # Safety
+    /// The game's OpenGL context must be current.
+    pub unsafe fn paint_on(&mut self, width: i32, height: i32, draw: impl FnOnce(&Canvas)) {
+        // SAFETY: guaranteed by the caller.
+        let context = unsafe { wglGetCurrentContext() };
         if context.is_null() || width <= 0 || height <= 0 {
             return;
         }

@@ -270,16 +270,28 @@ impl EngineCall {
         }
     }
 
-    /// Replaces the second argument after the id, which is in a register, with an `int`.
-    pub fn set_int(&mut self, value: i32) {
-        self.registers[1] = value as u32 as u64;
+    /// Replaces an argument, counted as in [`argument`](Self::argument).
+    fn set(&mut self, index: usize, bits: u64) {
+        match index {
+            0..3 => self.registers[index] = bits,
+            _ => self.stack[index - 3] = bits,
+        }
     }
 
-    /// Replaces the same argument with a `double`: among variable arguments it comes in both kinds
-    /// of register.
-    pub fn set_double(&mut self, value: f64) {
-        self.registers[1] = value.to_bits();
-        self.xmm[2][0] = value.to_bits();
+    pub fn set_int(&mut self, index: usize, value: i32) {
+        self.set(index, value as u32 as u64);
+    }
+
+    pub fn set_pointer(&mut self, index: usize, value: usize) {
+        self.set(index, value as u64);
+    }
+
+    /// Among variable arguments a `double` comes in both kinds of register.
+    pub fn set_double(&mut self, index: usize, value: f64) {
+        self.set(index, value.to_bits());
+        if index < 3 {
+            self.xmm[index + 1][0] = value.to_bits();
+        }
     }
 }
 

@@ -2,8 +2,9 @@
 //! `shared` start with the script's name, so that several copies can run at once.
 
 use krp_script_hook_sdk::{
-    Aid, Align, Color, Context, Control, Event, Focus, Font, Hotkey, Image, KartValue, Key, Pose,
-    Result, Script, SetupChange, SetupItem, Telemetry, Vec3, WorldValue, script,
+    Aid, Align, Camera, Color, Context, Control, Event, Focus, Font, Ghost, GhostPose, Hotkey,
+    Image, KartControls, KartLook, KartValue, Key, Pose, Result, Script, SetupChange, SetupItem,
+    SpawnedKart, Telemetry, Vec3, WorldObject, WorldValue, script,
 };
 
 struct TestScript {
@@ -12,6 +13,20 @@ struct TestScript {
     picture: Option<Image>,
     /// Logs what comes while it has the input
     has_input: bool,
+    world: World,
+}
+
+/// What the test has put into the world.
+#[derive(Default)]
+struct World {
+    objects: Vec<WorldObject>,
+    karts: Vec<SpawnedKart>,
+    ghosts: Vec<Ghost>,
+    /// Where to draw every kind of shape
+    marks: Option<Vec3>,
+    /// The player's last poses, which the first ghost repeats
+    recorded: Vec<GhostPose>,
+    is_recording: bool,
 }
 
 /// Every function that draws, with the corners and the middle of the screen marked.
@@ -69,9 +84,218 @@ fn recurse(context: &mut Context) {
     std::hint::black_box(context);
 }
 
+/// Every function that draws in the world, around a place.
+fn draw_in_world(context: &Context, at: Vec3, picture: Option<&Image>) {
+    let draw = context.draw_in_world();
+    let point = |x, y, z| at + Vec3::new(x, y, z);
+    draw.line(
+        point(-2.0, 0.0, 0.0),
+        point(2.0, 0.0, 0.0),
+        0.05,
+        Color::RED,
+    );
+    draw.through_walls().line(
+        point(-2.0, 0.3, 0.0),
+        point(2.0, 0.3, 0.0),
+        0.05,
+        Color::YELLOW,
+    );
+    draw.triangle(
+        [
+            point(-2.0, 0.5, 0.0),
+            point(-1.0, 0.5, 0.0),
+            point(-1.5, 1.3, 0.0),
+        ],
+        Color::GREEN,
+    );
+    let floor = [
+        point(-2.0, 0.0, -2.0),
+        point(-2.0, 0.0, -1.0),
+        point(2.0, 0.0, -1.0),
+        point(2.0, 0.0, -2.0),
+    ];
+    draw.surface(floor, Color::BLUE.alpha(0.5));
+    draw.box_edges(
+        &Pose::upright(point(0.0, 1.0, 0.0), 30.0),
+        Vec3::new(1.0, 0.5, 1.0),
+        0.03,
+        Color::WHITE,
+    );
+    draw.text(point(0.0, 1.8, 0.0), 0.4, Color::WHITE, "Kart ÄÖÜ 12");
+    if let Some(picture) = picture {
+        draw.sprite(picture, point(1.5, 1.0, 0.0), 0.8, 0.8, Color::WHITE);
+        let wall = [
+            point(3.0, 1.5, 0.0),
+            point(3.0, 0.5, 0.0),
+            point(4.0, 0.5, 0.5),
+            point(4.0, 1.5, 0.5),
+        ];
+        draw.image(picture, wall, Color::WHITE);
+    }
+    if let Some(screen) = context.on_screen(point(0.0, 1.8, 0.0)) {
+        context.draw().circle(screen, 4.0, Color::RED);
+    }
+}
+
+/// Changes the world: a word for the function, then its numbers.
+fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) -> Option<String> {
+    let numbers: Vec<f32> = arguments
+        .iter()
+        .skip(1)
+        .filter_map(|text| text.parse().ok())
+        .collect();
+    let number = |index: usize| numbers.get(index).copied();
+    let vector = |first: usize| {
+        Some(Vec3::new(
+            number(first)?,
+            number(first + 1)?,
+            number(first + 2)?,
+        ))
+    };
+    let pose = |first: usize| {
+        Some(Pose::upright(
+            vector(first)?,
+            number(first + 3).unwrap_or(0.0),
+        ))
+    };
+    let size = Vec3::new(2.0, 1.0, 0.5);
+    let color = Color::RED;
+    let look = context
+        .player_kart()
+        .and_then(|kart| context.kart_look(kart.number));
+    let result = match arguments.first()?.as_str() {
+        "camera" => context.hold_camera(&Camera::looking_at(vector(0)?, vector(3)?, number(6)?)),
+        "uncamera" => {
+            context.release_camera();
+            Ok(())
+        }
+        "seen" => return Some(format!("{:?}", context.camera())),
+        "cameras" => {
+            for (index, name) in context.game_cameras().iter().enumerate() {
+                let camera = context.game_camera(index);
+                let place = camera.map(|camera| (camera.pose.position, camera.field_of_view));
+                context.log().info(format!("{index} {name} {place:?}"));
+            }
+            Ok(())
+        }
+        "onboard" => {
+            let camera = context.game_camera(number(0)? as usize)?;
+            context.hold_camera(&camera)
+        }
+        "marks" => {
+            world.marks = vector(0);
+            Ok(())
+        }
+        "box" => context
+            .create_box(&pose(0)?, size, color)
+            .map(|new| world.objects.push(new)),
+        "ball" => context
+            .create_ball(vector(0)?, 0.5, color)
+            .map(|new| world.objects.push(new)),
+        "cylinder" => context
+            .create_cylinder(&pose(0)?, 0.3, 1.0, color.alpha(0.5))
+            .map(|new| world.objects.push(new)),
+        "model" => context
+            .load_model(arguments.last()?, &pose(0)?)
+            .map(|new| world.objects.push(new)),
+        "solid" => context
+            .create_solid_box(&pose(0)?, size)
+            .map(|new| world.objects.push(new)),
+        "put" => {
+            world.objects.get_mut(number(0)? as usize)?.place(&pose(1)?);
+            Ok(())
+        }
+        "fade" => {
+            world
+                .objects
+                .get_mut(number(0)? as usize)?
+                .set_opacity(number(1)?);
+            Ok(())
+        }
+        "free" => {
+            *world = World::default();
+            Ok(())
+        }
+        "ray" => {
+            for hit in context.cast_ray(vector(0)?, vector(3)?, number(6)?) {
+                context.log().info(format!("{hit:?}"));
+            }
+            Ok(())
+        }
+        "look" => return Some(format!("{look:?}")),
+        "spawn" => context
+            .spawn_kart(&look?, vector(0)?, number(3)?)
+            .map(|new| {
+                context.log().info(format!("kart {}", new.number()));
+                world.karts.push(new);
+            }),
+        "kart" => {
+            let kart = world.karts.first()?.number();
+            return change(context, kart, &arguments[1..]);
+        }
+        // Another kart in another bodywork: spawnas x y z heading b_kz1 na
+        "spawnas" => {
+            let [.., kart, bodywork] = arguments else {
+                return None;
+            };
+            let look = KartLook {
+                kart: kart.as_str().into(),
+                bodywork: bodywork.as_str().into(),
+                ..KartLook::default()
+            };
+            context
+                .spawn_kart(&look, vector(0)?, number(3)?)
+                .map(|new| world.karts.push(new))
+        }
+        // Two karts in one frame, and the first of them again
+        "both" => {
+            let [first, second] = [0, 1].map(|index| world.karts.get(index));
+            let [first, second] = [first?.number(), second?.number()];
+            let there = pose(4)?;
+            context
+                .move_kart(first, &pose(0)?)
+                .and_then(|()| context.move_kart(second, &there))
+                .and_then(|()| context.set_angular_velocity(first, Vec3::new(0.0, 1.0, 0.0)))
+        }
+        "lookof" => return Some(format!("{:?}", context.kart_look(number(0)? as i32))),
+        "drive" => {
+            let controls = KartControls {
+                steer: number(1)?,
+                throttle: number(2)?,
+                brake: number(3)?,
+                ..KartControls::default()
+            };
+            world.karts.get_mut(number(0)? as usize)?.drive(controls);
+            Ok(())
+        }
+        "ghost" => context
+            .create_ghost(&look?)
+            .map(|new| world.ghosts.push(new)),
+        "haunt" => {
+            let ghost = world.ghosts.get_mut(number(0)? as usize)?;
+            ghost.set_opacity(number(1)?);
+            ghost.place(&GhostPose {
+                steering: number(6).unwrap_or(0.0),
+                front_wheels: number(7).unwrap_or(0.0),
+                ..GhostPose::from(pose(2)?)
+            });
+            Ok(())
+        }
+        "record" => {
+            world.is_recording = number(0)? != 0.0;
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })
+}
+
 /// Changes the kart: a word for the function, then its numbers. Values, controls, aids and items go
 /// by their codes.
-fn change(context: &mut Context, arguments: &[String]) -> Option<String> {
+fn change(context: &mut Context, kart: i32, arguments: &[String]) -> Option<String> {
     let numbers: Vec<f32> = arguments
         .iter()
         .skip(1)
@@ -80,7 +304,6 @@ fn change(context: &mut Context, arguments: &[String]) -> Option<String> {
     let number = |index: usize| numbers.get(index).copied();
     let code = |index: usize| number(index).map(|number| number as i32);
     let vector = || Some(Vec3::new(number(0)?, number(1)?, number(2)?));
-    let kart = context.player_kart()?.number;
     let result = match arguments.first()?.as_str() {
         "hold" => context.hold_control(Control(code(0)?), number(1)?),
         "let" => {
@@ -179,7 +402,7 @@ impl Script for TestScript {
         let name = context.name();
         for command in [
             "say", "frames", "panic", "fault", "overflow", "recurse", "draw", "take", "release",
-            "hotkey", "keys", "kart",
+            "hotkey", "keys", "kart", "world",
         ] {
             context.register_command(&format!("{name}-{command}"), "For the tests")?;
         }
@@ -190,6 +413,7 @@ impl Script for TestScript {
             frames: 0,
             picture: None,
             has_input: false,
+            world: World::default(),
         })
     }
 
@@ -197,6 +421,19 @@ impl Script for TestScript {
         self.frames += 1;
         if let Some(picture) = &self.picture {
             draw(context, picture);
+        }
+        if let Some(at) = self.world.marks {
+            draw_in_world(context, at, self.picture.as_ref());
+        }
+        if self.world.is_recording
+            && let Some(kart) = context.player_kart()
+            && let Some(state) = context.kart_state(kart.number)
+        {
+            self.world.recorded.push(GhostPose::from(&state));
+        } else if let Some(ghost) = self.world.ghosts.first_mut()
+            && !self.world.recorded.is_empty()
+        {
+            ghost.place(&self.world.recorded.remove(0));
         }
         if self.has_input {
             let typed = context.typed_text();
@@ -270,7 +507,14 @@ impl Script for TestScript {
                 context.control(Control::THROTTLE),
                 context.mouse(),
             )),
-            Some("kart") => match change(context, arguments) {
+            Some("kart") => match context
+                .player_kart()
+                .and_then(|kart| change(context, kart.number, arguments))
+            {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            Some("world") => match change_world(&mut self.world, context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },

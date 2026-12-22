@@ -14,7 +14,7 @@ use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, Vec3, WorldValue};
 
 use crate::game::{self, EngineCall};
-use crate::state;
+use crate::{karts, state};
 
 /// The server's rule against aids. The game doesn't send them then.
 const NO_AIDS: usize = 0x67BA38;
@@ -60,7 +60,7 @@ const GEAR: usize = 0x24234;
 const AXLE_SPEED: usize = 0x246B0;
 const DRAG: usize = 0x249C4;
 const LIFT: usize = 0x249C8;
-const COLLISION_SPACE: usize = 0x24B38;
+pub const COLLISION_SPACE: usize = 0x24B38;
 const BODIES: [usize; 4] = [0x24B40, 0x24B48, 0x24B50, 0x24AB8];
 const MATRIX: usize = 0x24CC0;
 const WHEELS: usize = 0x25510;
@@ -93,7 +93,7 @@ const BODY_SPIN: usize = 0x120;
 /// Faster than any kart; more makes the simulation fail.
 const TOP_SPEED: f32 = 300.0;
 const TOP_SPIN: f32 = 50.0;
-const FAR: f32 = 100_000.0;
+pub const FAR: f32 = 100_000.0;
 
 /// Why a script doesn't get what it wants.
 #[derive(Debug, PartialEq)]
@@ -148,7 +148,7 @@ impl Vehicle {
         self.read::<i32>(HAS_RADIATOR) != 0
     }
 
-    fn has_gears(self) -> bool {
+    pub fn has_gears(self) -> bool {
         self.read::<i32>(GEAR_COUNT) > 0
     }
 
@@ -177,9 +177,15 @@ pub fn find(kart: i32) -> Result<Vehicle> {
     if !game::is_hooked() {
         return Err("the game isn't running".into());
     }
-    state::player_vehicle()
-        .filter(|(number, _)| *number == kart)
-        .and_then(|(_, handle)| Vehicle::from_handle(handle))
+    let handle = if kart < 0 {
+        karts::handle(kart)
+    } else {
+        state::player_vehicle()
+            .filter(|(number, _)| *number == kart)
+            .map(|(_, handle)| handle)
+    };
+    handle
+        .and_then(Vehicle::from_handle)
         .ok_or_else(|| Refusal::Failed(format!("kart {kart} is not simulated on this computer")))
 }
 
@@ -192,7 +198,7 @@ fn on_track(kart: i32) -> Result<Vehicle> {
     }
 }
 
-fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
+pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
     if range.contains(&value) {
         Ok(())
     } else {
@@ -213,7 +219,7 @@ fn check_whole(value: f32) -> Result {
     }
 }
 
-fn check_vector(vector: Vec3, most: f32) -> Result {
+pub fn check_vector(vector: Vec3, most: f32) -> Result {
     for part in [vector.x, vector.y, vector.z] {
         check_range(part, -most..=most)?;
     }
@@ -343,21 +349,21 @@ pub fn change(call: &mut EngineCall) {
         for (_, control, value) in &drive.controls {
             if control_call(*control).is_some_and(|(id, ..)| id == call.id()) {
                 if ANALOG_CALLS.contains(&call.id()) {
-                    call.set_double(f64::from(*value));
+                    call.set_double(1, f64::from(*value));
                 } else {
-                    call.set_int(value.round() as i32);
+                    call.set_int(1, value.round() as i32);
                 }
             }
         }
         for (_, aid, is_on) in &drive.aids {
             if aid_call(*aid) == Some(call.id()) {
-                call.set_int(i32::from(*is_on));
+                call.set_int(1, i32::from(*is_on));
             }
         }
     });
     if is_off {
         // Or the player's starter would win
-        call.set_int(-1);
+        call.set_int(1, -1);
     }
 }
 
@@ -377,7 +383,7 @@ fn dot(a: Vec3, b: Vec3) -> f32 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
 
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(
         a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
@@ -400,6 +406,12 @@ fn straighten(pose: &Pose) -> Option<Pose> {
         forward,
         position: pose.position,
     })
+}
+
+/// A pose with exact axes that a thing can have.
+pub fn check_pose(pose: &Pose) -> Result<Pose> {
+    check_vector(pose.position, FAR)?;
+    straighten(pose).ok_or_else(|| "the pose has no direction".into())
 }
 
 /// The turn from one pose to another.
@@ -441,13 +453,31 @@ struct Moved {
 }
 
 thread_local! {
-    static MOVED: Cell<Option<Moved>> = const { Cell::new(None) };
+    static MOVED: RefCell<Vec<Moved>> = const { RefCell::new(vec![]) };
 }
 
 fn moved(vehicle: Vehicle) -> Option<Moved> {
+    let last = |all: &Vec<Moved>| all.iter().find(|moved| moved.vehicle == vehicle).copied();
     MOVED
-        .get()
-        .filter(|moved| moved.vehicle == vehicle && moved.matrix == vehicle.read::<Matrix>(MATRIX))
+        .with_borrow(last)
+        .filter(|moved| moved.matrix == vehicle.read::<Matrix>(MATRIX))
+}
+
+fn remember(moved: Moved) {
+    MOVED.with_borrow_mut(|all| {
+        all.retain(|other| other.vehicle != moved.vehicle);
+        all.push(moved);
+    });
+}
+
+/// Forgets a kart that is about to go for good, with what scripts hold of it.
+pub fn forget(kart: i32) {
+    if let Ok(vehicle) = find(kart) {
+        MOVED.with_borrow_mut(|all| all.retain(|moved| moved.vehicle != vehicle));
+    }
+    HELD.with_borrow_mut(|held| {
+        held.retain(|held| !matches!(held.what, What::Kart(own, _) if own == kart))
+    });
 }
 
 fn velocity(vehicle: Vehicle) -> Vec3 {
@@ -514,10 +544,7 @@ pub fn place(kart: i32, position: Vec3, heading: f32, reset: bool) -> Result {
 
 pub fn move_to(kart: i32, to: &Pose) -> Result {
     let vehicle = on_track(kart)?;
-    check_vector(to.position, FAR)?;
-    let Some(to) = straighten(to) else {
-        return Err("the pose has no direction".into());
-    };
+    let to = check_pose(to)?;
     // Under both axles and a bit further
     for beside in [-0.8, 0.0, 0.8] {
         let place = to.position + to.forward * beside + Vec3::new(0.0, 1.0, 0.0);
@@ -557,12 +584,12 @@ pub fn move_to(kart: i32, to: &Pose) -> Result {
         }
     }
     let velocity = turn.direction(velocity(vehicle));
-    MOVED.set(Some(Moved {
+    remember(Moved {
         vehicle,
         matrix: vehicle.read(MATRIX),
         pose: to,
         velocity,
-    }));
+    });
     if vehicle.read::<i32>(IS_FROZEN) != 0 {
         vehicle.write(FROZEN_AT, to.position);
     }
@@ -586,12 +613,12 @@ pub fn set_velocity(kart: i32, velocity: Vec3) -> Result {
         vehicle.write(WHEELS + WHEEL_SIZE * wheel + WHEEL_SPEED, turning(wheel));
     }
     vehicle.write(AXLE_SPEED, turning(2));
-    MOVED.set(Some(Moved {
+    remember(Moved {
         vehicle,
         matrix: vehicle.read(MATRIX),
         pose: pose(vehicle),
         velocity,
-    }));
+    });
     Ok(())
 }
 

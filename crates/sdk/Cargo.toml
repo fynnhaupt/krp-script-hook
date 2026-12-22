@@ -26,6 +26,14 @@ crate-type = ["cdylib"]
 name = "tuning"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "free_camera"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "ghost"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]
