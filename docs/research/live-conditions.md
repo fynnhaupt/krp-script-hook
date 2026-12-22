@@ -4,7 +4,7 @@
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: static analysis (Hex-Rays output and disassembly of the unpacked executable) and a [runtime check](#runtime-check-2026-12-22-release14).
 
-How to change the weather, the time of day and the speed of time while somebody drives. Statements come from reading the code unless marked "inferred", "derived" (follows from the code, not tried) or "observed". The basics are in [effects-and-weather.md](effects-and-weather.md), [rendering.md](rendering.md#lighting-fog-and-sky) and [physics-worlds.md](physics-worlds.md#time).
+How to change the weather, the time of day and the speed of time while somebody drives. Statements come from reading the code unless marked "inferred", "derived" (follows from the code, not tried) or "observed". Bits and flags are given as values. The basics are in [effects-and-weather.md](effects-and-weather.md), [rendering.md](rendering.md#lighting-fog-and-sky) and [physics-worlds.md](physics-worlds.md#time).
 
 ## What a script can do
 
@@ -88,30 +88,30 @@ With all callbacks logged, a switch caused none. The next `RunInit`, after going
 
 ### Cost
 
-The whole switch ran in one frame: 96–130 ms on `essay`, 84 ms on the test track. That is a visible hitch. Engine call 73 is about 15 ms of it on `essay`; the rest is reading the `.amb` and loading the sky (inferred).
+The whole switch ran in one frame: 92–145 ms on `essay`, 84 ms on the test track. That is a visible hitch. Engine call 73 is 15–21 ms of it on `essay`; the rest is reading the `.amb` and loading the sky (inferred).
 
 ## Fading the sky
 
 Changing the sky at once looks abrupt. This recipe shows the new sky behind the old one and fades the old one out (observed):
 
 1. Load the new sky: engine call 81 `(int *out, "misc\\skies\\rainysky2.edf", 0, 0)` returns `0` and gives a handle.
-2. Put it into the sky pass: `0x297e10(handle, rotation, height)`, both `float`.
-3. Move the old sky to the background pass, which can blend. Its handle is the `int` at `0x977144`, its model `0x1c0910(pointer at 0x975990, handle)`:
+2. Put it into the sky pass: `0x297e10(handle, rotation, height)`, both `float`, the rotation in degrees. Keep the old handle, the `int` at `0x977144`, and write the new one there. On every frame the game places the sky with that handle around the camera, and no other (`0x2b1ad0`). When the new handle was written only after the fade, the new sky jumped at that moment (observed).
+3. Move the old sky to the background pass, which can blend. Its model is `0x1c0910(pointer at 0x975990, old handle)`:
 
    | Where | Write |
    | ----- | ----- |
    | model `+272` (`int`) | `0x40` instead of `0x20` |
-   | texture flags: `int` at `+100` of the texture, which is the first pointer at the address held by model `+544` | set bit `2` (see-through) |
+   | texture flags: `int` at `+100` of the texture, which is the first pointer at the address held by model `+544` | set the bit `0x2` (see-through) |
    | each material of the first level: `+4`, three `float`s | 1 ÷ ambient light, so that it keeps its brightness |
    | the same material: `+16`, three `float`s | `0` (no direct light) |
 
-   The first level is the first pointer at the address held by model `+496`. The level has the number of materials at `+32` and a pointer to them at `+40`; each is 56 bytes.
-4. Lower the old sky's alpha from just under 1 to 0 with engine call 96 `(old handle, alpha)`, a little on each frame.
-5. Write the new handle to `0x977144`, so the game knows its sky, and remove the old one with engine call 92 `(old handle)`.
+   The pointer to the first level is model `+496` itself. The level has the number of materials at `+32` and a pointer to them at `+40`; each is 56 bytes.
+4. On each frame, lower the old sky's alpha a little, from just under 1 to 0, with engine call 96 `(old handle, alpha)`. The game no longer moves the old sky with the camera, so also copy the three `float`s of its position, model `+296`, `+312` and `+328`, from the new sky's model (checked with a standing kart and two skies of height 0).
+5. Remove the old sky with engine call 92 `(old handle)`.
 
-Fade ambient light, fog and sun colour over the same time with engine calls 71, 72 and 181. A normal switch afterwards worked and freed the new sky (observed). While it is in the background pass, the old sky gets fog: a slight haze at the density of `essay`, 0.0012.
+Fade ambient light, fog and sun colour over the same time with engine calls 71, 72 and 181. When the ambient light changes, write the 1 ÷ ambient light of step 3 again (derived). A normal switch afterwards worked and freed the new sky (observed). While it is in the background pass, the old sky gets fog: a slight haze at the density of `essay`, 0.0012.
 
-Loading the second sky causes a hitch of its own. Preloading it with engine calls 153 and 156 should avoid that (derived).
+Loading the second sky with 81 is a hitch of its own, 55–123 ms. To avoid it, preload the file at a quiet moment: engine call 153 `(int *preload, path, 0)`, 52–87 ms. Then 156 `(int *out, preload, 0)` gives the handle of step 1 in under 2 ms. 155 `(preload)` frees the preloaded file (observed; the model from 156 was a normal sky).
 
 ## Time of day
 
@@ -119,15 +119,15 @@ The game has no time of day, but all parts of the light can be set at any moment
 
 | Engine call | Arguments | Changes |
 | ----------- | --------- | ------- |
-| 180 | sun's handle (`int` at `0x8F15A8`), x, y, z | direction towards the sun |
+| 180 | sun's handle (`int` at `0x8F15A8`), x, y, z | direction towards the sun, any length |
 | 181 | sun's handle, r, g, b | sun colour |
-| 71 | r, g, b | ambient light |
+| 71 | r, g, b | ambient light, clamped to 0–1 |
 | 72 | density, r, g, b | fog |
 | 73 | none | works out the light on the track's static objects again |
 
-Karts, ground and background trees react at once. The track's static objects (walls, fences, boards and the trees beside the track on `essay`) keep the old light until engine call 73 (observed). That call took about 15 ms on `essay`, at most 16.1 ms. So send 180, 181, 71 and 72 on every frame, together 1–5 µs, and 73 only every few seconds or in steps.
+Karts, ground and background trees react at once. The track's static objects (walls, fences, boards and the trees beside the track on `essay`) keep the old light until engine call 73 (observed). That call took 15–21 ms on `essay`. So send 180, 181, 71 and 72 on every frame, together 1–5 µs, and 73 only every few seconds or in steps.
 
-These values gave a believable day (observed as pictures at 12, 17, 18 and 20 h). With `a` = (hour − 6) ÷ 12 × π, the sun's direction is (cos a, max(sin a, 0.05), −0.3), normalised. The colours blend with the sun's height `sin a`:
+These values gave a believable day (observed as pictures at 12, 17, 18 and 20 h). With `a` = (hour − 6) ÷ 12 × π, the sun's direction is (cos a, max(sin a, 0.05), −0.3). The colours blend with the sun's height `sin a`:
 
 | | High sun (from 0.5) | Low sun (at 0) | Night (from −0.1) |
 | - | ------------------- | -------------- | ----------------- |
@@ -141,13 +141,13 @@ A weather switch overwrites all of this except the direction. To go back to the 
 
 ### A darker or tinted sky
 
-The sky does not react to light, fog, its material colours or engine call 96, and clearing bit `4` of its texture flags changes nothing either (all observed). Three ways around it:
+The sky does not react to light, fog, its material colours or engine call 96, and clearing the bit `0x4` of its texture flags changes nothing either (all observed). Three ways around it:
 
 | Way | How | Checked |
 | --- | --- | ------- |
 | Tint the game's sky | move it to the background pass as in step 3 of the [crossfade](#fading-the-sky), without the see-through bit. The ambient colour of its materials is then the wanted tint ÷ ambient light | observed, night and dusk |
-| No sky | engine call 70 removes sky and background; the four `float`s at `0x977170` (normally 0) then colour the empty sky | observed, dark blue night |
-| Own sky model | engine call 69 `(sky, rotation, height, background, rotation, height, size, r, g, b)`, rotations in degrees, with a model loaded by engine call 81 | derived |
+| No sky | engine call 70 removes sky and background; the four `float`s at `0x977170` (normally 0) then colour the empty sky. Set them back to 0 afterwards | observed, dark blue night |
+| Another sky file | engine call 70, then 69 `(sky path, rotation, height, background path or 0, rotation, height, size, pointer to 3 floats)`. It loads the files itself, and returns `1` while a sky is set. Rotations are in degrees; the 3 `float`s are the `sky_color` of the `.amb`. With `0` the track's distant background is gone | observed with a stock sky, without background |
 
 The tint is multiplied by the ambient light on each colour channel. Correct for it on every change of the ambient light: a fixed orange tint of 3, 1.8, 1.2 looked purple at an ambient light of 0.23, 0.20, 0.23.
 
@@ -169,7 +169,7 @@ Time can be scaled at three places. Only the first keeps the whole game consiste
 
 The rest of the frame function `0x1aac80`, with world 3, still gets the real ms, so camera, HUD and menus run in real time (read for world 3, inferred for the others). Sound is [its own topic](#sound-in-slow-motion).
 
-The game's function for the controls is called with the client's ms (code 19 in the [second recipe](#recipe-scale-only-the-players-physics)), so with the whole tick it gets the scaled value. Whether that makes the controls react more slowly was not checked.
+The controls don't get slower either: their smoothing runs in the input update, with real ms. The function that passes them on (`0x91b20`) gets the scaled ms, but uses them only for the keys that move the brake bias and the radiator cover.
 
 ### Recipe: scale the whole tick
 
@@ -187,7 +187,7 @@ Replace it with a function that does the same but gives the last two a scaled va
 
 1. Add ms × scale to a sum kept between frames (as `double`).
 2. Pass the whole ms of the sum to `0x30c700` and `0x302450`, and keep the fraction.
-3. Give the first three the real ms. (The hook of the runtime check left out the argument of `0x2e6490`; pass it.)
+3. Give the first three the real ms.
 
 For a smooth stop, lower the scale to 0 over a second or so. The kart keeps its speed and goes on when the scale rises again. At scale 0 the pause flag stays `0` and no pause screen appears. The game's own pause is engine call 834 ([game-state.md](game-state.md#pause)).
 
@@ -204,7 +204,7 @@ Limits:
 | Code | Arguments | When | What the game's function `0x16f970` does |
 | ---- | --------- | ---- | ---------------------------------------- |
 | 19 | ms, 0 | every frame | reads the controls |
-| 20 | ms left of the tick, network time | each full 30 ms tick | physics of world 1 (`0x1e8a30`), particles (`0x199b10`), `0x1a6af0`, game event 25 |
+| 20 | ms left of the tick, network time | each full 30 ms tick | physics of world 1 (`0x1e8a30`), particles (`0x199b10`), windscreen drops (`0x1a6af0`; the game creates none), game event 25 |
 | 21 | rest of the ms, 0 | every frame, last | physics of world 1 |
 
 For 20 and 21 it returns the ms it did not simulate. To scale:
@@ -224,7 +224,7 @@ To lower the pitch, replace the pointer to `alSourcef` at `0x978258` and multipl
 
 ## Runtime check (2026-12-22, `release14`)
 
-Method: a test DLL of our own, loaded into a game started by the probe, held the hooks and recipes above; the probe called it and read memory. Pictures were taken with the game's window at 1280 × 720 and compared by eye.
+Method: a test DLL of our own, loaded into a game started by the probe, held the hooks and recipes above; the probe called it and read memory. Pictures were taken with the game's window at 1280 × 720 and compared by eye. A second DLL, written from this file alone, then repeated the switch, the crossfade, the light, the darker skies, the tyre change and both kinds of slow motion. It gave the same results, except for the crossfade: its steps above are the corrected ones. Braking, particles and the sound pitch were checked once only.
 
 ### Weather and light
 
@@ -232,16 +232,17 @@ On `essay` with the stock KF1, started clear at 20 °C and dry. All switches whi
 
 | Switch | Record: air, track, density, wind | Time | Seen |
 | ------ | --------------------------------- | ---- | ---- |
-| clear to rain, wetness 1 | 14, 16.5, 1.2129, 5 m/s from 90° | 114 ms | rain sky, darker light, the road mirrors trees and boards; both worlds hold the record, wind vector (−5, 0, 0) |
-| rain to cloudy, wetness 0 | 18, 20.8, 1.196, 2 m/s from 0° | 130 ms | cloudy sky, dry road |
-| cloudy to clear | 26, 42.9, 1.19 | 96 ms | clear sky and sunlight |
+| clear to rain, wetness 1 | 14, 16.5, 1.2129, 5 m/s from 90° | 98–145 ms | rain sky, darker light, the road mirrors trees and boards; both worlds hold the record, wind vector (−5, 0, 0) |
+| rain to cloudy, wetness 0 | 18, 20.8, 1.196, 2 m/s from 0° | 130–137 ms | cloudy sky, dry road |
+| cloudy to clear | 26, 42.9, 1.19 | 96–107 ms | clear sky and sunlight |
 | to rain, in the pit | as the first | 113 ms | pit line: "Rainy, Air Temp: 14 C - Ground Temp: 16 C, 18 km/h East" |
 
 - World 1's wetness was still 1 0.4 s after a change to 0, and 0 after 3 s.
 - `RunInit` after the switch in the pit: conditions 2, 14.0, 16.5.
 - With the ambient light set to 0.9, 0.1, 0.1, `0x1a1b0` with the same conditions left it; after writing `-1` to `0x8F15B4` it was the track's again.
 - Light at 12, 17, 18 and 20 h, with and without engine call 73, and an animation of 2 h per second.
-- Crossfade pictures at alpha 0.999, 0.6, 0.25 and 0.
+- Crossfade: the old sky kept its look at alpha 0.995, and the picture at alpha 0 was the same as after engine call 92.
+- 6 s after a switch with all callbacks logged: none.
 
 Tyres: from type 1, set 4 to type 2, set 8. The type in the kart's state (engine call 512, `+0x488`) changed from 1 to 3. No jump when changed at 7.9 m/s while accelerating. Braking from about 14 m/s, one run each:
 
@@ -252,22 +253,19 @@ Tyres: from type 1, set 4 to type 2, set 8. The type in the kart's state (engine
 
 ### Time
 
-On the test track, with a small driver program holding about 12 m/s. The line to split 1 is 190 m, split 2 to the line about 250 m:
+On the test track, with a small driver program on laps of 590 m:
 
-| | Normal | Whole tick × 0.5 | Callback × 0.5 |
-| - | ------ | ---------------- | -------------- |
-| Line to split 1, real time | 16.0 s | 32.0 s | 31.8 s |
-| The same, time in `RunSplit` | 15.8 s | 16.033 s | 31.837 s |
-| Session clock `0x66C82C` meanwhile | as real time | +16.02 s | +31.86 s |
-| World 1's clock `0x9601E4` meanwhile | as real time | +16.0 s | +15.93 s |
-| Split 2 to the line, real time | 21.15–21.24 s | 42.3 s | 42.15 s |
+| | Normal | Whole tick × 0.5 | Callback × 0.5 | Whole tick × 2 |
+| - | ------ | ---------------- | -------------- | -------------- |
+| Line to split 1 at about 11 m/s, real time | 17.34 s | 34.80 s | 34.80 s | |
+| The same, time in `RunSplit` | 17.337 s | 17.388 s | 34.787 s | |
+| In 3 s: session clock `0x66C82C` | 3.00 s | 1.50 s | 3.00 s | 6.00 s |
+| World 1's clock `0x9601E4` | 3.00 s | 1.50 s | 1.50 s | 6.01 s |
+| Network clock `0xE0700C`, server's clock `0x9A14BC` | 3.00 s | 1.50 s | 3.00 s | 6.00 s |
+| In 2 s: world 2's timer for rain and drying, `float` at `0x960EE4` | | 0.99 s | 2.01 s | |
 
-The normal `RunSplit` value comes from another lap than the real time next to it.
-
-- Network time (`0xE0700C`) and the server's clock (`0x9A14BC`) ran at half speed with the whole tick scaled, and at full speed with the callback scaled.
 - Stop from scale 1 to 0 within 1 s at 15.9 m/s: the speed stayed at 15.86 m/s and the session clock stood still; after the way back to 1 the kart drove on.
 - Scale 0 for 20 s: nothing moved, and the session went on afterwards.
-- Scale 2: 2,010 ms on the session clock in 1,004 ms.
 - Size of an exhaust particle: +0.00323 per 60 ms normally and with the callback × 0.25; +0.0016 per 120 ms with the whole tick × 0.25.
 
 Not covered: race events, sessions with others, replays of a session with a switch or slow motion, the helmet's rain frames (only read), HDR, mirrors and VR with the sky in the background pass.
@@ -276,9 +274,7 @@ Not covered: race events, sessions with others, replays of a session with a swit
 
 - How slow motion with and without lower pitch sounds, and how smooth it looks: needs a person.
 - Whether a replay recorded across a switch shows it. The recorder reads the conditions on every tick, but custom light is not part of them (inferred).
-- Whether preloading a sky with engine calls 153 and 156 removes the hitch.
 - Whether lamps (184, 185) light the track well enough for driving at night.
 - Whether `0x66D150` loads the wet default setup when there is one.
 - How ghosts and trainers behave with scaled time. They should follow the session clock (inferred).
-- What `0x1a6af0` does.
-- Whether the controls react more slowly when the whole tick is scaled.
+- How the crossfade looks while driving, and with skies of different heights.
