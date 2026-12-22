@@ -52,6 +52,7 @@ From the least to the most invasive.
 | ---------- | --- | ----- | ----- |
 | Plugin `.dlo` | Put the hook's DLL in `plugins` as a `.dlo` with the exports from [plugin-interface.md](plugin-interface.md) | Load into the process without injection; all plugin callbacks; drawing quads and text through `Draw`, beneath all widgets | Yes. Supported by the game; `Startup` runs inside game event 0, after the engine has bound the game module |
 | Callback of an own panel | Load a panel with `0x268a80(out handle, name, callback)`; see [ui.md](ui.md#an-own-panel) | Clicks, keys and other events of the panel, and two moments per frame while it is open: event 5 draws under the widgets, event 19 of a widget over them | Yes, without any hook |
+| Own launcher | Start `kart.exe` suspended and load a DLL into it, see [dedicated-server.md](dedicated-server.md#a-hook-through-a-launcher) | The only way into a dedicated server; in the normal game all engine calls from the first one | Yes, both. The code is still encrypted when the DLL is loaded |
 | Input plugin `.dli` | Load a second DLL with the exports in [plugin-interface.md](plugin-interface.md#input-plugins-dli) from any folder with engine call 687, then bind it with 735 | A virtual game controller: axes, sliders, 32 buttons, two POV hats. The player does not have to bind anything | Yes: the kart drove. 687 alone does not connect bindings that are already stored, and the game never starts rumble: a script has to send 743 and 744. See [input.md](input.md#stored-bindings) |
 | Engine dispatcher pointer `0x60BDB8` | Replace the pointer (in `.data`, writable) with a function that forwards to `0x16fd90` | Every call from the game module to the engine, with its id and arguments | Yes, see [Engine dispatcher pointer](#engine-dispatcher-pointer). One pointer write, no code patching. The forwarder must pass the variable arguments on unchanged. Calls that the engine makes itself do not pass here, such as the sounds of the user interface |
 | Engine call 868 | In the forwarder, run code when 868 passes | A point once per frame, in menus and on track, before the current screen's frame function. Good for reading and for calls; on track, what is drawn here is painted over by the world. The vehicle object already has this frame's pose, while the kart slots are usually a frame old and the camera is the last frame's, see [frame-order.md](frame-order.md#what-each-point-sees) | Yes: a plugin switched screens there, see [launch.md](launch.md#where-to-call-from) |
@@ -213,7 +214,22 @@ The game has no protection of its own: its unhandled exception filter is the C r
 - **Reading memory from another thread did not crash, but the values can be half written.** A thread read the pose of the kart (12 `float`s from vehicle object `0x24CC0`) as fast as it could for 4 s while driving at up to 22 m/s. Of the 2,839 and 3,626 different poses it saw in two runs, only 15 and 17 % were ones that a frame ended with; the rest came from the middle of the physics steps. In one run 837 of 3,626 were not even a rotation: the game sets the matrix to identity and then fills it in, so an element read `1` instead of `0`.
 - So copy what a script needs on the main thread, once per frame at 868 or the swap, and hand the copy over under a lock.
 - Another thread has no OpenGL context: `wglGetCurrentContext` and `glGetString` return null there (observed).
-- Calling the game from another thread was not tried: nothing in it is made for that, see [Lifetime and threads](#lifetime-and-threads).
+- **Don't call the game from another thread.** Some calls survive it, others end the game, and the crash comes later and somewhere else, on the main thread, where no handler of the script sees it. Tried on track in a test session, unless marked, with calls from up to four threads at once and as fast as they could, while the game ran on:
+
+  | Call | Threads × calls | Result |
+  | ---- | --------------- | ------ |
+  | 38 (read an ini file) | 4 × 2,000 | **the game crashed** in 3 of 3 runs, each time at another place on the main thread: sound, drawing, physics |
+  | 38 | 1 × 5,000 | no crash in 1 round |
+  | 822 (send chat) | 4 × 500 | **the game crashed** in 3 of 3 runs |
+  | 822 | 1 × 500 | no crash in 2 rounds in one game |
+  | 802 (chat from the server) | 4 × 500 without a guest, 2 × 300 with one on a dedicated server | no crash in 3 rounds. Server event 16 then ran in the script's thread as well (derived: it is called directly) |
+  | 512 (state of the kart) | 4 × 20,000 | no crash; whether each copy is whole was not checked, see above |
+  | 489, 495, 703, 835, 868, 17, 176, 257, 312 | 4 × 20,000 to 100,000 | no crash |
+  | 775, 821, 793, 312 on a dedicated server with a guest | 4 × 20,000 to 200,000 | no crash |
+  | 481 (place the kart) | 1 × 200 | no crash in 2 rounds in one game |
+  | 66 (draw the world) | 1 × 3 | returned; the thread has no OpenGL context, so it draws nothing (derived) |
+
+  No crash in a few rounds is no promise. Do the work in the thread, hand the result over, and make the calls on the main thread.
 - A pointer to a kart or slot is only good while its session is open, see [lifetimes.md](lifetimes.md).
 
 ## Two plugins on the dispatcher pointer
@@ -235,10 +251,9 @@ Runtime check (2026-12-22, `release14`; the [probe](../../crates/probe/src/lib.r
 
 A second checker wrote another DLL and repeated in five more games: the five hooks and their removal, the overlay from all three places, dropping event 4 and contacts, the Esc key, the order of two plugins, and the crashes, with C's `__try` as the structured handler and a valid kart handle for call 512. The changed contacts and the last crash cases come from that run. The threads reading the pose, the own OpenGL context, the panic in an `extern "C"` function and the timings were not repeated.
 
-Not covered: other players, fullscreen, VR, a dedicated server; hooks on engine functions other than those above; inline hooks by two plugins on the same function.
+Not covered: other players, fullscreen, VR (a dedicated server was checked [later](dedicated-server.md#a-hook-through-a-launcher)); hooks on engine functions other than those above; inline hooks by two plugins on the same function.
 
 ## Unknowns
 
 - Why a bounce of up to 3 from the collision callback changes nothing clear, while 5 does.
-- Whether an engine call survives being made from another thread. Not tried, because a crash or its absence in one try would prove little.
 - Whether engine functions other than those under [Inline hooks](#inline-hooks) can be detoured: each needs its first bytes checked.

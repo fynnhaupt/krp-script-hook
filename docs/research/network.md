@@ -286,22 +286,23 @@ Arguments follow the id. All return `0` on success unless noted.
 | 831 | `0x300570` | `(out level)` | the player's privilege level |
 | 834, 835 | `0x300ac0`, `0x300af0` | `(pause)`; none | sets and reads the pause, only when alone (observed) |
 | 837 | `0x2fe0b0` | `(entity id, position, direction, away)` | tells the server what the player watches, and whether he is away: no input for 300 s |
-| 838 | `0x2ffcd0` | `(client id, ban)` | admin: remove a client |
+| 838 | `0x2ffcd0` | `(client id, ban)` | admin: remove a client (read) |
 | 839 | `0x2ffd70` | `(command, data, size)` | admin: command, raises server event 17 (observed with `4`) |
 | 841 | in the case (`0x1927cb`) | `(message, out client id, out private, out text)` | reads a chat message. `-1` is the server |
 | 842 | in the case (`0x19294d`) | | reads data from another client |
 | 843 | `0x300460` | `(client id, out data)` | a client's login data |
 | 853 | `0x2fedc0` | `(out kind, out sub, out data)` | reads a session message |
-| 852 | `0x300930` | | asks to change from spectator to driver; the answer is event 34 |
+| 852 | `0x300930` | `(login data, 464)` | asks to change from spectator to driver; the answer is event 34. From a client that already drives, server event 12 came and returned `4` (observed) |
 | 855 | `0x2fee50` | `(out polls off, out chat off)` | both are `1` in a test session (observed) |
 | 856 | `0x300010` | `(client id, out ping, out away)` | ping in ms; `-1` is the player |
 | 857 | `0x300200` | `(entity id, out active, out valid, out, out state, out float[3], out float[3])` | a remote kart's current state, unpacked from the network format. The slots are easier to use |
 | 858 | `0x300320` | | a kart's static data |
 | 859 | `0x2fe130` | `(entity id, active, 0, state)` | hands the player's own kart to the network, once per tick |
-| 862 | `0x300b10` | `(kind, client id or command, percent, data, size)` | starts a poll: `1` ban, `2` kick, `10` command. `percent` is the share of yes votes it needs |
+| 862 | `0x300b10` | `(kind, client id or command, percent, data, size)` | starts a poll: `1` ban, `2` kick, `10` command. `percent` is the share of yes votes it needs. Observed with `!track reset`: the one who starts it has voted yes already |
 | 863 | `0x300c00` | `(answer)` | votes: `1` no, `2` yes |
 | 864 | `0x300cb0` | `(out may vote, out vote)` | the player's own vote as for 863, `0` for none. Returns `1` without a poll (observed) |
-| 865, 866 | `0x300ce0`, `0x300d00` | | the running poll, its content |
+| 865 | `0x300ce0` | `(out poll id, out running)` | the last poll, `1` while it runs. Returns `1` if there was none yet (observed) |
+| 866 | `0x300d00` | `(poll id, out client id, out kind, out command, out data)` | content of the poll: `11`, `10`, `4` for a track reset by client 11 (observed) |
 
 Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts it with new settings, 793 reads a kart's state, 791 sends a session message to one client and 790 to all, 811 makes the server [announce itself](#master-server).
 
@@ -374,7 +375,7 @@ A poll lasts 15 s, and the next one can start 60 s after the last one started. Y
 
 `-dedicated <port>` runs the game as a server without graphics; `0` keeps the default port 54410. Game event 45 (`0x37dd0`) reads the settings from `server.ini`, or from the file in `-set params <file>`.
 
-**It always announces itself to the master server:** `0x37dd0` ends with engine call 811, and no key turns that off. So a dedicated server is not a way to test alone. How it behaves, what it sends and why plugins don't run there: [dedicated-server.md](dedicated-server.md).
+**It always announces itself to the master server:** `0x37dd0` ends with engine call 811, and no key turns that off. So a dedicated server is not a way to test alone, unless [a hook drops 811](dedicated-server.md#a-hook-through-a-launcher) (observed). How it behaves, what it sends and why plugins don't run there: [dedicated-server.md](dedicated-server.md).
 
 | Section | Keys (defaults in brackets) |
 | ------- | --------------------------- |
@@ -558,7 +559,7 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two drivers at once (see [two-drivers.md](two-drivers.md)), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two drivers at once (see [two-drivers.md](two-drivers.md)), the other admin commands. A poll was checked [on a dedicated server](engine-calls.md#runtime-check-server-and-client-calls). Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 

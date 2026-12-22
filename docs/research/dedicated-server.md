@@ -2,16 +2,17 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and five [runs of a server of our own](#runtime-check-2026-12-22-release14). Statements are read from the code unless marked "observed", "derived" or "inferred".
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), five [runs of a server of our own](#runtime-check-2026-12-22-release14), and more runs with [a hook inside](#runtime-check-a-hook-inside-2026-12-22-release14). Statements are read from the code unless marked "observed", "derived" or "inferred".
 
 What runs when the game is started with `-dedicated`, whether a script hook can live there, and what the server tells the outside. All settings are in [network.md](network.md#dedicated-server) and [profile-and-config.md](profile-and-config.md#serverini), the live feed and the remote admin in [result-exports.md](result-exports.md#live-feed).
 
 ## What a script author can do with it
 
-- **No `.dlo` plugin runs on a dedicated server.** The game never loads the `plugins` folder there, so a hook that comes as a `.dlo` gets no `Startup` and no callback. See [Plugins and hooks](#plugins-and-hooks).
-- **Scripts for a server work from outside**, through two UDP ports: the [live feed](result-exports.md#live-feed) to follow a session, the [remote admin](result-exports.md#remote-admin) to give commands (both observed). The hook isn't needed for that.
+- **A hook works on a dedicated server, if a launcher loads it** (observed): chat commands from players, messages, kicking, sessions, weather and keeping the server off the public list. See [A hook through a launcher](#a-hook-through-a-launcher).
+- **No `.dlo` plugin runs there by itself.** The game never loads the `plugins` folder on a dedicated server, so a hook that comes as a `.dlo` gets no `Startup` and no callback. See [Plugins and hooks](#plugins-and-hooks).
+- **Scripts for a server also work from outside**, through two UDP ports: the [live feed](result-exports.md#live-feed) to follow a session, the [remote admin](result-exports.md#remote-admin) to give commands (both observed). The hook isn't needed for that.
 - **Scripts of a player** work on a dedicated server as on any other server: the plugin in the guest's game got its callbacks (observed).
-- **It is public.** It announces itself to the master server from the start and reports the drivers' laps there. See [What it sends to the master server](#what-it-sends-to-the-master-server). To test a script alone, use [two games](two-clients.md) instead.
+- **It is public,** unless a hook drops engine call 811 (observed). It announces itself to the master server from the start and reports the drivers' laps there. See [What it sends to the master server](#what-it-sends-to-the-master-server). To test a script alone, use [two games](two-clients.md) instead.
 - It runs next to normal games on the same PC (observed) and needs little: 0.3 % of one processor core while empty (observed).
 
 ## Starting it
@@ -80,7 +81,7 @@ So check after a start that the log names the right track, and that the port bel
 
 - Only game event 0 (`0x11d400`) loads plugins, with engine call 924, and that event doesn't run here. Observed: the plugin count `0x6219F0` was `0` and none of the `.dlo` files in the `plugins` folder was in the process. Input plugins (`.dli`) weren't either.
 - The engine dispatcher is there: `0x60BDB8` points to `0x16fd90` as in the game (observed), and the game module makes its engine calls through it.
-- **The calls a hook uses as its frame don't come:** 868 is made by game event 1 only, 494–496 by game event 24 only (derived). In their place a hook could use:
+- **The calls a hook uses as its frame don't come:** 868 is made by game event 1 only, 494–496 by game event 24 only (derived). In their place a hook can use these (all observed with [a hook inside](#a-hook-through-a-launcher)):
 
 | Point | Comes | Good for |
 | ----- | ----- | -------- |
@@ -88,7 +89,49 @@ So check after a start that the log names the right track, and that the port bel
 | engine call 12 | for every line of the console | session changes, joins, leaves and chat as text |
 | engine calls 790 and 791 | with every [session message](network.md#session-messages) | laps, splits, penalties, states |
 
-- Someone has to load the hook, though: a launcher that starts the server and loads a DLL into it, or a DLL that the game imports by name. None of this was tried.
+- Someone has to load the hook, though: a launcher, as described next. A DLL that the game imports by name was not tried.
+
+### A hook through a launcher
+
+Tried with a launcher and a DLL of our own, both in Rust (observed, unless marked). Nothing goes into the game folder.
+
+**Launcher**
+
+1. Set `SteamAppId` to `415600` and start `kart.exe -dedicated …` with `CreateProcess` and the flag `CREATE_SUSPENDED`, in the game folder.
+2. `VirtualAllocEx` and `WriteProcessMemory` for the path of the DLL, then `CreateRemoteThread` on `LoadLibraryW`.
+3. A second remote thread calls an exported init function of the DLL. It should return a value of its own: if it doesn't, end the process, which has not run an instruction yet. Looking up the DLL's address with a module snapshot failed once in this early state, so try again.
+4. `ResumeThread`. All this took 11 to 18 ms.
+
+**The code is still encrypted then.** The imports are resolved while the process is suspended, but the game's code is not readable: SteamStub unpacks it 0.17 to 0.19 s after the start. So the init function must not patch code. Do this instead:
+
+1. In init, replace only the import pointer of `timeGetTime` at `0x383950`. SteamStub does not write the imports again.
+2. The first call of it on the main thread comes from engine init (`0x1a8e00`), with the code unpacked and before the game module is bound. Compare the bytes of a function, then place all hooks there.
+3. The engine dispatcher pointer `0x60BDB8` is still `0` at that moment. Detour `0x159620`, which writes it (20 bytes, room for a 14-byte jump), and store your forwarder instead. This way the hook sees every engine call, also those of game event 45, which reads the settings.
+
+The main loop calls `timeGetTime` too. So the same init works in a server that already runs: started by a remote thread, it placed the hooks on the main thread within 13 ms, and took the dispatcher pointer in the next network tick.
+
+**The same launcher works for the normal game** (`-testing`, with a full path for `-set params`): the hook had all engine calls from the first one on, and the plugins of the `plugins` folder ran next to it. For the player's game it has no advantage over a `.dlo` but the earlier start, and needs the launcher every time.
+
+**What the hook can do inside**
+
+| Goal | How | Result |
+| ---- | --- | ------ |
+| Run scripts regularly | detour of the network tick `0x2fb2b0`: move the first 6 bytes, `40 53 48 83 EC 20` | called 64 to 67 times per second on the main thread. The kart data moves in ticks of 30 ms |
+| Follow joins, leaves and sessions | detour of the game event entry `0x3beb0`, see [hook-points.md](hook-points.md#inline-hooks) | events 5, 8 to 12, 14 and 16 to 20 with their arguments and return value, see [network.md](network.md#server-events) |
+| Read what a player writes | engine call 803, which the game makes in game event 16: call it yourself in the forwarder and look at the result | a player's `/time` was answered in the next tick. Texts with `!` are taken by the player's own game, so use another sign. **The server's own messages raise event 16 too**, with client `-1`: skip them, or the script answers itself |
+| Write to a player or to all | engine call 802 | arrives, private ones too. Returns `0` also for a client that isn't there |
+| Kick | engine call 808 | the player's game has reason `4` (engine call 871), the server raises event 10 |
+| Run a console command | `0x1a7d30(1, text)`, the way of the remote admin; `(0, text)` ends the server | `!start qualify` ended the practice; the qualify began 5 s later |
+| Change the weather now | write the server's block `0x562F90`, engine call 369 with world 2, then 790 with kind `8` and the 100 bytes | the server's world and the player's weather block have it. The player's own world 1 keeps the old weather, and so does his sky (derived: it is set at session start) |
+| Change weather or track for good | read the settings with 775, change them, start again with 772 (536 bytes, [layout](network.md#event-settings)) | tried with the weather; for the track see `!restart` [below](#console-remote-admin-and-log). The event starts anew. A player who joined after that had the rain in world 1 as well |
+| Keep the server private | drop engine call 811 in the forwarder, from the start | no packet at all in 25 s, and `0x9A14D0` stays `0`. Joining by address works as before. 792 then returns `1` and sends nothing |
+| Load `.dlo` plugins | engine call 924 `(folder, "krp", 6, user data folder)` | `Startup` ran and the count `0x6219F0` was `1`; `Shutdown` came at the end. **The game makes none of the callbacks on a server**, so the hook has to: calls 925, 936, 938 and 940 reached the plugin with the size given. The plugin had no `DrawInit`; one that loads pictures or fonts was not tried, as there is no OpenGL |
+| Survive a bad script | a structured or vectored handler around a `catch_unwind`, see [hook-points.md](hook-points.md#when-script-code-crashes) | a panic and an access violation in a script, and one inside an engine call, were caught. The server and its player went on |
+| Leave a running server | put back the pointer, the import and the code bytes at the end of a tick, and free the DLL half a second later from a thread | the code was the same as in the file, the DLL was gone, the server ran on. Another version of the hook was then loaded into the same server |
+
+**Cost.** The hook's own work was 15 to 26 µs per tick, with a file looked up every fourth tick. The empty server needed 0.08 % of a processor core, with the hook and without it (20 s each).
+
+**Trap:** a buffer that is too small for an engine call ends the server within a second (`0xC0000374` or an access violation elsewhere), and no handler catches that. It happened with 778, see [engine-calls.md](engine-calls.md#runtime-check-server-and-client-calls).
 
 ## Console, remote admin and log
 
@@ -210,8 +253,16 @@ The guest read the track surface setting at `0x67BA2C`: `1` with `[dynamicsurfac
 
 Not covered: the content of `RACEDATA`, two drivers, whitelist and blacklist, `resume`, polls, a super server, fixed setups, IPv6, joining over the internet.
 
+## Runtime check: a hook inside (2026-12-22, `release14`)
+
+Method: seven starts of an own server through the launcher, with random passwords, two places and a neutral name, one guest with the probe on the same PC, and nine starts of a normal test session through the same launcher. Two DLLs went into the suspended process. The first kept the server on the PC: it replaced three imports of `kart.exe`, `sendto` (`0x3839a0`, the only function for sending that `kart.exe` imports), `getaddrinfo` (`0x3839b0`) and `bind` (`0x3839d0`). Names got a loopback address as the answer, sockets were bound to `127.0.0.1`, and a packet to any other address would have ended the process before it was sent. That never happened. All packets for the master server, 34 of them recorded, went to a socket on the same PC; the first one came 10 s after the start, or when the guest joined. The second DLL was the hook.
+
+Predicted before and confirmed: the code is encrypted at the injection, no callbacks reach a plugin, dropping 811 stops all announcements, the weather message changes the block but not world 1.
+
+Not covered: more than one player, a real race with the hook, a run of hours, plugins with pictures, a server that is really public.
+
 ## Unknowns
 
-- Whether a hook loaded by a launcher works on a server: the points above were read, but no code of our own was put into the server.
+- How a hook behaves on a server with many players or over days: the runs lasted up to five minutes, with one guest.
 - How the server looks in the game's public list, and how long a listing stays without `CLOSE`. The list was not queried.
 - Whether a player who is logged in to the master server is listed with his id in `HOSTDATA`.

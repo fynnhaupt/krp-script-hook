@@ -16,7 +16,7 @@ How to start the game, get on track, and close it again without a player. Terms 
 | `-directconnect <address>` | Start mode `2`: join the server at this address, without the master server. See [Joining a server](#joining-a-server) |
 | `-connect <url>` | Start mode `3`: join through a `krp://` URL |
 | `-connect2 <url>` | Start mode `4`: the same for a challenge server |
-| `-dedicated <port>` | [Dedicated server](dedicated-server.md) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811) |
+| `-dedicated <port>` | [Dedicated server](dedicated-server.md) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811), unless [a hook drops that call](dedicated-server.md#a-hook-through-a-launcher) |
 | `-clientport <port>` | The client's own UDP port (`0x66B9FC`, used by engine call 823; observed with `-directconnect`); `0` means 54410. Take one below 49152, see [two-clients.md](two-clients.md#repeating-the-setup) |
 | `-set <name> <value>` | Sets a named value, up to five; read with engine call 3 |
 | `-vr` | Looks for an Oculus headset (`Oculus.dll`, `0x2bca90`), then for one through SteamVR (`OpenVR.dll`, `0x2bc4d0`) |

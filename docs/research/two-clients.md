@@ -37,7 +37,7 @@ What still happens, as at every start of the game:
 - The server's socket listens on all addresses of the PC, not only on `127.0.0.1`. Use the setup in a network you trust.
 - A server whose maximum number of clients (`0x9A22A0`) is not `1` answers a search in the local network (`0x30bbe0`). The search asks ports 54410 to 54413 only. The setup uses another port and leaves the maximum at `1`.
 
-**A dedicated server is no alternative.** Its start (`0x37dd0`) always ends with call 811, so it always announces itself, and it reports laps to the master server. See [dedicated-server.md](dedicated-server.md).
+**A dedicated server is no alternative.** Its start (`0x37dd0`) always ends with call 811, so it always announces itself, and it reports laps to the master server. Only a hook loaded by a launcher can stop that (observed). See [dedicated-server.md](dedicated-server.md).
 
 ## Repeating the setup
 
