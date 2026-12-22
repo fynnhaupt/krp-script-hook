@@ -99,7 +99,9 @@ The game module triggers each callback through an engine call (see [game-state.m
 
 ### `RunTelemetry` data (176 bytes)
 
-Built in `0x11f7c0` for the vehicle of the local kart. Nearly every value comes from engine call 512 with index `2`: a 5,716-byte struct, called "512 struct" here (see [vehicle.md](vehicle.md#the-512-struct)). All fields are 4 bytes. The names and units agree with `SPluginsKartData_t` in PiBoSo's [`krp_example.c`](http://www.kartracing-pro.com/downloads/krp_example.c); what was also observed is in [shipped-plugins.md](shipped-plugins.md#what-they-settle).
+Built in `0x11f7c0` for the vehicle that raised game event 4. The engine (`0x1e8a30`) raises it for every simulated vehicle whose `0x37F9C` is not `0`, and nothing checks that it is the player's kart. The unmodified game sets the field only for the player's kart in world 1. If a script adds a kart with the field set, the data of both karts alternates (observed), see [spawning-karts.md](spawning-karts.md#telemetry).
+
+Nearly every value comes from engine call 512 with index `2`: a 5,716-byte struct, called "512 struct" here (see [vehicle.md](vehicle.md#the-512-struct)). All fields are 4 bytes. The names and units agree with `SPluginsKartData_t` in PiBoSo's [`krp_example.c`](http://www.kartracing-pro.com/downloads/krp_example.c); what was also observed is in [shipped-plugins.md](shipped-plugins.md#what-they-settle).
 
 | Offset | Content | Source |
 | ------ | ------- | ------ |

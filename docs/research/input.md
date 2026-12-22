@@ -47,10 +47,12 @@ Later in the frame, game event 24 (`0x91b20`) turns the control values into engi
 
 DirectInput 8, non-exclusive, foreground. `GetDeviceState` fills 256 bytes at `0x979528`; bit 7 set means down. The indices are DirectInput scan codes. The tables for engine calls 703 and 704 are made from this buffer; see [engine-calls.md](engine-calls.md#keyboard).
 
-Controls read the raw buffer at `0x979528`, not those tables. Two things follow (derived):
+Controls read the raw buffer at `0x979528`, not those tables. While a text field has the focus, the engine updates neither (`0x2f90a0`):
 
-- A control whose key is held when a text field takes the focus stays pressed until the field loses it, because the buffer is no longer read.
-- 703 and 704 are quiet while the player types; the controls are frozen instead.
+- A control whose key is held when a text field takes the focus stays pressed until the field loses it, even if the player lets go (observed).
+- 703 and 704 report no new keys while the player types, but they keep their last answers. If the focus is given in the same frame as a key press, 703 reports that key as just pressed in every frame until the focus ends. Given one frame later, 703 reports it once. 704 reports a held key as down until the focus ends (all observed).
+
+What to do about it: [script-camera-and-panels.md](script-camera-and-panels.md#text-fields).
 
 In the background, `GetDeviceState` fails and leaves the buffer as it is. Observed: a byte set there stayed for the 2.8 s until it was cleared.
 
@@ -358,7 +360,7 @@ By default only steering, throttle, both brakes and the clutch are smoothed. As 
 
 ### Fixed keys
 
-These keys are asked for with 703 and 704 and cannot be changed:
+These keys are asked for with 703 and 704 and cannot be changed. Ctrl+F, V, R and C take the left or the right Ctrl; Ctrl+K, B, G and D only the left one. Which keys each screen asks for, and which are free for a script: [script-camera-and-panels.md](script-camera-and-panels.md#keys-the-game-uses).
 
 | Key | Effect | Where |
 | --- | ------ | ----- |
@@ -370,13 +372,14 @@ These keys are asked for with 703 and 704 and cannot be changed:
 | F10 | screenshot into `hrsshots` | `0x11eed0` |
 | F11 | screenshot into `scrshots` | `0x11eed0` |
 | F5, F8 | debug switches, only with `physics` in `[debug]` | `0x11eed0` |
-| 1 … 0 | send the chat texts `autochat_01` … `autochat_10`, in multiplayer on track | `0x125380` |
-| F5 | shows and hides a panel, in multiplayer on track | `0x125380` |
+| 1 … 0 | send the chat texts `autochat_01` … `autochat_10`, in multiplayer on track. Off while `0x66DE74` (`disable_driving_chat` in the profile) is not `0` | `0x125380` |
+| F5 | shows and hides the chat history, in multiplayer on track | `0x125380` |
 | F2, F4 | vote yes, vote no (engine call 863 with `2`, `1`) | `0x12c060` |
 | Ctrl+C | copies an id text to the clipboard (inferred) | `0xe5a30` |
+| F3 | nothing: the engine asks for it, but the function it calls is empty | `0x1aac80` |
 | F7 | changes the network overlay, only with `netcode` in `global.ini` `[debug]` | `0x1aac80` |
 | R | in the kart viewer: loads all parts of the shown kart and driver again (`0x116c60`) | `0x118fc0` |
-| C; W, A, S, D, Q, Z | in the home screen, the viewer and the pit's photo screen: switches between orbit and free camera; moves the free camera, see [camera.md](camera.md#menu-cameras) | `0x32c30` |
+| C; W, A, S, D, Q, Z | in the kart selection (`bike_choose`), the viewer and the pit's photo screen: C switches between orbit and free camera, the others move the free camera and are asked for only while it is on, see [camera.md](camera.md#menu-cameras) | `0x32c30` |
 | number pad, Tab and others | in the replay screen, see [replays.md](replays.md#keys) | `0xf7390` |
 | Ctrl+K, Ctrl+B | only while the [debug overlay](profile-and-config.md#globalini) shows, in a test session: **overwrites** `registration.bin` in the folder of the kart (K) or of its bodywork kit (B) with 16 new bytes, and writes a code for it to `kart.txt` or `bodywork.txt` | `0x121100` (`0x1206e0`, `0x120c00`) |
 | Ctrl+G, Ctrl+D | save debug files, only with the debug switches `0x66D164` and `0x66C808` | `0x123cd0` |
