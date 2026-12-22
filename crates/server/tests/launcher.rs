@@ -87,9 +87,10 @@ impl Setup {
     }
 }
 
-/// Nothing holds it after this.
+/// Nothing holds it after this. At the address of the own PC, or the firewall asks about each new
+/// build of the tests.
 fn free_port() -> u16 {
-    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.local_addr().unwrap().port()
 }
 
@@ -299,7 +300,7 @@ fn nothing_starts_if_something_is_missing() {
         assert_eq!(setup.started(), None);
     };
     let setup = Setup::new("missing");
-    let socket = UdpSocket::bind(("0.0.0.0", setup.port)).unwrap();
+    let socket = UdpSocket::bind(("127.0.0.1", setup.port)).unwrap();
     says(&setup, "is not free");
     drop(socket);
     fs::write(setup.root.join("bin/krp_server_hook.dll"), "no DLL").unwrap();
