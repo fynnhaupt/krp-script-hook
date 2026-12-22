@@ -61,9 +61,9 @@ From the least to the most invasive.
 | Client callback pointer `0x12393D0` | Replace the pointer with a function that forwards to `0x16f970` | The client's events, and the steps of world 1 (indices 20 and 21): slow motion for the player's physics only | Yes: time scaled by 0.25 and 0.5. The game sets the pointer with each connection and clears it at the end. See [live-conditions.md](live-conditions.md#recipe-scale-only-the-players-physics) |
 | Network tick `0x2fb2b0(int ms)` | Detour the function (58 bytes, called once per frame, only from `0x1aac80` at `0x1aad2f`) | Slow motion, fast motion and a smooth pause for physics, server and session clock together. Unless `0x663BDC` is set, it calls `0x2e6490`, `0x2fdbc0`, `0x2fc6e0`, `0x30c700` (server) and `0x302450` (client), each with the ms | Yes, scaled by 0 to 2. Needs a code patch. Only while alone. See [live-conditions.md](live-conditions.md#recipe-scale-the-whole-tick) |
 | Game event entry `0x3beb0` | Detour the function | Every engine → game module event (init, frame, telemetry tick, …) | Yes, also dropping one. Needs a code patch, see [Inline hooks](#inline-hooks) |
-| Collision callback `0x1e79d0` | Detour the function | Every contact of the physics worlds, before it acts; the return value decides whether it does | Yes: with all contacts dropped the kart went through a wall. Needs a code patch, see [Inline hooks](#inline-hooks). To only read contacts, see [physics-worlds.md](physics-worlds.md#contacts) |
+| Collision callback `0x1e79d0` | Detour the function | Every contact of the physics worlds, before it acts; the return value decides whether it does | Yes: with all contacts dropped the kart went through a wall, with a high bounce it was thrown back. Needs a code patch, see [Inline hooks](#inline-hooks). To only read contacts, see [physics-worlds.md](physics-worlds.md#contacts) |
 | Input update `0x2f90a0` | Detour the function, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | Yes for `0x2f90a0`: a key pressed by the hook. Needs a code patch, see [Inline hooks](#inline-hooks). What it does: [input.md](input.md#update-order) |
-| `SwapBuffers` (`GDI32`) | Replace the import pointer at `0x383070`, or detour `0x2bc3a0` or `0x1ab100` | A per-frame point with the OpenGL context current, for an overlay over everything, menus included | Yes, all three are called and drawing from `0x2bc3a0` shows, see [Overlay before the swap](#overlay-before-the-swap). OpenGL 4.6 context (from `e3dlog.txt`) |
+| `SwapBuffers` (`GDI32`) | Replace the import pointer at `0x383070`, or detour `0x2bc3a0` or `0x1ab100` | A per-frame point with the OpenGL context current, for an overlay over everything, menus included | Yes, drawing from all three shows, see [Overlay before the swap](#overlay-before-the-swap). OpenGL 4.6 context (from `e3dlog.txt`) |
 | Engine functions behind engine dispatcher cases | Detour the function a case calls | One engine feature, also when the engine calls it itself | No. Needs a code patch; addresses change with each game update |
 
 ### What to change in the forwarder
@@ -146,7 +146,7 @@ Recipe, as tried:
 1. Compare the bytes with the table first. If they differ, the game was updated or somebody else has hooked the function: moving a jump that is already there would break it (derived).
 2. Copy the bytes into executable memory of your own, and put a 14-byte jump behind them: `FF 25 00 00 00 00` and the 8-byte address of the first instruction not copied. Calling this copy calls the original.
 3. With 14 bytes or more, write the same kind of jump to your function over the start, and fill up with `90`. With fewer, write `E9` and a 32-bit distance to a 14-byte jump that lies within 2 GB. `VirtualAlloc` found such a place right behind the image, from RVA `0x1300000` on.
-4. The code pages are `0x20` (execute, read). Make them writable with `VirtualProtect` for the write, set the old value back, call `FlushInstructionCache`. One hook took 11 to 32 µs.
+4. The code pages are `0x20` (execute, read). Make them writable with `VirtualProtect` for the write, set the old value back, call `FlushInstructionCache`. One hook took 10 to 32 µs.
 5. Do it on the main thread, for example at engine call 868. Game event 1 is running then, so `0x3beb0` is on the stack; that did no harm, because its first bytes have long run.
 6. To unhook, write the old bytes back, also on the main thread. The hook's DLL must stay loaded until no call is inside it.
 
@@ -156,14 +156,24 @@ What changing the result does (observed):
 
 - **Event 4 dropped** (return `0` without calling the original): engine calls 952 and 933 stopped, so no `RunTelemetry`; the kart drove on.
 - **All contacts dropped** (return `-1`): the kart, held by a wall at x = 199.07 m for seconds, was at 199.64 m and still speeding up 0.7 s later. It stayed on the ground, because the wheels don't use these contacts.
-- **Contact changed**: `out` holds friction, bounce, ERP and CFM when the original returns `0`, which it did for each of over 100,000 contacts with a wall: `100, 0.2, 0.0087, 0.00021`. Setting the bounce to `1`, alone or with a CFM of `0.0000001`, gave no clear rebound at 7 m/s (speed read every 100 ms). So drop contacts here, but don't expect a bouncy wall from these values.
+- **Contact changed**: `out` holds friction, bounce, ERP and CFM when the original returns `0`, which it did for each of over 100,000 contacts with a wall: `100, 0.2, 0.0087, 0.00021`. Changing them after the original works. The kart hit the wall head on at about 17 m/s, one run per row, position read every frame:
+
+  | Changed | Fastest speed back from the wall |
+  | ------- | -------------------------------- |
+  | nothing | 3.2–3.9 m/s in 4 of 5 runs, 6.7 in one |
+  | bounce `0`, `1`, `2`, `3` | 3.9, 3.4–3.8 (2 runs), 1.5, 4.4 m/s: no clear difference |
+  | bounce `5` | 15.5 and 16.0 m/s; a third run is left out, as its samples show no hit |
+  | bounce `10` | 51 m/s |
+  | CFM `0.5` | none: the kart went through the wall (2 runs) |
+
+  So a bouncy wall needs a bounce of about 5, far more than the `0` to `1` one would expect.
 - **A key pressed by the hook**: after the original, `1` written at `0x663620`, `0x663820` and `0x663920` + 1 (Esc) opened the pause menu, and a second time closed it. The next frame's update clears it.
 
 ### Overlay before the swap
 
 What is drawn here lies over everything, on every screen: panels, HUD and the mouse pointer are in the picture already. Seen in the pit, on track, with the pause menu open, in the replay and in the main menu. The proof is a picture read with `glReadPixels` from the back buffer before the swap, and in the pit, menu and replay also from the front buffer after it. The game's own screenshot is taken earlier and does not show the overlay.
 
-Three places were called once per frame: detours of `0x2bc3a0` and `0x1ab100`, and a function put in place of the import pointer of `SwapBuffers` at `0x383070`. The pictures were drawn from `0x2bc3a0`. The import pointer is the simplest: one 8-byte write, after `VirtualProtect`, as its page is read-only (`0x2`). It gets the `HDC`, nothing else in `kart.exe` calls `SwapBuffers`, and only the drawing left over from `0x2bc3a0` itself comes before it, so drawing there should look the same (derived). A small frame rate counter in the corner was only in the picture after the swap, so Steam's overlay draws later still (inferred).
+Three places were called once per frame: detours of `0x2bc3a0` and `0x1ab100`, and a function put in place of the import pointer of `SwapBuffers` at `0x383070`. A rectangle drawn from any of them was in the back buffer before the swap and in the front buffer after it. With drawing switched off it was gone. The import pointer is the simplest: one 8-byte write, after `VirtualProtect`, as its page is read-only (`0x2`). It gets the `HDC`, and nothing else in `kart.exe` calls `SwapBuffers`. A small frame rate counter in the corner was only in the picture after the swap, so Steam's overlay draws later still (inferred).
 
 State at the swap, in 11 samples on these screens:
 
@@ -187,11 +197,12 @@ The game has no protection of its own: its unhandled exception filter is the C r
 | What the script does | Nothing done | `catch_unwind` | Structured handler | Both: `catch_unwind` inside, structured handler outside |
 | -------------------- | ------------ | -------------- | ------------------ | ------------------------------------------------------- |
 | Panic | game ends, `0xC0000409`, when it leaves an `extern "C"` function | **survives**, destructors run | game ends, `0xC0000409` | **survives**, destructors run |
-| Access violation in own code | game ends, `0xC0000005` | not tried alone | **survives**, no destructors | **survives**, no destructors |
-| Access violation inside an engine call (512 with a bad pointer) | not tried | not tried | **survives** | the bad call failed in the script's own code instead; **survives** |
+| Access violation in own code | game ends, `0xC0000005` | game ends, `0xC0000005` | **survives**, no destructors | **survives**, no destructors |
+| Access violation inside an engine call (512 with a bad pointer) | not tried | not tried | **survives** | **survives** |
 | Stack overflow | not tried | not tried | survives once; the second one ends the game | **survives** any number (3 tried) with `_resetstkoflw()` after each |
 
 - **Use both.** Every call from the hook into a script goes through a structured handler (`__C_specific_handler`, what `__try` makes) around a `catch_unwind`. The outer one returns the exception code. Rust has no `__try`: it takes a few lines of assembly with `.seh_handler` or a C file.
+- **Why a structured handler alone fails for a panic:** `__C_specific_handler` destroys the C++ exception that carries the panic, and Rust then aborts with "Rust panics must be rethrown". A small program outside the game with `__try` in C printed that message and ended with `0xC0000409`; that the same happens in the game is inferred from the same exit code.
 - Catching costs 0.07 to 0.7 ms per crash. Afterwards the game ran on, and later crashes were caught too.
 - After an access violation nothing was cleaned up: locks stay locked, memory stays allocated, and an engine call may have stopped halfway. So switch that script off; don't call it again.
 - A vectored handler sees every one of these first. It is good for logging the address, but it also sees exceptions that are handled later, so let it only log.
@@ -199,7 +210,7 @@ The game has no protection of its own: its unhandled exception filter is the C r
 
 ## Threads of your own
 
-- **Reading memory from another thread is safe, but the values can be half written.** A thread read the pose of the kart (12 `float`s from vehicle object `0x24CC0`) as fast as it could for 4 s while driving at up to 22 m/s. Of the 2,839 and 3,626 different poses it saw in two runs, only 15 and 17 % were ones that a frame ended with; the rest came from the middle of the physics steps. In one run 837 of 3,626 were not even a rotation: the game sets the matrix to identity and then fills it in, so an element read `1` instead of `0`.
+- **Reading memory from another thread did not crash, but the values can be half written.** A thread read the pose of the kart (12 `float`s from vehicle object `0x24CC0`) as fast as it could for 4 s while driving at up to 22 m/s. Of the 2,839 and 3,626 different poses it saw in two runs, only 15 and 17 % were ones that a frame ended with; the rest came from the middle of the physics steps. In one run 837 of 3,626 were not even a rotation: the game sets the matrix to identity and then fills it in, so an element read `1` instead of `0`.
 - So copy what a script needs on the main thread, once per frame at 868 or the swap, and hand the copy over under a lock.
 - Another thread has no OpenGL context: `wglGetCurrentContext` and `glGetString` return null there (observed).
 - Calling the game from another thread was not tried: nothing in it is made for that, see [Lifetime and threads](#lifetime-and-threads).
@@ -215,18 +226,19 @@ Two DLLs A and then B replaced the pointer, each remembering what it found. Whil
 | A, then B, each writing back what it found | A's write also cuts off B, without a sign. B's write puts A back in, and calls run through A again although it is "removed". With A unloaded, the game **crashed at the next engine call** (`0xC0000005` at A's old address) |
 | A, then B, each first checking whether the pointer is still its own | A finds B, leaves the pointer alone and stays loaded, only passing calls on. B removes itself. Correct |
 
-- **Rule:** write the old pointer back only if the current one is your own. Otherwise become a pure pass-through and keep your DLL loaded with `GetModuleHandleExA` and the flags `5` (pin, from address).
+- **Rule:** write the old pointer back only if the current one is your own. Otherwise become a pure pass-through and keep your DLL loaded with `GetModuleHandleExA` and the flags `5` (pin, from address). After that, `FreeLibrary` left it loaded and the game ran on (observed).
 - **When the game closes, the order does no harm.** `Plugins_Shutdown` calls every `Shutdown` in load order, which is the wrong order, and unloads the DLLs only after that. The pointer then led into an unloaded DLL in the careless version, but no engine call follows: exit code `0` with both versions (observed).
 
 ## Runtime check: own code
 
 Runtime check (2026-12-22, `release14`; the [probe](../../crates/probe/src/lib.rs), kart `c_kf1`, alone on the test track, several starts, shown and minimised). A test DLL was loaded into the running game with `LoadLibraryA`, called through the import at `0x383170`; its functions ran on the main thread, from engine call 868. It counted the calls of each detour, logged to a file, and saved pictures. For the crashes the exit code of the game was read.
 
+A second checker wrote another DLL and repeated in five more games: the five hooks and their removal, the overlay from all three places, dropping event 4 and contacts, the Esc key, the order of two plugins, and the crashes, with C's `__try` as the structured handler and a valid kart handle for call 512. The changed contacts and the last crash cases come from that run. The threads reading the pose, the own OpenGL context, the panic in an `extern "C"` function and the timings were not repeated.
+
 Not covered: other players, fullscreen, VR, a dedicated server; hooks on engine functions other than those above; inline hooks by two plugins on the same function.
 
 ## Unknowns
 
-- Why a structured handler alone does not survive a Rust panic. With `catch_unwind` inside it does not matter.
-- Whether a bouncier wall is possible from the collision callback: bounce and CFM alone did nothing clear, other fields of the contact were not tried.
+- Why a bounce of up to 3 from the collision callback changes nothing clear, while 5 does.
 - Whether an engine call survives being made from another thread. Not tried, because a crash or its absence in one try would prove little.
 - Whether engine functions other than those under [Inline hooks](#inline-hooks) can be detoured: each needs its first bytes checked.

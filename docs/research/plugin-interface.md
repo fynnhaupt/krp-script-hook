@@ -43,7 +43,7 @@ Plugins are called in load order.
 
 ### Loading a plugin later
 
-`Plugins_LoadPlugin` can be called at any time on the main thread, and with a file outside the game's folder: `(path, "plugins", "krp", 6, address of 0x66D200)`. It returned `0`, `g_pluginCount` went up by one, and the plugin got its callbacks from then on, in the pit and in a replay (observed, 5 times). It is told nothing about what came before: no `EventInit`, `RunInit` or `RaceAddEntry` of the running session. The DLL's `Shutdown` came when the game closed.
+`Plugins_LoadPlugin` can be called at any time on the main thread, and with a file outside the game's folder: `(path, "plugins", "krp", 6, address of 0x66D200)`. It returned `0`, `g_pluginCount` went up by one, and the plugin got its callbacks from then on, in the pit and in a replay (observed, 6 times). It is told nothing about what came before: no `EventInit`, `RunInit` or `RaceAddEntry` of the running session. The DLL's `Shutdown` came when the game closed.
 
 ## Plugin record (280 bytes)
 
@@ -148,7 +148,7 @@ The line's position is the `float` at `0x5BC534`, in metres; for a replay from a
 
 ### `SpectateVehicles` and `SpectateCameras`
 
-A plugin that returns `1` after writing an index to `*select` switches the kart or the camera that the replay screen shows (observed). With any other result the game ignores `*select`.
+A plugin that returns `1` after writing an index to `*select` switches the kart or the camera that the replay screen shows (observed). With any other result the game ignores `*select` (observed: `0` with camera 5 filled in).
 
 | Argument | `SpectateVehicles` | `SpectateCameras` |
 | -------- | ------------------ | ----------------- |

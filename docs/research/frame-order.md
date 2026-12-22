@@ -156,9 +156,9 @@ After a load the session time jumps by the time it took, by the rule above. A sc
 
 The last row happened four times in four tries. The JPEG library stops at a picture without width or height (`0x2e1710`), and its error function `0x2ce840` calls `exit(1)`, so the normal shutdown never runs (read). A script should check `0x66B9C8` before it sends 29.
 
-**A window that was started minimised stays black after it is restored** (observed in three starts): its client area is 1280 × 720 again, but the viewport stays 0 × 0. An overlay before the swap that sets its own viewport shows, on black. Writing the size into `0x66B9C8` and `0x66BE70` does not help.
+**A window that was started minimised stays black after it is restored** (observed in four starts): its client area is 1280 × 720 again, but the viewport stays 0 × 0. An overlay before the swap that sets its own viewport shows, on black. Writing the size into `0x66B9C8` and `0x66BE70` does not help.
 
-To repair it, write `4` into the `int` at `0x66BE58` (how to show the window, `7` after such a start) and `1` into `0x3EF4C4`. At the end of the frame the game makes window, OpenGL context and sound device anew (`0x1aaf60`). Then the picture was complete, with the right viewport and `1280` and `720` at the two addresses (observed twice, in the pit). The window handle at `0x66BE60` changes; what else a rebuild means: [lifetimes.md](lifetimes.md).
+To repair it, write `4` into the `int` at `0x66BE58` (how to show the window, `7` after such a start) and `1` into `0x3EF4C4`. At the end of the frame the game makes window, OpenGL context and sound device anew (`0x1aaf60`). Then the picture was complete, with the right viewport and `1280` and `720` at the two addresses (observed three times, in the pit). The window handle at `0x66BE60` changes; what else a rebuild means: [lifetimes.md](lifetimes.md).
 
 ## Runtime check
 

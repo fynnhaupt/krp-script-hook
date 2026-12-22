@@ -413,7 +413,7 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, kart 
 - **Hold.** With mode 1 the same wind moved the kart only 0.13 m, as expected from 1,258 N of drag and 10,000 N/m. After release it rolled off.
 - **Mass.** 100 kg ballast raised mass and loads by the right amount.
 - **Forces and velocity.** 200,000 N up for one step made the kart hop. 5 m/s up on all four bodies raised it 1.26 m, the free-flight height.
-- **Collisions.** At 10 m/s into the wall the kart came back at 1.4 m/s. With stiffness 1 for classes 1 and 10 it sank in 0.4 m and stopped. With bounce 1 for both it came back at 0.8 m/s, slower than before, so bounce alone doesn't make a trampoline.
+- **Collisions.** At 10 m/s into the wall the kart came back at 1.4 m/s. With stiffness 1 for classes 1 and 10 it sank in 0.4 m and stopped. With bounce 1 for both it came back at 0.8 m/s, slower than before, so a bounce of 1 doesn't make a trampoline. A bounce of 5 or 10, written into each contact by a hook, does; see [hook-points.md](hook-points.md#inline-hooks).
 - **Damage.** At 20 m/s into the wall the front bumper broke off. The kart's mass without driver stayed at 91.6 kg and the loads at 1,634 N.
 - **Step length.** With 1 and 4 ms the simulated time still ran at normal speed. One extra call of `0x1e8a30` with 500 ms put it 0.5 s ahead.
 
