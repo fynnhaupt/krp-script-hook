@@ -126,24 +126,24 @@ Limits:
 
 ## Model
 
-Without a model the kart is invisible, but still there to run into. A model is a block of 33,016 bytes (`0x80F8`) that the script owns; loading clears it. These are functions of the game, not engine calls. More about them, and a faster way for several karts, is in [kart-models.md](kart-models.md).
+Without a model the kart is invisible, but still there to run into. A model is a block of 33,016 bytes (`0x80F8`) that the script owns; loading clears it. These are functions of the game, not engine calls. More about them is in [kart-models.md](kart-models.md).
 
 | Step | Call |
 | ---- | ---- |
 | Find the kart's index | `0x15220(int* out, char* kart id)`, `0` if found |
 | Find the bodywork's index | `0x2abf0(int* out, char* bodywork id)`, `0` if found |
-| Load | `0x64380(model, int kart, int bodywork, char* paint, intake silencer, its paint, helmet, its paint, suit paint, suit font, char* race number, int number plate, char* name on the suit, dash, its paint, int flags)`, returns `0` |
+| Load | `0x64380(model, int kart, int bodywork, char* paint, intake silencer, its paint, helmet, its paint, suit paint, suit font, char* race number, int number plate, char* name on the suit, dash, its paint, int flags)`. It always returns `0`, even when files are missing, so `0` does not prove that the model is there |
 | Pose, every frame | 512 `(handle, struct, -1)` into a struct of 5,716 bytes, then `0x7c8a0(model, struct, 0, 0, 0, 0)` |
 | Hide, show | `0x73570(model)`, `0x735e0(model)` |
 | Sounds on, off | `0x74430(model, f32 volume - 1, f32 brake volume - 1)`, `0x744b0(model)` |
 | Free | `0x737f0(model)` |
 
 - The ids, paints and texts can be those of the player, from the slot: kart `0x30`, bodywork `0x50`, then in the order of the arguments `0x70`, `0x94`, `0xB4`, `0xD4`, `0xF4`, `0x114`, `0x134`, race number as text, `int` at `0x90`, `0x10`, `0x154`, `0x174`. The kart then showed the given race number on its plates (observed).
-- Flags: `1` no sounds, `4` no cockpit model. The game uses `4` for remote karts, and so did the check.
+- Flags: `1` no sounds, `4` no cockpit model. The game uses `4` for remote karts, and so did the check. Repainting with `0x72de0` loads the sounds even into a model built with flag `1` (observed); they stay off until `0x74430`.
 - **Loading stopped the game for 0.5 to 0.6 s** (observed). Do it in the pit or before the start. The game itself puts off the loading of remote karts' models while the player drives.
 - Until the first pose the model stands at the middle of the world (observed).
 - In the check, 512 and the pose ran after engine call 417, once per frame.
-- `0x71530`, which copies preloaded models, returned `1` in a test session, because nothing was preloaded (observed). [Preload the parts](kart-models.md#building-from-preloaded-models) first.
+- **Several karts, or no long stop while driving:** preload the parts once, about 1 s in all, then build each kart with `0x71530` in 5 to 15 ms and paint it with `0x72de0` in 40 to 140 ms (observed with three `b_kz1`). `0x71530` returns `1` and builds nothing while the chassis, the tyres or a bodywork part is not preloaded, as in a test session where nobody preloaded them; afterwards it returned `0` (observed). The calls, their order and their limits are in [kart-models.md](kart-models.md#building-from-preloaded-models).
 
 **Sounds.** `0x7c8a0` also updates the sounds, from the same struct. With them on, the game set the gain of a source (engine call 654) 10,600 times a second, with the spawned kart's off 5,053 times (observed).
 
