@@ -25,6 +25,7 @@ Marks: "observed" was seen at runtime, "inferred" is a conclusion. Everything el
 | Change a file | the game loads it: there is no checksum. A file cut short by a tool, with another driver's name and every kart moved by 2 m, played like that (observed) |
 | Record the physics, 500 samples per second | [The kart's own data log](#the-karts-own-data-log), unused by the game |
 | Race against a recorded lap | [Trainers](#trainers) |
+| Draw a ghost of one's own | [kart-models.md](kart-models.md#recipe-a-ghost) |
 
 Call these on the main thread, at a point where no screen function runs (see [launch.md](launch.md#where-to-call-from)).
 
@@ -285,13 +286,13 @@ The `replay` screen: enter `0xf6d40`, frame `0xf7390`, leave `0xfe110`. The argu
 | `5` | instant replay, from the control `SYST_INSTANTREPLAY` on the track screen of a test session (`mtrack`, `0x123cd0`) | 10 s before the end, playing. When it reaches the end, back to the track |
 
 - During `0` and `5` the end of the recording moves on as long as the session does. Whether it does depends on the [pause](game-state.md#pause), which the screen itself doesn't change:
-  - **Opened by the game on track,** with the control or from the pause panel, the session is paused first (engine call 834, `0x1630a0(1)`; it works only when the player is alone). Then nothing is recorded, the end stands still, and an instant replay closes itself after its 10 s at normal speed (read). The pause stays on, so the track screen comes back with its pause panel (read).
+  - **Opened by the game on track,** with the control or from the pause panel, the session is paused first (engine call 834, `0x1630a0(1)`; it works only when the player is alone). Then nothing is recorded, the end stands still, and an instant replay closes itself after its 10 s at normal speed (read). Number pad 1 (to the end) closes it at once, and Escape at any time (observed). The pause stays on, so the track screen comes back with its pause panel (observed after Escape).
   - **Opened by a script with `0x11a5d0` alone,** the session goes on. At normal speed the instant replay stays about 10 s behind and never ends by itself; at eight times the speed it caught up and closed (observed). To get what the control does, pause first (not tried).
 - Leaving with `0x11aa10()` goes back to the screen before. From the track screen the same call goes on to the pit without the usual clean-up (observed: the kart stayed on track, and `RunDeinit` did not come), so check the current screen first.
 
 ### Opening a file
 
-1. Leave a running session first, so that `0x5722D8`, the number of open screen groups, is `0`. The probe does it from the pit like this, all in one frame (observed): `0x11aa10()`, `0x5722E0` set back to `0` (otherwise the game closes), `0x11ad70("ui", "home/main_menu", 0)`.
+1. Leave a running session first, so that `0x5722D8`, the number of open screen groups, is `0`. The probe does it from the pit like this, all in one frame (observed): `0x11aa10()`, `0x5722E0` set back to `0` (otherwise the game closes), `0x11ad70("ui", "home/main_menu", 0)`. **Use this way out only once per game:** after the second time the next event had a garbage screen path, and both games in which this was tried crashed later (observed; that this way out is the cause is inferred, see [lifetimes.md](lifetimes.md#runtime-check-2026-12-22-release14)).
 2. `0x1585b0(path, out)` must return `0`, and `0x13aa0(out, track, layout)` must find the track. Opening checks neither: `0x158560` ignores a file it can't read (read).
 3. Write the path to `0x66C200` and call `0x11a5d0("replay", 1)`.
 4. `0x5694B4` holds the error: `0` fine, `1` another version of the track, `2` a kart is missing.
@@ -370,9 +371,9 @@ Fixed keys on the number pad (read with engine calls 703, just pressed, and 704,
 | 0 | pause | 3 | fast forward, 2× to 16× |
 | 4, 6 | one frame back, forward | 8 | slow, backwards |
 | 7, 1 | to the start, the end | 2 | slow motion, 1/2 to 1/16 |
-| / | names above the karts (`0x568290`) | . | mouse mode of the free cameras |
+| / | names above the karts (`0x568290`) | . | next mode of the free camera (keys, mouse, …); read only while one is on |
 
-Right Shift with number pad 1 to 0 picks kart 1 to 10, with − and + the neighbour on the track; the digits 1 to 5 of the top row choose the ten first. Right Alt picks the camera: 1 automatic, 2 orbit, 3 free, 0 free roam, the others the cameras of the kart. Tab opens the classification, Ctrl+Tab the telemetry panel.
+Right Shift with number pad 1 to 0 picks kart 1 to 10, with − and + the neighbour on the track; the digits 1 to 5 of the top row choose the ten first. Right Alt picks the camera: 1 automatic, 2 orbit, 3 free, 0 free roam, the others the cameras of the kart. Tab opens the classification, Ctrl+Tab the telemetry panel. Space hides and shows the replay's panels, and Escape closes the replay (both observed). Which keys are free for a script is in [script-camera-and-panels.md](script-camera-and-panels.md#keys-free-for-scripts).
 
 The free cameras use 15 controls of the player's profile, named in the table at `0x3cb2a0`: `RPLY_LEFT`, `RIGHT`, `FORWARD`, `BACKWARD`, `UP`, `DOWN`, `ROTATELEFT`, `ROTATERIGHT`, `ROTATEUP`, `ROTATEDOWN`, `ROLL`, `SPEEDUP`, `SPEEDDOWN`, `FOVOPEN`, `FOVCLOSE` (each with the prefix `RPLY_`). Their values are 15 `float` from `0x6F7B20`, in this order.
 
@@ -395,14 +396,27 @@ Trainers are the game's ghosts: other karts, drawn from a recorded lap, while dr
 - **The best lap** is recorded automatically and saved when the session is left, if it was faster: `profiles\<profile>\trainers\<track>[-<layout>]_<kart>.trn`, where `<kart>` was `KF1` for `c_kf1` (observed). At the next session on that track it is loaded again (observed), even if the track has changed since (`0x35670`, read).
 - **Up to ten more** can be added in the pit. They come from `trainers\*.trn` in the user data folder, or from the profile's own best laps of other karts.
 - **Lead:** `[testing] trainer_lead` (`0x66E090`, `float`, −1 to 1 s) lets trainers run ahead or behind.
-- A trainer starts with the player's lap and disappears at the end of its own. It has no collision (inferred: only drawing code uses it). Within about 2 m of the player's kart it isn't drawn, and up to 10 m to one side lengthwise it is see-through (`0x120010`; inferred: in front).
+- A trainer starts with the player's lap and disappears at the end of its own. It has no collision (inferred: only drawing code uses it).
+- **Near the player's kart** it is hidden or see-through (`0x120010`), measured along the axes of the player's kart:
+  - Hidden while it is less than 1.4 m to the side, 1 m up or down and 2 m ahead or behind.
+  - From 2 to 10 m ahead, and less than 1 m up or down, its alpha rises from 0.2 to 1. This holds in a corridor that widens from 1.4 to 4 m to each side; towards its edges the alpha rises to 1 too.
+  - Everywhere else it is solid.
+- **A script can draw a ghost in the same way**, with a model block of its own: see [kart-models.md](kart-models.md#recipe-a-ghost).
 
 | Function | Does |
 | -------- | ---- |
 | `0x1136a0(int* index, name)` | loads `trainers\<name>.trn` as an additional trainer; a name of `*`, a space and a kart's name takes the profile's best lap with that kart. Returns `0` if it worked. Track, check values and kart must fit; otherwise `1` (observed for a missing file) |
 | `0x112da0(name)` | saves the best lap as `trainers\<name>.trn` in the user data folder and creates that folder. Call it only if `0x8F1550` is above 0: the game's dialog checks that, the function doesn't (read) |
 
-Both need a session with trainers (`0x6F7B8C` = `1`, set at the first tick). `0x8F1550` (`float`) is the best lap in seconds, `0x8F6888` is `1` while it is one loaded from a file. The additional trainers are ten entries of 34,000 bytes at `0x8FD100`: used at `0`, recorder at `4`, lap time (`float`) at `33,736`, name at `33,740`.
+Both need a session with trainers (`0x6F7B8C` = `1`, set at the first tick). `0x8F1550` (`float`) is the best lap in seconds, `0x8F6888` is `1` while it is one loaded from a file.
+
+The track screen (`0x121100`) draws trainers from these entries. In each, the recorder is at `4` and the [model block](kart-models.md#the-model-block) at `0x2D0`:
+
+| Entry | Trainer |
+| ----- | ------- |
+| `0x8E9080` | the best lap, driven in this session; drawn while `0x8F6888` is `0` |
+| `0x951080` | the best lap, loaded from its file; drawn while `0x8F6888` is not `0` |
+| `0x8FD100` + 34,000 × *i*, *i* from 0 to 9 | the additional ones: also used (`int`) at `0`, lap time (`float`) at `33,736`, name at `33,740` |
 
 ### The .trn file
 
@@ -436,13 +450,13 @@ The points are about 4 m apart. Without the file, the engine makes a line down t
 | File | Written | Content |
 | ---- | ------- | ------- |
 | `profiles\<profile>\records.ini` | when a test session is left, if faster (`0x112550`) | section `[track]` or `[track/layout]`, key kart id, value `<seconds> <Unix time>` (observed) |
-| `exports\<YYYYMMDD-HHMMSS>-<track>-<session>.csv` | at the end of a session, if `[export] auto` in `profile.ini` is set (default `0`; `0x66E0A0`). Not for test sessions | "PiBoSo CSV Export" (`0x857d0`, `0x48230`): event, conditions, entries, classification, fastest lap, every lap with splits and speed, penalties |
+| `exports\<YYYYMMDD-HHMMSS>-<track>-<session>.csv` | at the end of a session, if `[export] auto` in `profile.ini` is set (default `0`; `0x66E0A0`). Not for test sessions | "PiBoSo CSV Export" (`0x857d0`, `0x48230`): event, conditions, entries, classification, fastest lap, every lap with splits and speed, penalties. Format: [result-exports.md](result-exports.md#csv) |
 | `logdata.csv` | by the plugin `telemetry64.dlo` that comes with the game, not by `kart.exe` | "PiBoSo CSV File": 17 columns of `RunTelemetry` data, from time and distance to the position |
 | replays of the dedicated server | at the end of a session, if `[replay] save` is set (`0x995d0`) | `<directory><prefix><YYYYMMDD-HHMMSS>-<session>-<track[_layout]>.rpy`; default folder `replays` |
 
 `<session>` is `practiceN`, `qualifyN`, `warmupN`, `qualifyheatXY`, `secondchanceheat`, `prefinal` or `final`, for replays also `testingday`.
 
-`0x66E0A0` can be set at runtime to get the CSV file without a change to the profile (inferred: `0x857d0` is the only function that uses it after the profile is loaded).
+`0x66E0A0` can be set at runtime to get the CSV file without a change to the profile (observed, see [result-exports.md](result-exports.md#csv)).
 
 ## The kart's own data log
 
@@ -523,7 +537,9 @@ Runtime check (2026-12-22, `release14`; Steam's `kart.exe`), with the probe on t
 - A seek 120 s back took less than 0.2 s.
 - One call of `0x11aa10()` that closed argument `0` took 24 s, a later one 0.1 s. The cause is not known; other games ran at the same time.
 
-**Not covered:** a session on a server and spectating there, more than one kart, contact markers, a wet track, deformation, the save dialog and the keys, the picture itself (the window was minimized), and trainers on screen.
+**Keys and the way back to the track** were checked in the runs of [script-camera-and-panels.md](script-camera-and-panels.md#runtime-check): the control for the instant replay, number pad 1, Escape, Space, and which keys the replay asks for with and without a free camera.
+
+**Not covered:** a session on a server and spectating there, more than one kart, contact markers, a wet track, deformation, the save dialog, what the other keys do, the picture itself (the window was minimized), and trainers on screen.
 
 ## Unknowns
 
