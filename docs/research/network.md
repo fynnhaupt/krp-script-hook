@@ -268,7 +268,7 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 - A client sends its kart once per tick, so about 33 times per second.
 - The server sends every client the other karts, the near ones first. The bandwidth is the smaller of the server's `bandwidth` and the client's own setting. When it does not cover all karts, far ones come only every 2nd, 3rd or 4th tick, and the farthest not at all. Distance is measured from the kart or camera the client watches.
 - The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples (observed), or the two samples are more than 300 ms apart.
-- It shows the kart at the present network time, so the picture doesn't lag. With simulated data up to 170 ms old, a steadily driving kart was 2 to 3 cm off, and one braking at 8 m/s² up to about 10 cm (observed): [numbers](two-clients.md#smoothing).
+- It shows the kart at the present network time, so the picture doesn't lag. But the network times of two games can differ by a tick, more if the delay isn't the same both ways: [slow and lossy connections](connection-quality.md#the-clock-matters-more-than-the-delay). With simulated data up to 170 ms old, a steadily driving kart was 2 to 3 cm off, and one braking at 8 m/s² up to about 10 cm (observed): [numbers](two-clients.md#smoothing).
 - With two games on one PC, the shown pose had no visible delay and was a few centimetres off, more when braking (observed, see [two-drivers.md](two-drivers.md#how-exact-the-shown-pose-is)).
 - Between two samples a remote kart's values are therefore an estimate. Don't use them for exact timing: lap and split times come from the server ([Session messages](#session-messages)).
 
@@ -562,7 +562,7 @@ Not covered: two drivers at once (see [two-drivers.md](two-drivers.md)), polls, 
 
 ## Unknowns
 
-- The fields of a remote kart marked as inferred, and the smoothing over a real network.
+- The fields of a remote kart marked as inferred. The smoothing was checked with a [simulated network](connection-quality.md), not over the internet.
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
 - What the smoothing looks like to a player in motion. The [numbers](two-clients.md#smoothing) are known; only a person can judge the picture.
