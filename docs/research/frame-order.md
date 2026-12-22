@@ -206,6 +206,6 @@ Not covered:
 
 ## Unknowns
 
-- What a server and the other players see when a client blocks for seconds, and when the client is dropped.
+- What the other players see when a client is dropped. For a block of 5 s see [two-drivers.md](two-drivers.md#what-the-other-player-sees).
 - Whether dragging the title bar with the mouse blocks just like the move by keyboard messages. A posted mouse move command ended at once, because no button was held.
 - How long the first load after a restart of the PC takes.

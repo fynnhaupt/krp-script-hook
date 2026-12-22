@@ -27,7 +27,7 @@ Statements are read from the code unless marked. "Observed" means seen in the ru
 | Fast forward | Call `0x1e8a30(world, ms)` | observed |
 | Pause a local session | Engine calls 834 and 835 | observed |
 | Drive through walls and objects | Clear collide bits of the kart, or switch the wall space off (see [Collision bits](#collision-bits)) | observed |
-| Switch kart-to-kart collisions off | Clear collide bits of both karts (see [Collision bits](#collision-bits)) | derived; the mechanism was observed with walls |
+| Switch kart-to-kart collisions off | Clear collide bits of both karts (see [Collision bits](#collision-bits)) | observed; needed in [every player's game](two-drivers.md#switching-collisions-off) |
 
 None of the engine calls below casts a ray; the ground probe looks straight down only. The linked ODE has rays, though, and they work.
 
@@ -360,10 +360,10 @@ Two things touch when the category bits of one meet the collide bits of the othe
 
 - **Through walls and objects:** set the collide bits of the local kart's space to `0xF00` (`0x30f6a0`, or the `int` at `[vehicle + 0x24B38] + 0x7C`). The kart drove through a wall and stayed on the ground, because the wheels use the ground probe (observed). Clearing only `0x2` changed nothing (observed): ground and walls share the outer space.
 - **Through the track's walls only:** switch their space off with `0x30f6c0([world + 0x3348])` (observed).
-- **Through other karts (derived, needs two players):** take `0xC00` from the local kart's space and `0x300` from the other karts'. Both are outermost spaces, so the bits there are enough. Do it again for every kart that joins.
+- **Through other karts (observed with [two drivers](two-drivers.md#switching-collisions-off)):** take `0xC00` from the local kart's space and `0x300` from the other karts'. Both are outermost spaces, so the bits there are enough; only one of the two changes nothing. The other player is still hit, unless his game does the same. Do it again for every kart that joins.
 - Engine call 418 `0x1e6e90` `(world, int off)` is meant for switching collisions between vehicles off. But it only reaches the vehicle pools at world `+0x28` and `+0x30`, not the karts' pools at `+0x18` and `+0x20`, and the game doesn't use it.
 
-While the [hit record](#hit-records) mode isn't `0`, contacts between two other players' karts are dropped; with a mode above `1` also those between such a kart and a wall. In world 1 the mode is `1`, so the other karts do hit walls there (derived).
+While the [hit record](#hit-records) mode isn't `0`, contacts between two other players' karts have no effect (derived), but are still recorded (observed on the server); with a mode above `1` also those between such a kart and a wall. In world 1 the mode is `1`, so the other karts do hit walls there (derived).
 
 ### Materials
 
@@ -511,5 +511,4 @@ Not covered: sessions with more than one player, height field tracks, other vehi
 ## Unknowns
 
 - Whether solid things must be changed in world 2 too when the local server checks something against it. Alone on the track, changes to world 1's solid things worked without it.
-- How switching off kart-to-kart collisions behaves with a second player, and what the other players see.
 - The last float of a `.trp` material.

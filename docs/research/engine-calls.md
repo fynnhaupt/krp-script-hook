@@ -176,7 +176,7 @@ Engine calls 481 and 482 take the pose as four `float` in the order x, z, yaw, y
 - 481 clears motion and controls. It ends a hold by 483, and puts a kart that is in the pit or was taken out by 484 back into the simulation. Fuel, temperatures, damage, and dirt and wear of the tyres stay.
 - 482 first resets fuel, temperatures, damage and the kart's time, and makes the bodywork whole again. The game calls it when the track or setup screen opens (`0x1243d0`, `0x12c880`, `0xda5b0`), with the start pose from the track data (`0x146730`). 481 has no caller in the game module.
 
-Details: [vehicle.md](vehicle.md#place-reset-hold). Online, the server takes the pose the client reports and sends no correction, so all other players see such a jump. Offer it only when the player is alone, see [network.md](network.md#alone-or-online).
+Details: [vehicle.md](vehicle.md#place-reset-hold). Online, the server takes the pose the client reports and sends no correction, so all other players see such a jump ([observed](two-drivers.md#what-the-other-player-sees)). Offer it only when the player is alone, see [network.md](network.md#alone-or-online).
 
 ### Runtime check: placing the kart
 
@@ -727,8 +727,6 @@ Consequences (derived):
 
 ## Unknowns
 
-- Whether the other clients get a chat message that a client sends with 822. It was checked only between one client and the server.
 - What the blocks 404–416 and 423–478 belong to. The game never calls them.
-- Whether a kart placed with 481 in a session with other players causes trouble there. The server's code has no correction, but it was not tried.
 - When a server sends which second value with an ejection (871).
 - Whether the calls marked as read, above all those of the server, the master server and the search in the local network, behave as described.

@@ -455,7 +455,7 @@ Fields of the kart slot that tell them apart:
 | `0x8598` | int | pool 3 handle, for engine calls 529–534 |
 | `0x9EBC` | int | pool 2 handle, for engine calls 524–528 |
 
-For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, damage and wear stay 0**, because the game does not send them. All of this is read, not observed.
+For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, engine damage and wear stay 0**, because the game does not send them. Damaged and lost parts are sent. What was observed: [two-drivers.md](two-drivers.md#fields-of-a-remote-kart).
 
 ## Runtime check (2026-12-22, `release14`)
 
@@ -473,7 +473,7 @@ Observed, besides what the tables mark:
 - On `b_kz1`, one engine call 499 in neutral led through the phases to gear 2 within 0.2 s; automatic shifting then went back to neutral.
 - Fuel choice 2 applied with 488 set the tank from 5.0 to 3.0 litres, pressure choice 0 the tyres from 60 to 40 kPa.
 
-Not covered: remote karts, replays, karts on a server, an electric kart, a kart with a wing or a front brake lever; lost parts; rain and other surfaces; holding 505–507, 510 and 511 for longer than a frame.
+Not covered: remote karts (see [two-drivers.md](two-drivers.md)), replays, karts on a server, an electric kart, a kart with a wing or a front brake lever; lost parts; rain and other surfaces; holding 505–507, 510 and 511 for longer than a frame.
 
 ## Unknowns
 

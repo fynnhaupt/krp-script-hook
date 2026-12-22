@@ -231,7 +231,7 @@ Times are whole milliseconds, speeds m/s. "Observed" means seen in the file or o
 | `LAP` | race number, invalid `0`/`1`, session time at its end, lap time, split 1, split 2, speed | yes |
 | `PENALTY` | race number, index, `TIME` or `POS`, value (s), offence such as `CUTTING` or `JUMPSTART` | `TIME` |
 | `DRIVERSTATUS` | race number; `DNS`, `RET` or `DSQ`. After `DSQ` one more field, the reason, such as `JUMPSTART` or `DIRECTOR` | `DSQ` |
-| `CONTACT` | time, race number 1, race number 2 (`-1`: not a kart), relative speed. Needs contacts on, see below | no |
+| `CONTACT` | time, race number 1, race number 2 (`-1`: not a kart), relative speed. Needs contacts on, see below | yes |
 | `CHALLENGEDATA` | name, kart, short name, GUID, extra, tries and result of a driver | no |
 | `END` | none; the server stops, or [the event changes or restarts](dedicated-server.md#live-feed) | yes |
 | `CLASSIFICATION` | session, state, session time, minutes, laps of the leader, laps of the race, then the karts in order; every 2 s as `DATA`, not in `WAITING` | yes |
@@ -248,7 +248,7 @@ Seen: `2`, `0`, `--` before the first lap; `2`, `52280`, `1`, `--`, `5` for a la
 
 Names of sessions: `WAITING`, `TESTINGDAY`, `PRACTICE n`, `QUALIFY n`, `WARMUP n`, `QUALIFYHEAT a-b`, `SECONDCHANCEHEAT`, `PREFINAL`, `FINAL`. States seen in a race: `GRIDEDITING`, `GRIDEDITINGCOMPLETE`, `PRESTART`, `STARTSEQUENCE`, `INPROGRESS`, `RACEOVER`; `WARMUPLAP`, `ROLLINGSTART` and `COMPLETE` are read. Their numbers are in [sessions.md](sessions.md#session-states).
 
-**Contacts** also need the server's [hit records](physics-worlds.md#hit-records). The game switches them on only at the start of an event, for a feed that has asked for contacts by then (or for the export settings). Later a script must do it: engine call 419 `(2, level)`, which works only while the level is still `0`, and the level into the `int` at `0x41040C`. Without the second step the records are never marked as read, and each is sent again every tick (read). A contact comes about 1 s after the last touch. No `CONTACT` was ever seen: a kart driven into a wall in a test session with level `3` left no hit record (observed), and two karts were not tried.
+**Contacts** also need the server's [hit records](physics-worlds.md#hit-records). The game switches them on only at the start of an event, for a feed that has asked for contacts by then (or for the export settings). Later a script must do it: engine call 419 `(2, level)`, which works only while the level is still `0`, and the level into the `int` at `0x41040C`. Without the second step the records are never marked as read, and each is sent again every tick (read). A contact comes about 1 s after the last touch. Two karts gave a `CONTACT` only when the records were switched on before the second driver joined, see [two-drivers.md](two-drivers.md#contacts-on-the-server) (observed). A kart driven into a wall in a test session with level `3` left no hit record (observed).
 
 `SESSIONSTATUS`, `PENALTY` and `DRIVERSTATUS` come in race events only. If a script turned a test session into a race as in [sessions.md](sessions.md#trying-a-race-alone), the feed gets no new `EVENT`, and its `WEATHER` had zeros, as had the XML file (observed): both use the [server's weather](effects-and-weather.md#where-it-is-kept). For races it is at `0x562FD8`, laid out like the client's at `0x410168`. Filled before the session starts, `WEATHER` was right (observed: `CLEAR`, `20.0`, `33.1`).
 

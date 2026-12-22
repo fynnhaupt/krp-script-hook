@@ -19,7 +19,7 @@ All of this worked while the kart stood on the track (observed):
 | Other bodywork, number plate, intake or dash | [`0x65E60`](#one-part-0x65e60) | 0.1–0.3 s |
 | Other helmet, or the look of another kart | [`0x737F0`, then `0x64380`](#the-whole-look-0x737f0-and-0x64380) | 0.8–1.9 s, the game stands still |
 
-- **Only the look changes.** The physics vehicle, and with it power, weight and gears, stays the one that was loaded. So do the slot's id strings, and what other players see (inferred: nothing in these functions sends anything).
+- **Only the look changes.** The physics vehicle, and with it power, weight and gears, stays the one that was loaded. So do the slot's id strings, and what other players see (observed for a [repainted kart](two-drivers.md#what-the-other-player-sees)).
 - The swapped look survives a drive, the trip to the pit and going out again (observed). The pit shows it too, on the stand.
 - Nothing restores the look by itself. Call the same function with the values from the slot.
 - The local kart has **two sets of models**, one for the outside and one for the cockpit view. Repaint both.
@@ -312,6 +312,6 @@ Not covered: remote karts and karts of a replay, multiplayer, sounds after a swa
 
 - Whether engine, tyres and brakes sound right after a swap to another kart. Only a person can hear it.
 - What the shadow looks like once the groups are full. The pictures showed no difference.
-- Whether the same swaps work on a remote kart, and what the network does to them. The functions take any graphics object; use flag 4 there (inferred).
+- Whether swaps of bodywork, helmet or the whole look work on a remote kart. `0x65E60` with flag 4 changed its [number plate](two-drivers.md#changing-how-another-players-kart-looks) (observed).
 - Whether the cockpit camera and the wheels sit right on a kart whose size differs much from the loaded one: they come from the physics vehicle, not from the look. `t_kz1` on `c_kf1` looked right.
 - A loose file in the game folder overriding a packed one, and a server accepting it, at runtime.

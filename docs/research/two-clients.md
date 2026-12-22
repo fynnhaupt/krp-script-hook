@@ -9,7 +9,7 @@ How the client and server work is in [network.md](network.md). This file covers 
 - **Test over UDP with one PC.** A second game can join the test session of a first one over `127.0.0.1`. Nothing is announced to the master server. See [Repeating the setup](#repeating-the-setup).
 - **Only one driver at a time.** The server refuses a second driver with the same license, and all games on one Steam account have the same license. So the host's own driver has to leave before the second game joins.
 - **What can be checked this way:** joining, refusal, chat, rights, commands, laps timed by a remote server, plugin callbacks after joining, leaving, a silent or stopped server.
-- **What can't:** anything that needs two drivers at once, such as remote karts and collisions. That takes two people who each own the game.
+- **What can't:** anything that needs two drivers at once, such as remote karts and collisions. That takes two people who each own the game. What was seen with two drivers is in [two-drivers.md](two-drivers.md).
 - **Stay harmless for others.** The server trusts most of what a client says about its own kart. See [Who decides what](#who-decides-what).
 
 ## Why nothing leaves the PC
@@ -117,7 +117,7 @@ The server uses these values as they come. For the kart and its setup it only ch
 | What it watches | with the kart in `0x28`, set by call 837; the server sends the karts near that point first |
 | Whether the player is away | `0x3A` |
 
-**Collisions (derived).** No packet carries a collision. Each client moves bodies for the other karts to where the network data puts them, and works out only what a contact does to its own kart. The server has bodies of its own for its contact log, and sends no result back. Two players can therefore see the same contact differently.
+**Collisions (derived).** No packet carries a collision. Each client moves bodies for the other karts to where the network data puts them, and works out only what a contact does to its own kart. The server has bodies of its own for its contact log, and sends no result back. Two players can therefore see the same contact differently. With two games on one PC they agreed, see [two-drivers.md](two-drivers.md#contact-between-two-karts).
 
 ### The server decides
 
@@ -203,13 +203,8 @@ Observed, callbacks in the guest when a second driver is in the entry list. The 
 - **`RaceClassification`** had two entries. The driver who left stays listed with his best lap. The guest had no lap yet, and his gap (`+0x18`) was minus the leader's best time. `+0x24` was `1` in the pit and `0` on track.
 - **`RaceTrackPosition`** had only the kart on track.
 
-Not covered: two drivers connected at once, polls, a ban, ping limits. A password and private chat from the server were checked with a [dedicated server](dedicated-server.md#joining-it).
+Not covered: two drivers connected at once (see [two-drivers.md](two-drivers.md)), polls, a ban, ping limits. A password and private chat from the server were checked with a [dedicated server](dedicated-server.md#joining-it).
 
 ## Unknowns
 
-These need two people who each own the game, on a server of their own:
-
-- Remote karts: their slots, the smoothing, and what `RaceTrackPosition` and `RaceVehicleData` hold with several karts on track.
-- The player list with someone in it, and `RaceRemoveEntry`.
-- Chat between two clients, also private.
-- How a collision between two karts looks and feels on both sides.
+What needed two drivers was checked in [two-drivers.md](two-drivers.md); its [unknowns](two-drivers.md#unknowns) list what is left.

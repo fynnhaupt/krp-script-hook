@@ -207,7 +207,9 @@ Several test sessions on the test track, alone, with the player in a `c_kf1`, ru
 | Screenshots | kart and driver visible, turning with the simulation; gone after `0x73570`, back after `0x735e0` |
 | Leaving with the kart in a slot, `0x0194` = `0`, then `1` | no crash with either; with `1` the trace showed 480 for the kart, after `EventDeinit` |
 
-Not covered: playing online and damage to a spawned kart.
+Other players [neither see nor touch](two-drivers.md#what-the-other-player-sees) a spawned kart (observed).
+
+Not covered: damage to a spawned kart.
 
 ## Runtime check of many karts and slots (2026-12-22, `release14`)
 
@@ -225,5 +227,4 @@ Not covered: karts of a class other than `c_kf1`, and a computer with nothing el
 
 ## Unknowns
 
-- What happens online: other players do not get the kart, since only the player's own is sent (inferred).
 - Only a person can check: how the spawned kart sounds, and how its slipstream feels.

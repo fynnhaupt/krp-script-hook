@@ -11,7 +11,7 @@ What a kart setup is, how to read and change it from a script, what each value m
 | Task | How |
 | ---- | --- |
 | Read the local kart's setup | Engine call 489 with the vehicle handle (`0x66D148`) and a 204-byte buffer (observed). Or read it from the kart slot at `+0x9BF8`, which needs no call (observed) |
-| Read another player's setup | Kart slot `+0x9BF8`, filled from the network (read only, not checked) |
+| Read another player's setup | Kart slot `+0x9BF8`, filled from the network once the other game has sent it with 860 ([observed](two-drivers.md#what-the-other-player-sees)) |
 | Learn what a kart offers: names, limits, steps | Engine call 490, 7,520 bytes: the [kart description](#kart-description) |
 | The same for a kart nobody drives | Create it from its files with engine call 524, read it with 527, destroy it with 528 (observed) |
 | Change the setup | Read it (489), change indexes, write it with engine call 487 (observed). Some values act at once, others when the kart is next placed: [When a value takes effect](#when-a-value-takes-effect) |
@@ -412,7 +412,7 @@ Runtime check (2026-12-22, `release14`), offline testing on the test track, with
 | `0x5678F8` set to `1`, then the garage opened with the KF1 | The general page has a section "Wings" with "Rear: 0". The fuel row reads "9 L" |
 | Garage | opens; a poked fuel index reaches the preview vehicle and not the driven one; "Done" calls 487, writes `made.stt` and `testing=*made`; `RunInit` then carries `*made`, and the kart leaves with the new fuel |
 
-Not covered: online play (remote setups, sharing, server rules), 515, saving through the garage's buttons, tracks with layouts, writing the working values other than `0x24690`, and how any of it looks on the screen.
+Not covered: online play (sharing, server rules), 515, saving through the garage's buttons, tracks with layouts, writing the working values other than `0x24690`, and how any of it looks on the screen.
 
 ## Unknowns
 

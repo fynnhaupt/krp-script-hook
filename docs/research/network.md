@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md), a dedicated server in [dedicated-server.md](dedicated-server.md). Nothing was tried with two drivers at once.
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Two games over UDP were checked in [two-clients.md](two-clients.md). Two drivers at once were checked in [two-drivers.md](two-drivers.md). A dedicated server was checked in [dedicated-server.md](dedicated-server.md).
 
 How Kart Racing Pro runs a session. Every session has a game **server** and a game **client**, also a test session with nobody else in it.
 
@@ -232,7 +232,7 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 - worked out from them: speed `0x70`;
 - the player's own physics world 1, where a body stands for the kart: the wheels' contact with the ground (`0xF4`, `0xF8`, `0xFC`, `0x104`–`0x118` and `0x174`–`0x17C`, + 188 · wheel). Orientation, position and velocity are replaced with that body's.
 
-**All other fields are `0`**, such as fuel and temperatures.
+**All other fields are `0`**, such as fuel and temperatures (observed, see [two-drivers.md](two-drivers.md#fields-of-a-remote-kart)).
 
 ### What is sent about a kart
 
@@ -268,6 +268,7 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 - A client sends its kart once per tick, so about 33 times per second.
 - The server sends every client the other karts, the near ones first. The bandwidth is the smaller of the server's `bandwidth` and the client's own setting. When it does not cover all karts, far ones come only every 2nd, 3rd or 4th tick, and the farthest not at all. Distance is measured from the kart or camera the client watches.
 - The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples, or the two samples are more than 300 ms apart.
+- With two games on one PC, the shown pose had no visible delay and was a few centimetres off, more when braking (observed, see [two-drivers.md](two-drivers.md#how-exact-the-shown-pose-is)).
 - Between two samples a remote kart's values are therefore an estimate. Don't use them for exact timing: lap and split times come from the server ([Session messages](#session-messages)).
 
 ## Client calls
@@ -333,7 +334,7 @@ The server decides everything about the session: state, laps, splits, penalties 
 | 9 | 5 | 452 | session | `RaceSession` |
 | 9 | 6 | 28 | session state | `RaceSessionState` |
 | 9 | 7 | 44 | status change or penalty | `RaceCommunication` |
-| 9 | 8 | | entry removed | `RaceRemoveEntry` |
+| 9 | 8 | | entry removed; only for a driver who is gone and has [no lap stored](two-drivers.md#when-the-other-driver-leaves) | `RaceRemoveEntry` |
 | 9 | 9 | 12 | an entry joins the running session: session, heat, race number | none |
 | 9 | 10 | 608 | grid order | |
 | 10 | | 604 | grid and pit places (inferred) | |
@@ -465,7 +466,7 @@ A datagram has up to 1,400 bytes and is encrypted. A script should not read or b
 - Closing the game window of a joined client sends no leave packet, so the server keeps the driver for those 100 s (observed). `0x2fe460` leaves properly: it sends the packet and closes the socket. Engine call 836 (`0x300090`) does this too, then raises event 44 and clears the client.
 - A `max_ping` limit is checked every 20 s. After three warnings the client is banned.
 
-**Packet log.** Setting `0x663B10` to `1` makes the engine record packets, except the kart data `0x28` and `0x29`. `0x663B14` is the number of records and `0x663B20` points to them. A record has 188 bytes: `+0x0` client (`0`), server (`1`), reliable delivery (`2`) or live feed (`5`), `+0x4` received (`0`) or sent (`1`), `+0x8` packet id, `+0xC` name, `+0x70` size, `+0x74` address of the other end (19 bytes: type `1` for IPv6 or `0` for IPv4, the address, then the port, high byte first; observed). The names from `0x16` to `0x1C` are off by two: they are an older list. The game never clears the log, so it grows as long as it is on. `[debug] netcode` in `global.ini` turns it on and draws a display of the traffic.
+**Packet log.** Setting `0x663B10` to `1` makes the engine record packets, except the kart data `0x28` and `0x29`. `0x663B14` is the number of records and `0x663B20` points to them. A record has 188 bytes: `+0x0` client (`0`), server (`1`), reliable delivery (`2`) or live feed (`5`), `+0x4` received (`0`) or sent (`1`), `+0x8` packet id, `+0xC` name, `+0x70` size, `+0x74` address of the other end (19 bytes: type `1` for IPv6 or `0` for IPv4, the address, then the port, high byte first; observed). The names from `0x16` to `0x1C` are off by two: they are an older list. The game never clears the log, so it grows as long as it is on. `[debug] netcode` in `global.ini` turns it on and draws a display of the traffic. With another client in the session, the log [crashed the game](two-drivers.md#traps) (observed).
 
 ## Event settings
 
@@ -531,11 +532,11 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two drivers at once, polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two drivers at once (see [two-drivers.md](two-drivers.md)), polls, the other admin commands. Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Unknowns
 
-- How remote karts look at runtime: their slots, the smoothing, and the inferred fields. This needs a second Steam account that owns the game: the server refuses a license that is already connected (event 8, code 2; observed). See [two-clients.md](two-clients.md#one-license-one-driver).
+- The fields of a remote kart marked as inferred, and the smoothing over a real network.
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
 - What the smoothing looks like to a player, and how a script's own drawing at a remote kart's position fits it. Only a person can judge that.
