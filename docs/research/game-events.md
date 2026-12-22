@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (Hex-Rays). What the runtime check in [network.md](network.md#runtime-check) saw is marked "observed".
+- Source: static analysis in IDA Pro (Hex-Rays). What the runtime checks in [network.md](network.md#runtime-check) saw is marked "observed".
 
 How the engine drives the game module: the game events (`0x3beb0`, see [game-state.md](game-state.md)), where they come from, and the game module's screens, which issue most plugin callbacks.
 
@@ -57,7 +57,7 @@ Meanings are read from what the handler does and from the strings it uses. Those
 | 26 | `0x8e2b0` | Client: the server has sent everything needed for loading |
 | 27, 28, 36 | `0x8e3c0`, `0x8e410`, `0x8e460` | Client: a client connects (27), has finished loading (28), changes from spectator to driver (36). 27 and 36 load the kart's files |
 | 29–33, 37, 38 | `0x8e2d0` … `0x8e540` | Client: messages shown to the player: chat (29, see [engine-calls.md](engine-calls.md#chat)), polls, shared setups, disconnects, ejections, bans, ping warnings (`CC_…` strings) |
-| 34 | `0x8f2d0` | Client: the server's answer to the player's own entry; the handler runs only for `0`, accepted. Creates the kart in physics world 1 (engine call 479) and one vehicle in world 3, and sends `EventInit` and `RaceAddEntry` |
+| 34 | `0x8f2d0` | Client: the server's answer when the player, a spectator, wants to drive; the handler runs only for `0`, accepted. Creates the kart in physics world 1 (engine call 479) and one vehicle in world 3, and sends `EventInit` and `RaceAddEntry` |
 | 35 | `0x91370` | Client: the player's change from spectator to driver is done; clears `0x67AD0C` |
 | 39 | `0x84230` | Client: the server starts another event; back to the kart selection (`home/bike_choose`) |
 | 40 | `0x91390` | Client: a kart's static data (its setup part) changed |
@@ -99,8 +99,8 @@ Four callbacks are sent when a session is set up, from these functions:
 
 | Function | When | `EventInit` | `RaceEvent` | `TrackCenterline` | `RaceAddEntry` |
 | -------- | ---- | ----------- | ----------- | ----------------- | -------------- |
-| `0x87260` | the `connection` screen while the client loads (engine call 828 gives `3`); it also works off the events queued in that time, see [network.md](network.md#client-events) | yes | yes | yes | yes |
-| `0x8f2d0` | game event 34: the player's own entry was accepted | yes | | | yes |
+| `0x87260` | the `connection` screen while the client loads (engine call 828 gives `3`); it creates the player's own kart, and works off the events queued in that time, see [network.md](network.md#client-events) | yes | yes | yes | yes |
+| `0x8f2d0` | game event 34: the player changes from spectator to driver | yes | | | yes |
 | `0x7fc00`, `0x820d0` | game events 27 and 36: another client connects, or changes from spectator to driver | | | | yes |
 | `0xef5a0` | entering the `replay` screen (`0xf6d40`) | | yes | yes | yes |
 

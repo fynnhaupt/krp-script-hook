@@ -2,7 +2,7 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and one runtime check in a local test session ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Nothing was tried with a second player or a dedicated server.
+- Source: static analysis of an IDA Pro export (Hex-Rays pseudocode and disassembly), and two runtime checks in local test sessions ([Runtime check](#runtime-check)). Everything without a mark was read from the code. "Inferred" and "observed" are marked. Nothing was tried with a second player or a dedicated server.
 
 How Kart Racing Pro runs a session. Every session has a game **server** and a game **client**, also a test session with nobody else in it.
 
@@ -16,6 +16,8 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 | Read where the other karts are and what they do | the state struct in each kart slot | [Karts of other players](#karts-of-other-players) |
 | Read a player's ping | engine call 856 | [Client calls](#client-calls) |
 | Send or receive chat | engine calls 822 and 841, game event 29 | [Chat and commands](#chat-and-commands) |
+| Know what the event forbids | cockpit only `0x67BA34`, no aids `0x67BA38`, no tucking `0x67BA48` | [Event settings](#event-settings) |
+| Pause the session, only when alone | engine call 834 | [Client calls](#client-calls) |
 | React to joins, leaves, polls, session changes | game events 24–44 | [Client events](#client-events) |
 
 **Fair play.** The server takes the kart's pose from the player's own game and does not correct it. So a hook has to take care of fairness itself: it should offer overrides of controls, physics and pose only while the player is [alone](#alone-or-online).
@@ -28,7 +30,7 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 
 | Address | Type | Content | In a test session (observed) |
 | ------- | ---- | ------- | ---------------------------- |
-| `0x9954A4` | `int` | server state: `0` none, `1` starting or stopping, `2` registering, `3` running | `3` |
+| `0x9954A4` | `int` | server state: `0` none or stopped, `1` starting, or the start failed, `3` running. `2` is compared with, but never set | `3` |
 | `0x9A22A0` | `int` | maximum clients, at most 50 | `1` |
 | `0x9A14D0` | `int` | the server announces itself to the master server | `0` |
 | `0xE06E40` | `int` | address family of the server the client uses | `21` |
@@ -47,7 +49,7 @@ Session modes, as the `connection` screen (`0xc5700`) uses them:
 
 ## Network tick
 
-The engine's frame calls `0x2fb2b0(ms)`, which runs the lobby (`0x2fdbc0`), the server (`0x30c700`) and the client (`0x302450`). Nothing runs while the pause flag `0x663BDC` is set.
+The engine's frame calls `0x2fb2b0(ms)`, which runs the master server connection (`0x2fc6e0`), the server list (`0x2fdbc0`), the server (`0x30c700`) and the client (`0x302450`). Nothing runs while the pause flag `0x663BDC` is set (observed: the tick stands still and the kart does not move).
 
 - The client and the server work in ticks of 30 ms, about 33 per second (observed: 33 to 34).
 - `0xE07010` counts the client's ticks. `0xE0700C` is the network time in ms, `0xE07008` the client's clock.
@@ -71,7 +73,7 @@ Engine call ids by part. This replaces the split by strings in [engine-calls.md]
 | 6 | loading | 3 |
 | 7 | in the session | 4 |
 
-State 4 maps to `2` in call 828, but no code was found that sets it. A connection attempt gives up after 5 s without an answer.
+State 4 maps to `2` in call 828, but no code was found that sets it. A connection attempt over UDP gives up after 5 s without an answer.
 
 ### Why a connection ends
 
@@ -115,19 +117,21 @@ The client's callback `0x16f970` turns a callback index into a game event. `a` a
 | 31 | 11 | poll id | `1` started, `0` ended | poll |
 | 32 | 12 | reason | detail | a poll was refused: `1` another one runs, `2` wait, `3` polls are off, `4` not allowed for (`1`) spectators or (`2`) during races |
 | 33 | 3 | client id, `-1` for the server | reason | a client left, or the server went away |
-| 34 | 4 | `0` accepted, else a code from the table above | | answer to the player's own entry; with `0` the game creates the kart |
-| 35 | 5 | | | the player's change from spectator to driver is done: clears `0x67AD0C` |
+| 34 | 4 | `0` accepted, else a code from the table above | | answer to the player's wish to change from spectator to driver (852). With `0` the game creates the kart |
+| 35 | 5 | | | the server has checked the new driver's files, the change is done: clears `0x67AD0C` |
 | 36 | 6 | client id | | another client changed from spectator to driver: loads the kart and sends `RaceAddEntry` |
 | 37 | 7 | | | warning: ping above the server's limit |
 | 38 | 8 | reason | | the player was ejected or banned |
 | 39 | 13 | | | the server starts another event: leave the session, back to `home/bike_choose` |
 | 40 | 14 | entity id | | a kart's static data (its setup part) changed; read it with call 858 |
 | 41 | 15 | layer, and sublayer shifted left by 8 | block | a block of the track surface changed |
-| 42 | 16 | | | request for a data check; the game module has no case for it |
+| 42 | 16 | | | request for a data check; the game module has no case for it. The server sends it only to clients marked by call 782, which nothing calls |
 | 43 | 17 | | | session data; read it with call 853 ([Session messages](#session-messages)) |
 | 44 | 18 | | | leave the session |
 
-Indices 20 and 21 also step physics world 1. While the game loads, events 27–33, 36, 37, 40, 41 and 43 are queued: `0x410184` is `1` then, and `0x87260` works the queue off from the `connection` screen. A hook sees such an event before the game module acts on it.
+Indices 20 and 21 also step physics world 1. While the game loads, `0x410184` is `1` and events 27–31, 33, 36, 37, 40, 41 and most kinds of 43 are queued. `0x87260` works the queue off from the `connection` screen, so a hook sees such an event before the game module acts on it. Event 38 is dropped in that time.
+
+A player who joins as a driver gets no event 34: `0x87260` creates his kart.
 
 Reasons in events 33 and 38:
 
@@ -205,9 +209,9 @@ Every kart, local or remote, has a kart slot (`0x6F8540 + i * 0x9ED8`, see [game
 | `0x0000` | `int` | in use |
 | `0x0004` | `int` | engine vehicle, for the local kart only |
 | `0x000C` | `int` | race number |
-| `0x0010` | `char[32]` | number font (inferred) |
+| `0x0010` | `char[32]` | name on the suit (`suit_name` in the profile) |
 | `0x0030`, `0x0050`, `0x0070` | `char[32]` each | kart, bodywork, paint |
-| `0x0090` | `int` | from the login data, not known |
+| `0x0090` | `int` | background of the number plate (`plate_background` in the profile) |
 | `0x0094` … `0x0174` | `char[32]` each | intake, intake paint, helmet, helmet paint, suit paint, suit font, dash, dash paint |
 | `0x858C` | `int` | `1` for a remote kart (observed: `0` for the local one) |
 | `0x8590` | `int` | the kart's client is connected |
@@ -218,7 +222,13 @@ Every kart, local or remote, has a kart slot (`0x6F8540 + i * 0x9ED8`, see [game
 | `0x85B8` | `int` | the state above is valid; part of it, at `0x14` |
 | `0x9BF8` | | the kart's static data (setup part) |
 
-So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md#kart-slots) lists are fields `0x18`, `0x58`, … of the struct at `0x85A4`. For the local kart the engine fills the struct (call 512). For a remote kart `0x27910` fills it from the network, and **only the fields below are set. All others are `0`**, such as fuel and temperatures.
+So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md#kart-slots) lists are fields `0x18`, `0x58`, … of the struct at `0x85A4`. For the local kart the engine fills the struct (call 512). For a remote kart `0x27910` fills it from three sources:
+
+- the network: the fields [below](#what-is-sent-about-a-kart);
+- worked out from them: speed `0x70`;
+- the player's own physics world 1, where a body stands for the kart: the wheels' contact with the ground (`0xF4`, `0xF8`, `0xFC`, `0x104`–`0x118` and `0x174`–`0x17C`, + 188 · wheel). Orientation, position and velocity are replaced with that body's.
+
+**All other fields are `0`**, such as fuel and temperatures.
 
 ### What is sent about a kart
 
@@ -232,26 +242,28 @@ So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md
 | `0x64`–`0x6C` | velocity | up to 78 m/s, 0.0012 |
 | `0x74`–`0x7C` | angular velocity | −10 … 10, 0.001 |
 | `0x8C`, `0x90`, `0x94`, `0x98` | throttle, brake, front brake, clutch | 0 … 1, 0.01 |
-| `0x9C` | not known | −1 … 1, 0.01 |
-| `0xA0`, `0xAC` | not known | 0 … 1, 0.01 |
+| `0x9C` | shift lever | −1 … 1, 0.01 |
+| `0xA0` | throttle that makes torque, after limiter and idle | 0 … 1, 0.01 |
+| `0xAC` | how far the rev limiter cuts in | 0 … 1, 0.01 |
 | `0xA4` | engine speed in revolutions per second | 0 … 380, 0.75 |
-| `0xA8` | flag, not known | |
+| `0xA8` | flag: the engine does not run | |
 | `0xB8` | gear | 0 … 6 |
-| `0xBC` | not known | 0 … 3 |
-| `0xE4` + 4 · wheel | four values, inferred: wheel travel in m | −0.1 … 0.02, 0.001 |
-| `0x168`, `0x16C`, `0x170` + 188 · wheel | three values per wheel, not known | ±10 by 0.1, ±10 by 0.1, 0 … 2 by 0.01 |
-| `0x184`, `0x180` + 188 · wheel, wheels 0 and 1 | rotation angle and rate (inferred) | 0.1°; −100 … 360, 1 |
-| `0x480`, `0x47C` | the same for the rear axle (inferred) | as above |
-| `0x12DC`, `0x1364`–`0x1398`, `0x13B4` | inferred: the driver's animation | |
+| `0xBC` | last shift: `1` up, `2` down, `3` failed | 0 … 3 |
+| `0xE4` + 4 · wheel | flex of the chassis at each corner, an angle (inferred) | −0.1 … 0.02, 0.001 |
+| `0x168`, `0x16C` + 188 · wheel | slip of the tyre in two directions, relative to a constant of the tyre (inferred) | ±10, 0.1 |
+| `0x170` + 188 · wheel | load on the wheel, relative to a quarter of the kart's weight | 0 … 2, 0.01 |
+| `0x184`, `0x180` + 188 · wheel, wheels 0 and 1 | rotation angle in degrees, and rate | 0.1°; −100 … 360, 1 |
+| `0x480`, `0x47C` | the same for the rear axle | as above |
+| `0x12DC` | position of a movable wing | |
+| `0x1364`, `0x1368` | tucked, and how far | |
+| `0x136C`–`0x1398`, `0x13B4` | hands of the driver: shifting, gestures (inferred) | |
 | `0x4F4` + 244 · part, up to 15 parts | inferred: loose parts, with position at `+0x18`, `+0x28`, `+0x38` and orientation at `+0xC` | 1 mm, 0.1° |
-
-The wheels' contact with the ground is not sent. The receiving game works it out from its own track.
 
 ### How fresh the values are
 
 - A client sends its kart once per tick, so about 33 times per second.
-- The server sends every client the other karts, the near ones first. When its `bandwidth` setting does not cover all karts, far ones come less often. Distance is measured from the kart or camera the client watches.
-- The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples.
+- The server sends every client the other karts, the near ones first. The bandwidth is the smaller of the server's `bandwidth` and the client's own setting. When it does not cover all karts, far ones come only every 2nd, 3rd or 4th tick, and the farthest not at all. Distance is measured from the kart or camera the client watches.
+- The client keeps up to 8 samples per kart, interpolates between them, and extrapolates past the newest. It stops showing a kart when the network time is more than 800 ms away from the samples, or the two samples are more than 300 ms apart.
 - Between two samples a remote kart's values are therefore an estimate. Don't use them for exact timing: lap and split times come from the server ([Session messages](#session-messages)).
 
 ## Client calls
@@ -263,29 +275,31 @@ Arguments follow the id. All return `0` on success unless noted.
 | 822 | `0x2ffb50` | `(text, client id)` | sends chat, to everyone with `-1` |
 | 823 | `0x2fe4c0` | | connects a client and registers its callback |
 | 828 | `0x3004d0` | `(out state, out reason, out part, out code)` | state of the client. `part` counts only for reason 7. All four pointers are needed |
-| 829 | `0x2fee00` | | copies the event's settings, see [Event settings](#event-settings) |
+| 829 | `0x2fee00` | | copies the client's part of the event's settings (336 bytes), see [Event settings](#event-settings) |
 | 830 | `0x300560` | `(out id)` | the player's client id |
 | 831 | `0x300570` | `(out level)` | the player's privilege level |
-| 834, 835 | `0x300ac0`, `0x300af0` | `(pause)`; none | sets and reads the pause, only when alone |
+| 834, 835 | `0x300ac0`, `0x300af0` | `(pause)`; none | sets and reads the pause, only when alone (observed) |
 | 837 | `0x2fe0b0` | `(entity id, position, direction, away)` | tells the server what the player watches, and whether he is away: no input for 300 s |
 | 838 | `0x2ffcd0` | `(client id, ban)` | admin: remove a client |
-| 839 | `0x2ffd70` | `(command, data, size)` | admin: command, raises server event 17 |
+| 839 | `0x2ffd70` | `(command, data, size)` | admin: command, raises server event 17 (observed with `4`) |
 | 841 | in the case (`0x1927cb`) | `(message, out client id, out private, out text)` | reads a chat message. `-1` is the server |
 | 842 | in the case (`0x19294d`) | | reads data from another client |
 | 843 | `0x300460` | `(client id, out data)` | a client's login data |
 | 853 | `0x2fedc0` | `(out kind, out sub, out data)` | reads a session message |
-| 855 | `0x2fee50` | | whether polls and chat are off |
+| 852 | `0x300930` | | asks to change from spectator to driver; the answer is event 34 |
+| 855 | `0x2fee50` | `(out polls off, out chat off)` | both are `1` in a test session (observed) |
 | 856 | `0x300010` | `(client id, out ping, out away)` | ping in ms; `-1` is the player |
 | 857 | `0x300200` | `(entity id, out active, out valid, out, out state, out float[3], out float[3])` | a remote kart's current state, unpacked from the network format. The slots are easier to use |
 | 858 | `0x300320` | | a kart's static data |
 | 859 | `0x2fe130` | `(entity id, active, 0, state)` | hands the player's own kart to the network, once per tick |
-| 862 | `0x300b10` | `(kind, …)` | starts a poll: `1` ban, `2` kick, `10` command |
+| 862 | `0x300b10` | `(kind, client id or command, percent, data, size)` | starts a poll: `1` ban, `2` kick, `10` command. `percent` is the share of yes votes it needs |
 | 863 | `0x300c00` | `(answer)` | votes: `1` no, `2` yes |
-| 864, 865, 866 | `0x300cb0`, `0x300ce0`, `0x300d00` | | votes so far, the running poll, its content |
+| 864 | `0x300cb0` | `(out may vote, out vote)` | the player's own vote as for 863, `0` for none. Returns `1` without a poll (observed) |
+| 865, 866 | `0x300ce0`, `0x300d00` | | the running poll, its content |
 
 Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts it with new settings, 793 reads a kart's state, 791 sends a session message to one client and 790 to all, 811 makes the server [announce itself](#master-server).
 
-The login data (843) is 464 bytes: name at `0`, then 32 bytes each for kart (`32`), bodywork (`64`) and paint (`96`); further looks from `132` to `387` in the order of the kart slot; race number at `388`; entity id at `424`; license id at `428` (9 bytes); rating values at `448` and `452`; spectator at `456`; name colour at `460`. The license id identifies a person: a script should not store or pass it on.
+The login data (843) is 464 bytes: name at `0`, then 32 bytes each for kart (`32`), bodywork (`64`) and paint (`96`); further looks from `132` to `387` in the order of the kart slot; race number at `388`; entity id at `424`; rating values at `448` and `452`; spectator at `456`; name colour at `460`. The license ids at `428` (18 bytes) are cleared by the server before it passes the data on, so other players' ids are not in it.
 
 ## Session messages
 
@@ -300,14 +314,15 @@ The server decides everything about the session: state, laps, splits, penalties 
 | 6, 7 | | | an entry's laps, and its penalties | |
 | 8 | | 100 | weather | |
 | 9 | 1 | 40 | lap | `RaceLap`, `RunLap` |
-| 9 | 2 | 16 | not known | |
+| 9 | 2 | 16 | a kart starts its timed run: race number, session, heat, session time in s (`float`) (observed) | none |
 | 9 | 3 | 24 | split | `RaceSplit`, `RunSplit` |
 | 9 | 4 | 20 | speed trap | `RaceSpeed` |
 | 9 | 5 | 452 | session | `RaceSession` |
 | 9 | 6 | 28 | session state | `RaceSessionState` |
 | 9 | 7 | 44 | status change or penalty | `RaceCommunication` |
 | 9 | 8 | | entry removed | `RaceRemoveEntry` |
-| 9 | 9, 10 | 12, 608 | not known; grid order | |
+| 9 | 9 | 12 | an entry joins the running session: session, heat, race number | none |
+| 9 | 10 | 608 | grid order | |
 | 10 | | 604 | grid and pit places (inferred) | |
 | 11 | | 8 | race number of an entry that now drives, and a value | |
 | 12, 13, 14 | | 48, 404, 12 | track data for the timing (inferred) | |
@@ -317,7 +332,7 @@ The server decides everything about the session: state, laps, splits, penalties 
 | 18, 19 | | | transfer of a challenge result starts, ends (inferred) | |
 | 20 | | 40 | one difference in the game data | |
 
-The server's timing gets, once per tick, the ground contact points of the four wheels, the kart's direction and its speed, all from the state the client sent (game event 7, `0x1316d0`). Lap times and cuts follow from these.
+The server's timing gets, once per tick, the positions of the four wheels, the kart's direction and its horizontal speed, all from the state the client sent (game event 7, `0x1316d0`). Lap times and cuts follow from these.
 
 ## Chat and commands
 
@@ -338,7 +353,7 @@ What the player types goes to `0x7dbf0` (see [engine-calls.md](engine-calls.md#c
 
 `<player>` is a name or `#` and a race number. Privilege levels: `0` none, `1` commands, `2` full admin. The admin password in place of the server's password gives level 2.
 
-A poll lasts 15 s, and the next one can start after 60 s. Bans last until the server stops.
+A poll lasts 15 s, and the next one can start 60 s after the last one started. Yes votes needed: 50 % for a session start and the track reset, 60 % for the others. Bans last until the server stops.
 
 ## Dedicated server
 
@@ -376,13 +391,13 @@ Console commands (game event 47): the chat commands above except `!yes` and `!no
 
 ### Live feed and remote admin
 
-A tool outside the game can follow a server through `[live]`. It is text over UDP, on port 54420 by default (the server's port + 10):
+A tool outside the game can follow a server through `[live]`. It is text over UDP, on port 54420 by default, also when `-dedicated` names another server port:
 
 - The tool sends `CONNECT` with the password and gets `OK`, `WRONGPASSWORD` or `FULL`: only one tool at a time. Then `START` with two numbers (track positions, contacts), and `KEEPALIVE` at least once a minute.
 - The server sends `MSG` packets with a number, which the tool has to confirm with `ACK`, and `DATA` packets without one.
-- Messages: `EVENT`, `ENTRY`, `ENTRYREMOVE`, `SESSION`, `SESSIONENTRY`, `SESSIONSTATUS`, `WEATHER`, `LAP`, `SPLIT`, `SPEED`, `BESTLAP`, `LASTLAP`, `PENALTY`, `DRIVERSTATUS`, `CONTACT`, `TRACKDATA`, `TRACKSEGMENT`, `CHALLENGEDATA`. Data: `CLASSIFICATION` every 2 s, `TRACKPOSITION` (race number, x, y, z) every second.
+- Messages: `EVENT`, `ENTRY`, `ENTRYREMOVE`, `SESSION`, `SESSIONENTRY`, `SESSIONSTATUS`, `WEATHER`, `LAP`, `SPLIT`, `SPEED`, `BESTLAP`, `LASTLAP`, `PENALTY`, `DRIVERSTATUS`, `CONTACT`, `TRACKDATA`, `TRACKSEGMENT`, `CHALLENGEDATA`, `END`. Data: `CLASSIFICATION` every 2 s, `TRACKPOSITION` (race number, x, y, z) every second.
 
-`[remote_admin]` works the same way on port 54430 (server port + 20): `CONNECT`, `CMD` with a number and `MSG` with a console line or `QUIT`, `KEEPALIVE`, and `DISCONNECT`.
+`[remote_admin]` works the same way on port 54430 by default: `CONNECT`, `KEEPALIVE`, and `CMD` with a number and one of `MSG` with a console line, `QUIT` or `DISCONNECT`.
 
 ## Master server
 
@@ -397,7 +412,7 @@ A tool outside the game can follow a server through `[live]`. It is text over UD
 | ---- | ------- |
 | 54410 | server, unless `-dedicated` names another. A test session's server opens it too |
 | 54420, 54430 | live feed and remote admin of a dedicated server |
-| given by `-clientport` | client (inferred); otherwise Windows picks one |
+| 54410, or the one given by `-clientport` | client, only when it connects over UDP |
 
 If the port is taken, a test session runs all the same (observed), since its client does not use it.
 
@@ -418,7 +433,7 @@ A datagram has up to 1,400 bytes and is encrypted. A script should not read or b
 | `0x02`, `0x03` | challenge | `0x22` | answer to `0x08` |
 | `0x04`, `0x05` | login, answer | `0x23`, `0x24` | clock, every 2 s |
 | `0x06`, `0x07` | the same between two servers | `0x25`, `0x26` | ping, every 2 s |
-| `0x08`–`0x0A` | ready, new client, end of the download | `0x27` | ping warning |
+| `0x08`, `0x09`, `0x0A` | login data again after an event change, ready for the download, end of the download | `0x27` | ping warning |
 | `0x0B`, `0x0C` | lists of data to match, and of tracks and categories for admins | `0x28` | client's kart, view and camera, every 30 ms |
 | `0x0D`, `0x11`, `0x1C` | client's checksums, and its entering | `0x29` | server's karts, every 30 ms |
 | `0x0E` | new privilege level | `0x2A`, `0x2B` | blocks of the track surface |
@@ -431,15 +446,15 @@ A datagram has up to 1,400 bytes and is encrypted. A script should not read or b
 | `0x1D`, `0x1E` | chat to and from the server | `0x3A`, `0x3B` | away flag |
 | `0x1F`, `0x20` | data for a client | `0x3001`, `0x3002` | reliable delivery, confirmation |
 
-- Everything but clock, ping and kart data goes through the reliable delivery, which sends again after 800 ms.
+- Kart data, clock, ping, `0x00`–`0x07`, `0x15`, `0x2C` and `0x2E` are sent once. Everything else goes through the reliable delivery, which sends again after 800 ms.
 - A client that is silent for 100 s is dropped, or 300 s while it loads.
 - A `max_ping` limit is checked every 20 s. After three warnings the client is banned.
 
-**Packet log.** Setting `0x663B10` to `1` makes the engine record packets, except the kart data `0x28` and `0x29`. `0x663B14` is the number of records and `0x663B20` points to them. A record has 188 bytes: `+0x0` client (`0`), server (`1`) or reliable delivery (`2`), `+0x4` received (`0`) or sent (`1`), `+0x8` packet id, `+0xC` name, `+0x70` size. The names from `0x16` to `0x1C` are off by two: they are an older list. `[debug] netcode` in `global.ini` shows a display of the traffic (inferred).
+**Packet log.** Setting `0x663B10` to `1` makes the engine record packets, except the kart data `0x28` and `0x29`. `0x663B14` is the number of records and `0x663B20` points to them. A record has 188 bytes: `+0x0` client (`0`), server (`1`), reliable delivery (`2`) or live feed (`5`), `+0x4` received (`0`) or sent (`1`), `+0x8` packet id, `+0xC` name, `+0x70` size. The names from `0x16` to `0x1C` are off by two: they are an older list. The game never clears the log, so it grows as long as it is on. `[debug] netcode` in `global.ini` turns it on and draws a display of the traffic.
 
 ## Event settings
 
-The settings of an event are 536 bytes. The server has them at `0x4101F0`; clients get them when they connect.
+The server has all settings of the event at `0x4101F0`, 536 bytes:
 
 | Offset | Content | Offset | Content |
 | ------ | ------- | ------ | ------- |
@@ -454,7 +469,16 @@ The settings of an event are 536 bytes. The server has them at `0x4101F0`; clien
 | `0x1B0`, `0x1B4`, `0x1B8` | cockpit only, no aids, limited tyre sets | `0x200`, `0x204`, `0x208` | race-over length, force start, grid edit |
 | `0x1BC`, `0x1C0`, `0x1C4` | fixed setup, allowed changes (bits: fuel, tyres, final ratio), no tucking | `0x20C`, `0x210`, `0x214` | challenge type, tries, time |
 
-A script that changes what the player sees or does should respect `0x1B0`, `0x1B4` and `0x1C4`.
+The client gets only a part, 336 bytes in another order (packed by `0x97f10`, call 829). On a remote server this copy is the only one, so a script should read it:
+
+| Address | Content | Address | Content |
+| ------- | ------- | ------- | ------- |
+| `0x67B900`, `0x67B920`, `0x67B940` | track, layout, track paint | `0x67BA3C` | limited tyre sets |
+| `0x67B960`, `0x67B9C4` | categories, allowed karts | `0x67BA40`, `0x67BA44` | fixed setup, allowed changes |
+| `0x67BA2C`, `0x67BA30` | dynamic surface off, realistic weather | `0x67BA48` | no tucking |
+| `0x67BA34`, `0x67BA38` | cockpit only, no aids | `0x67BA4C` | session mode |
+
+A script that changes what the player sees or does should respect `0x67BA34`, `0x67BA38` and `0x67BA48`.
 
 ## What the server checks
 
@@ -473,7 +497,8 @@ Runtime check (2026-12-22, `release14`). The method:
 
 - The probe started a test session on the test track, drove out, accelerated on the straight and went back to the pit. It read memory, traced and counted engine calls.
 - It sent one chat message with 822 and recorded packets for 4.7 s through the packet log.
-- A first run ended early: the probe called 828 with three pointers instead of four, and the game closed. A second run did everything below.
+- Call 828 with three pointers instead of four closed the game.
+- A second session drove one and a half laps while the last session message (`0x12393D8`) was read every 30 ms, used the pause for 3 s, and sent the admin command `4` with 839.
 
 Observed:
 
@@ -482,17 +507,19 @@ Observed:
 - **Tick.** `0xE07010` rose by 33 or 34 per second. 837 and 859 came 365 times each, once per tick. 857 did not come at all, as there was no remote kart.
 - **Slot.** `0x858C` was `0`, `0x85A0` and `0x85B8` were `1` on track and `0` in the pit. The position and throttle in the slot matched the probe's own.
 - **Server's copy.** The server's entry held the same kart 0.3 mm (x), 5.5 mm (y) and 0.1 mm (z) from the client's values, on a standing kart.
-- **Event settings.** `0x4101F0` held temperature `20`, realistic weather `1` and mode `0`, at the offsets above.
+- **Event settings.** `0x4101F0` held temperature `20`, realistic weather `1` and mode `0`, at the offsets above. The client's copy held the track `krptest`, realistic weather `1` and mode `0`.
+- **Pause.** 834 returned `0`, 835 gave `1`, and `0xE07010` and the kart's position stood still until 834 was called with `0`.
+- **Admin command.** 839 with `4` was read by server event 17 (call 799) 40 ms later.
+- **Session messages.** They came in the order `9`/`2` (time 53.186), `9`/`4`, `9`/`3`, `9`/`3`, `9`/`1`. The lap message had session time 107.268 and lap time 54.082, and 53.186 + 54.082 = 107.268. Each came with the plugin callback in the table; `9`/`2` with none.
 - **Chat.** The message raised call 803 once, so the server got it. Call 841 did not come: the sender gets no copy.
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: a second player, a dedicated server (it would announce itself), polls and admin commands, the pause.
+Not covered: a second player, a dedicated server (it would announce itself), polls, the other admin commands.
 
 ## Unknowns
 
-- How remote karts look at runtime: their slots, the smoothing, and which of the inferred fields hold what. This needs a second client.
-- The meaning of the fields marked "not known" in [What is sent about a kart](#what-is-sent-about-a-kart), and of session message `9`/`2`.
+- How remote karts look at runtime: their slots, the smoothing, and the inferred fields. This needs a second client.
 - When a server mirrors another one (events 22 and 23, packets `0x06` and `0x07`), and what a "super server" does beyond collecting challenge results.
 - What client state 4 is for.
 - What the smoothing looks like to a player, and how a script's own drawing at a remote kart's position fits it. Only a person can judge that.
