@@ -5,7 +5,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 - Game version: `release14` (string returned by `0x3be60`). Addresses are RVAs and hold for this version only.
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: the files in this folder; every statement links to its evidence.
-- **Observed** means seen in the running game, almost always alone in a test session. **Read** means only read in the code.
+- **Observed** means seen in the running game, almost always alone in a test session; two drivers at once are in [two-drivers.md](two-drivers.md). **Read** means only read in the code.
 - Terms are in the [glossary](../GLOSSARY.md). An "engine call" is a call through the engine dispatcher, named by its id.
 
 **First steps for the hook:** load as a `.dlo` plugin, replace the engine dispatcher pointer, and run scripts on the main thread at engine calls 868 and 494: [suggested route](hook-points.md#suggested-route). Which moment of a frame suits which task: [frame order](frame-order.md#best-point-for-each-task).
@@ -33,7 +33,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 | Live data and telemetry | [`RunTelemetry`](plugin-interface.md#runtelemetry-data-176-bytes), the [512 struct](vehicle.md#the-512-struct), or [shared memory](shipped-plugins.md#proxy64dlo-shared-memory) for other programs | observed |
 | Laps, gaps, results | [Getters](result-exports.md#getters), [CSV, HTML and XML](result-exports.md#what-a-script-can-do-with-it), [plugin callbacks](plugin-data.md#runlap-16-bytes-and-racelap-40-bytes) | observed, some getters read |
 | Run a race alone | Turn a test session [into a race](sessions.md#trying-a-race-alone) | observed |
-| Know who else is there, chat | [Alone or online](network.md#alone-or-online), [player list](network.md#player-list), [other karts](network.md#karts-of-other-players); [chat calls 822 and 841](engine-calls.md#chat) | observed, but other players only read |
+| Know who else is there, chat | [Alone or online](network.md#alone-or-online), [player list](network.md#player-list), [other karts](network.md#karts-of-other-players); [chat calls 822 and 841](engine-calls.md#chat); [with two drivers](two-drivers.md) | observed |
 | Replays | [Save, open, seek, change speed](replays.md#what-a-script-can-do); the [file format](replays.md#the-rpy-file) is decoded | observed |
 | Swap paint, bodywork, helmet, whole look | [Without a new session](live-swaps.md#what-a-script-can-do); the physics stays that of the loaded kart | observed |
 | Add karts, paints, tracks | [Files in the mods folder](content-files.md#adding-content), read at game start; [track files](track-files.md#what-a-script-can-do-with-it) | observed |
@@ -74,11 +74,11 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 **Doesn't work**
 
 - Setting weather, results or race rules [on someone else's server](sessions.md#what-a-script-can-do-with-it): its state isn't in the player's process. A [weather change](live-conditions.md#what-a-script-can-do) would only change the own picture and physics (inferred).
-- Showing a spawned kart [to other players](spawning-karts.md#unknowns) (inferred). Changing the driven kart's [physics by swapping its look](live-swaps.md#what-a-script-can-do).
+- Showing a spawned kart [to other players](two-drivers.md#what-the-other-player-sees). Changing the driven kart's [physics by swapping its look](live-swaps.md#what-a-script-can-do).
 - [Exporting video](replays.md#what-a-script-can-do), and [replacing shaders](rendering.md#what-a-script-can-do) with files (both read).
 - 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel (read). Strips and objects are the way there.
 
-**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Open are [remote karts, a filled player list, chat between two clients and collisions between players](two-clients.md#unknowns). One PC is enough for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
+**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two drivers](two-drivers.md); open are [a real network and more karts](two-drivers.md#unknowns). One PC is enough for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
@@ -118,6 +118,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [replays.md](replays.md): recording, `.rpy` files, playback, trainers
 - [network.md](network.md): client, server, player list, chat, packets
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
+- [two-drivers.md](two-drivers.md): another player's kart, contact, chat, and what others see
 - [content-files.md](content-files.md): how files are found, content lists, mods
 - [track-files.md](track-files.md): track formats, and asking the running game
 - [profile-and-config.md](profile-and-config.md): every setting, its global, and whether it acts live

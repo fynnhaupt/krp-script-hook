@@ -203,7 +203,7 @@ Not covered:
 ## Unknowns
 
 - Whether a hook on `0x1ab100` or on the import of `SwapBuffers` works. It needs a plugin with code of its own: draw a rectangle there and look at it in the menu, on the screen itself, since the screenshot is taken before the swap.
-- What a server and the other players see when a client blocks for seconds, and when the client is dropped.
+- What the other players see when a client is dropped. For a block of 5 s see [two-drivers.md](two-drivers.md#what-the-other-player-sees).
 - Whether dragging the window blocks the frames as expected. Check: log the frame time at `0x66C828` while someone drags the title bar.
 - How long the first load after a restart of the PC takes.
 - Whether the interface is still drawn correctly after a window started minimised is restored: its size stays 0.

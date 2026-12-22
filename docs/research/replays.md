@@ -121,7 +121,7 @@ The four kinds of channel:
 | ---- | ------- | ---- | ---- |
 | `1` session (`0x1591b0`) | session starts | – | session, group, two heat values |
 | `2` lap (`0x159310`, `0x159360`) | at the start of the lap, finished at its end | session, group, entry index | lap number, lap time in ms |
-| `3` contact (`0x1594a0`) | a kart touches another kart (or a loose object, inferred) | session, group | lead-in in ms: the jump goes this far before the contact (`0x159570`); race number; the other one's race number. `-1` for one that is not a kart |
+| `3` contact (`0x1594a0`) | a kart touches another kart (observed with [two drivers](two-drivers.md#contact-between-two-karts); or a loose object, inferred) | session, group | lead-in in ms: the jump goes this far before the contact (`0x159570`); race number; the other one's race number. `-1` for one that is not a kart |
 
 Only finished markers inside the saved range are saved, so the lap in progress is missing.
 
@@ -543,7 +543,7 @@ Runtime check (2026-12-22, `release14`; Steam's `kart.exe`), with the probe on t
 
 ## Unknowns
 
-- What leaves a contact marker besides a kart touching a kart. Only the code was read; it needs two karts.
+- What leaves a contact marker besides a kart touching a kart.
 - Whether the server really chooses the karts it sends by the spectator's camera.
 - To which side a positive offset in a `.tl` file points.
 - The parts of the 4,148-byte record marked as not traced or inferred.

@@ -183,11 +183,12 @@ Several test sessions on the test track, alone, with the player in a `c_kf1`, ru
 | Screenshots | kart and driver visible, turning with the simulation; gone after `0x73570`, back after `0x735e0` |
 | Leaving with the kart in a slot, `0x0194` = `0`, then `1` | no crash with either; with `1` the trace showed 480 for the kart, after `EventDeinit` |
 
-Not covered: race sessions, playing online, replays, laps of a spawned kart, damage to it, and other tracks.
+Other players [neither see nor touch](two-drivers.md#what-the-other-player-sees) a spawned kart (observed).
+
+Not covered: race sessions, replays, laps of a spawned kart, damage to it, and other tracks.
 
 ## Unknowns
 
 - Whether the timing, the recorder and the `mtrackm` screen accept a slot filled by hand.
-- What happens online: other players do not get the kart, since only the player's own is sent (inferred).
 - How many karts can run before the game slows down.
 - Only a person can check: how the spawned kart sounds, and how its slipstream feels.

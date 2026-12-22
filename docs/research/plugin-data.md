@@ -202,7 +202,7 @@ Opening a replay file sends it with type `-1`; closing the file sends `RaceDeini
 | `0x198` | number of gears, from the [kart description](setup.md#kart-description) (engine call 527), as `EventInit` `0x130` |
 | `0x19C` | maximum engine speed in RPM, as `EventInit` `0x134` |
 
-`RaceRemoveEntry` (`0x86c30`) carries the race number only. The game's handler for a driver who leaves (`0x846f0`) sends no `RaceAddEntry`.
+`RaceRemoveEntry` (`0x86c30`) carries the race number only. It does not come for a driver who has done a lap, see [two-drivers.md](two-drivers.md#when-the-other-driver-leaves). The game's handler for a driver who leaves (`0x846f0`) sends no `RaceAddEntry`.
 
 ## `RaceSession` (444 bytes)
 
@@ -356,8 +356,8 @@ A third check joined a session over the network with a second game; the method i
 - `RaceCommunication` came twice, and `RaceLap` for the best lap of the driver who had left.
 - `RaceClassification` had both entries, `RaceTrackPosition` only the kart on track.
 
-Not covered by any: two drivers connected at once, sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
+Two drivers at once were checked in [two-drivers.md](two-drivers.md#plugin-callbacks). Not covered by any: sessions `1` and `3`–`6` with event type `2`, and `TrackCenterline` in a replay.
 
 ## Unknowns
 
-- How the callbacks look with several drivers connected at once, in particular race gaps and `RaceRemoveEntry`.
+- `RaceRemoveEntry` at runtime, and the callbacks with more than two drivers.

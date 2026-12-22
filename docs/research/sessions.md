@@ -389,7 +389,9 @@ Observed, besides the marks above:
 
 Checked separately, in [result-exports.md](result-exports.md#runtime-check): the client's race gap with an added entry that has no kart (0.7191 s, then 1 lap), and grid editing with mode `-1`.
 
-Not covered: more than one real kart, so gaps between karts, yellow and blue flags, overtaking, lapped karts and the distance to the leader; groups; ordering the grid with mode `1`; a real server.
+A race with two karts, with overtaking and the gap at the line, is in [two-drivers.md](two-drivers.md#plugin-callbacks).
+
+Not covered: blue flags, lapped karts and the distance to the leader; groups; ordering the grid with mode `1`; a real server.
 
 ## Unknowns
 

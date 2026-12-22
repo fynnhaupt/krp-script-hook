@@ -467,5 +467,5 @@ The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood s
 
 - The unit of fuel (inferred: litres; the KF1's tank goes from 1 to 9 in steps of 1).
 - Whether anything raises gear damage. No writer was found besides the reset.
-- Whether damage, temperatures or a changed parameter reach other players online, or are checked there.
+- Whether a server checks damage, temperatures or a changed parameter. Engine damage does not [reach other players](two-drivers.md#what-the-other-player-sees) (observed).
 - How a changed limiter, curve or temperature sounds: only a person can hear it.
