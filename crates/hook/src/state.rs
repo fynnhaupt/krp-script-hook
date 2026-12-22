@@ -354,6 +354,13 @@ pub fn remote_bodies() -> Vec<(i32, i32)> {
         .collect()
 }
 
+/// The race numbers of the karts, and the addresses of what the game keeps for their sounds.
+pub fn kart_sounds() -> Vec<(i32, usize)> {
+    slots()
+        .map(|slot| (number(slot), game::base() + slot + 0x5FB8))
+        .collect()
+}
+
 /// The parts and paints of a kart.
 pub fn kart_look(race_number: i32) -> Option<KartLook> {
     if race_number < 0 {

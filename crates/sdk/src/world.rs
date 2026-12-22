@@ -259,12 +259,18 @@ pub enum ObjectShape {
 }
 
 /// The way back to something that the hook keeps for the script. Dropping it frees the thing.
-struct Handle {
+pub(crate) struct Handle {
     number: u32,
     script: ScriptId,
     api: &'static Api,
     /// It is freed on the game's main thread
     main_thread: PhantomData<*const ()>,
+}
+
+impl Handle {
+    pub(crate) fn number(&self) -> u32 {
+        self.number
+    }
 }
 
 impl Drop for Handle {
@@ -551,7 +557,7 @@ impl Context {
         Ok(WorldObject(self.handle(number)))
     }
 
-    fn handle(&self, number: u32) -> Handle {
+    pub(crate) fn handle(&self, number: u32) -> Handle {
         Handle {
             number,
             script: self.script,

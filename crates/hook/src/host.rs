@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, Button, Camera, Control, Driver, Event, Focus, Font, GhostPose, Ground, Hotkey, ImageInfo,
-    Kart, KartControls, KartLook, KartState, KartValue, Key, Lap, Mouse, ObjectShape, Player, Pose,
-    RayHit, Segment, Session, SetupChange, SetupChoices, SetupItem, Shape, Standing, Telemetry,
-    TrackInfo, TrackPosition, Vec3, WorldShape, WorldValue,
+    Aid, Button, Camera, Control, Driver, Event, Focus, Font, GameSound, GhostPose, Ground, Hotkey,
+    ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key, Lap, Mouse, ObjectShape,
+    Playback, Player, Pose, RayHit, Segment, Session, SetupChange, SetupChoices, SetupItem, Shape,
+    SoundGroup, Standing, Telemetry, TrackInfo, TrackPosition, Vec3, WorldShape, WorldValue,
 };
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::LibraryLoader::{
@@ -24,7 +24,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use crate::vehicle::{self, Refusal};
-use crate::{camera, guard, input, karts, log, objects, scene, screen, setup, state};
+use crate::{camera, guard, input, karts, log, objects, scene, screen, setup, sounds, state};
 
 struct Script {
     name: String,
@@ -128,6 +128,20 @@ static API: Api = Api {
     drive_kart: api_drive_kart,
     create_ghost: api_create_ghost,
     place_ghost: api_place_ghost,
+    load_sound: api_load_sound,
+    create_sound: api_create_sound,
+    play_sound: api_play_sound,
+    is_sound_playing: api_is_sound_playing,
+    change_sound: api_change_sound,
+    stop_sound: api_stop_sound,
+    play_music: api_play_music,
+    is_music_playing: api_is_music_playing,
+    set_music_volume: api_set_music_volume,
+    stop_music: api_stop_music,
+    hold_volume: api_hold_volume,
+    release_volume: api_release_volume,
+    replace_sound: api_replace_sound,
+    restore_sound: api_restore_sound,
 };
 
 /// The hook's own commands, with their help.
@@ -361,6 +375,7 @@ fn remove(id: ScriptId) -> String {
     camera::release(id);
     karts::remove(id);
     objects::remove(id);
+    sounds::remove(id);
     vehicle::remove(id);
     with(|host| {
         host.commands.retain(|_, command| command.script != id);
@@ -1007,6 +1022,110 @@ unsafe extern "C" fn api_draw_in_world(
     ask((), || unsafe { scene::draw(id, &*shape, through_walls) });
 }
 
+/// A path from a script, which may start in its folder.
+///
+/// # Safety
+/// The text must be valid.
+unsafe fn in_folder(id: ScriptId, path: Str) -> PathBuf {
+    let folder = with(|host| host.scripts.get(&id).map(|script| script.folder.clone()));
+    // SAFETY: guaranteed by the caller.
+    folder.unwrap_or_default().join(unsafe { path.read() })
+}
+
+unsafe extern "C" fn api_load_sound(id: ScriptId, path: Str, out: *mut u32) -> Status {
+    // SAFETY: the script passes a valid text and a place for the answer.
+    unsafe {
+        let path = in_folder(id, path);
+        create(id, out, || sounds::load(id, &path))
+    }
+}
+
+unsafe extern "C" fn api_create_sound(
+    id: ScriptId,
+    samples: *const f32,
+    count: usize,
+    rate: u32,
+    channels: u32,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes as many samples as it says and a place for the answer.
+    unsafe {
+        create(id, out, || {
+            let samples = std::slice::from_raw_parts(samples, count);
+            sounds::create(id, samples, rate, channels)
+        })
+    }
+}
+
+unsafe extern "C" fn api_play_sound(
+    id: ScriptId,
+    sound: u32,
+    playback: *const Playback,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a playback and a place for the answer.
+    unsafe { create(id, out, || sounds::play(id, sound, &*playback)) }
+}
+
+unsafe extern "C" fn api_is_sound_playing(id: ScriptId, playing: u32) -> bool {
+    ask(false, || sounds::is_playing(id, playing))
+}
+
+unsafe extern "C" fn api_change_sound(id: ScriptId, playing: u32, playback: *const Playback) {
+    // SAFETY: the script passes a playback.
+    let playback = unsafe { *playback };
+    ask((), || sounds::change_playing(id, playing, &playback));
+}
+
+unsafe extern "C" fn api_stop_sound(id: ScriptId, playing: u32) {
+    ask((), || sounds::stop(id, playing));
+}
+
+unsafe extern "C" fn api_play_music(id: ScriptId, path: Str, volume: f32) -> Status {
+    // SAFETY: the script passes a valid text.
+    let path = unsafe { in_folder(id, path) };
+    attempt(id, || sounds::play_music(id, &path, volume))
+}
+
+unsafe extern "C" fn api_is_music_playing(id: ScriptId) -> bool {
+    ask(false, || sounds::is_music_playing(id))
+}
+
+unsafe extern "C" fn api_set_music_volume(id: ScriptId, volume: f32) {
+    ask((), || sounds::set_music_volume(id, volume));
+}
+
+unsafe extern "C" fn api_stop_music(id: ScriptId) {
+    ask((), || sounds::stop_music(id));
+}
+
+unsafe extern "C" fn api_hold_volume(
+    id: ScriptId,
+    kart: i32,
+    group: SoundGroup,
+    volume: f32,
+) -> Status {
+    attempt(id, || sounds::hold_volume(id, kart, group, volume))
+}
+
+unsafe extern "C" fn api_release_volume(id: ScriptId, kart: i32, group: SoundGroup) {
+    ask((), || sounds::release_volume(id, kart, group));
+}
+
+unsafe extern "C" fn api_replace_sound(
+    id: ScriptId,
+    kart: i32,
+    what: GameSound,
+    sample: i32,
+    sound: u32,
+) -> Status {
+    attempt(id, || sounds::replace(id, kart, what, sample, sound))
+}
+
+unsafe extern "C" fn api_restore_sound(id: ScriptId, kart: i32, what: GameSound, sample: i32) {
+    ask((), || sounds::restore(id, kart, what, sample));
+}
+
 /// Makes something and gives the script its number.
 ///
 /// # Safety
@@ -1055,6 +1174,7 @@ unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
     ask((), || {
         objects::free(id, object);
         karts::free(id, object);
+        sounds::free(id, object);
     });
 }
 

@@ -577,6 +577,20 @@ fn finish(
     Ok(())
 }
 
+/// The numbers of the spawned karts, and the addresses of what the game keeps for their sounds.
+pub fn sounds() -> Vec<(i32, usize)> {
+    const SOUNDS: usize = 0x5FB8 - 0x198;
+    SPAWNED.with_borrow_mut(|karts| {
+        karts
+            .iter_mut()
+            .filter_map(|kart| {
+                let model = kart.model.as_mut()?.model.pointer();
+                Some((kart_number(kart.number), model as usize + SOUNDS))
+            })
+            .collect()
+    })
+}
+
 pub fn drive(script: ScriptId, kart: i32, controls: KartControls) {
     let is_own = SPAWNED.with_borrow(|karts| {
         let mut own = karts.iter().filter(|kart| kart.script == script);

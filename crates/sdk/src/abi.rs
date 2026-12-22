@@ -14,6 +14,7 @@ use crate::data::{
 };
 use crate::draw::{Font, ImageInfo, Shape};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
+use crate::sound::{GameSound, Playback, SoundGroup};
 use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
 
 /// The version of this interface, as a script and the hook each were built with it.
@@ -27,7 +28,10 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 5 };
+pub const VERSION: Version = Version { major: 0, minor: 6 };
+
+/// In place of a kart's number: no kart in particular.
+pub const NO_KART: i32 = i32::MIN;
 
 impl Version {
     /// Whether a hook with this version can run a script built with `script`.
@@ -327,7 +331,7 @@ pub struct Api {
     pub place_object: unsafe extern "C" fn(ScriptId, object: u32, *const Pose),
     /// Sets how much of an object or a ghost is visible.
     pub fade_object: unsafe extern "C" fn(ScriptId, object: u32, opacity: f32),
-    /// Frees an object, a spawned kart or a ghost.
+    /// Frees an object, a spawned kart, a ghost or a sound.
     pub free_object: unsafe extern "C" fn(ScriptId, object: u32),
     /// What a ray hits, the nearest first.
     pub cast_ray: unsafe extern "C" fn(
@@ -355,6 +359,43 @@ pub struct Api {
     pub create_ghost: unsafe extern "C" fn(ScriptId, *const KartLook, out: *mut u32) -> Status,
     /// Shows a ghost at a place.
     pub place_ghost: unsafe extern "C" fn(ScriptId, ghost: u32, *const GhostPose),
+    /// Loads a WAV file and gives the sound's number, which is never `0`. `free_object` frees it.
+    pub load_sound: unsafe extern "C" fn(ScriptId, path: Str, out: *mut u32) -> Status,
+    /// Makes a sound from samples, -1 to 1. Those of the channels take turns.
+    pub create_sound: unsafe extern "C" fn(
+        ScriptId,
+        samples: *const f32,
+        count: usize,
+        rate: u32,
+        channels: u32,
+        out: *mut u32,
+    ) -> Status,
+    /// Plays a sound and gives a number for this one time.
+    pub play_sound:
+        unsafe extern "C" fn(ScriptId, sound: u32, *const Playback, out: *mut u32) -> Status,
+    /// Whether it hasn't ended yet.
+    pub is_sound_playing: unsafe extern "C" fn(ScriptId, playing: u32) -> bool,
+    /// Changes a sound that is playing.
+    pub change_sound: unsafe extern "C" fn(ScriptId, playing: u32, *const Playback),
+    /// Stops a sound that is playing.
+    pub stop_sound: unsafe extern "C" fn(ScriptId, playing: u32),
+    /// Plays an Ogg Vorbis file.
+    pub play_music: unsafe extern "C" fn(ScriptId, path: Str, volume: f32) -> Status,
+    /// Whether the script's music is still playing.
+    pub is_music_playing: unsafe extern "C" fn(ScriptId) -> bool,
+    /// Changes the volume of the script's music.
+    pub set_music_volume: unsafe extern "C" fn(ScriptId, volume: f32),
+    /// Stops the script's music.
+    pub stop_music: unsafe extern "C" fn(ScriptId),
+    /// Holds the volume of a group of the game's sounds, for one kart or [`NO_KART`].
+    pub hold_volume: unsafe extern "C" fn(ScriptId, kart: i32, SoundGroup, volume: f32) -> Status,
+    /// Lets a volume go back.
+    pub release_volume: unsafe extern "C" fn(ScriptId, kart: i32, SoundGroup),
+    /// Replaces a sound of the game, for one kart or [`NO_KART`], and one sample or `-1` for all.
+    pub replace_sound:
+        unsafe extern "C" fn(ScriptId, kart: i32, GameSound, sample: i32, sound: u32) -> Status,
+    /// Gives the game its own sound back.
+    pub restore_sound: unsafe extern "C" fn(ScriptId, kart: i32, GameSound, sample: i32),
 }
 
 impl std::fmt::Debug for Api {
