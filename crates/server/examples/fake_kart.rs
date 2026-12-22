@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 
 use windows_sys::Win32::System::Threading::ExitProcess;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -31,6 +32,10 @@ fn main() {
     if fs::exists("crash.txt").unwrap() {
         // SAFETY: ends the process with the code of an access violation.
         unsafe { ExitProcess(0xC000_0005) };
+    }
+    if fs::exists("hang.txt").unwrap() {
+        std::thread::sleep(Duration::from_millis(LONGEST_RUN.into()));
+        return;
     }
 
     // SAFETY: plain windows of a class that Windows brings along, and a loop for their messages.

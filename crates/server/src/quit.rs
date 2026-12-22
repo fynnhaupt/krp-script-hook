@@ -4,7 +4,7 @@
 use std::io::{Write, stderr, stdout};
 use std::os::windows::io::AsRawHandle;
 use std::process::Child;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, WAIT_TIMEOUT};
@@ -20,8 +20,13 @@ const QUIT: i32 = 1;
 /// How long the server may take to end, or to have its window
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// What a server returns that had to be stopped by force. A number that nothing else returns by
+/// chance.
+pub const FORCED: u32 = 0x4B52_5046;
+
 /// The handle of the server's process, which stays open as long as the launcher runs
 static SERVER: AtomicUsize = AtomicUsize::new(0);
+static IS_ASKED: AtomicBool = AtomicBool::new(false);
 
 pub fn watch_console() {
     // SAFETY: the function stays.
@@ -32,14 +37,20 @@ pub fn set_server(server: &Child) {
     SERVER.store(server.as_raw_handle() as usize, Relaxed);
 }
 
+/// Whether the launcher was asked to end the server.
+pub fn is_asked() -> bool {
+    IS_ASKED.load(Relaxed)
+}
+
 /// Windows calls this in a thread of its own. After Ctrl+C the launcher goes on until the server
 /// has ended; when its console closes, it ends as soon as this returns.
 unsafe extern "system" fn on_end(_event: u32) -> BOOL {
     let server = SERVER.load(Relaxed) as _;
     if SERVER.load(Relaxed) == 0 {
-        // There is nothing to end: Windows ends the launcher
+        // Windows ends the launcher, and with it a server that is just being made
         return 0;
     }
+    IS_ASKED.store(true, Relaxed);
     // Not `println`, which would panic without a console
     let _ = writeln!(stdout(), "Ending the server.");
     let started = Instant::now();
@@ -51,7 +62,7 @@ unsafe extern "system" fn on_end(_event: u32) -> BOOL {
             if started.elapsed() > PATIENCE {
                 let text = "The server doesn't answer, so it is stopped by force.";
                 let _ = writeln!(stderr(), "{text}");
-                TerminateProcess(server, 1);
+                TerminateProcess(server, FORCED);
                 break;
             }
         }

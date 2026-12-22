@@ -3,6 +3,7 @@
 
 mod arguments;
 mod inject;
+mod job;
 mod port;
 mod quit;
 
@@ -94,19 +95,20 @@ impl Plan {
     }
 }
 
-/// Without a file that it can read, the server would be a public one without a password.
+/// Without a file that it can read, the server would be a public one without a password. The game
+/// doesn't read one whose path has a letter outside ASCII, even if its code page has it; the short
+/// name that Windows may know for such a path works.
 fn settings(folder: &Path) -> Result<String, String> {
     let file = folder.join("server.ini");
     if !file.is_file() {
         return Err(format!("There is no server.ini in {}.", folder.display()));
     }
-    ansi::path(&file)
-        .filter(|path| path.as_bytes().len() <= LONGEST_PATH)
-        .map(|path| ansi::decode(path.as_bytes()))
+    ansi::plain_path(&file)
+        .filter(|path| path.len() <= LONGEST_PATH)
         .ok_or_else(|| {
             format!(
-                "The game can't read {}: the path may have at most {LONGEST_PATH} characters, all of \
-                 them from the language of this Windows. Use another folder.",
+                "The game can't read {}: the path may have at most {LONGEST_PATH} characters, and \
+                 only plain ones, such as no umlauts. Use another folder.",
                 file.display()
             )
         })
@@ -137,7 +139,8 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     quit::watch_console();
     let mut server = start(&plan, arguments)?;
 
-    let failed = match read_report(&mut server) {
+    let report = read_report(&mut server);
+    match &report {
         Some(Report::Runs(scripts)) => {
             let scripts = match scripts.as_slice() {
                 [] => "without scripts".to_owned(),
@@ -145,30 +148,31 @@ fn run(arguments: &Arguments) -> Result<(), String> {
             };
             println!("The server runs on port {}, {scripts}.", arguments.port);
             println!("Log: {}", plan.folder.join(start::LOG_FILE).display());
-            None
         }
-        Some(Report::WithoutScripts(reason)) => {
-            println!("WARNING: {reason}");
-            None
-        }
-        Some(Report::Failed(reason)) => Some(reason),
-        None => Some(
+        Some(Report::WithoutScripts(reason)) => println!("WARNING: {reason}"),
+        Some(Report::Failed(_)) | None => {}
+    }
+    let status = server.wait().map_err(|error| error.to_string())?;
+    let code = status.code().unwrap_or_default() as u32;
+    outcome(report, code, quit::is_asked())?;
+    println!("The server has ended.");
+    Ok(())
+}
+
+/// Whether the server has ended as it should: from its report, its exit code, and whether the
+/// launcher was asked to end it.
+fn outcome(report: Option<Report>, code: u32, is_asked: bool) -> Result<(), String> {
+    match (report, code) {
+        (Some(Report::Failed(reason)), _) => Err(reason),
+        (_, quit::FORCED) => Err("The server was stopped by force.".to_owned()),
+        (_, FIRST_CRASH_CODE..) => Err(format!("The server crashed ({code:#x}).")),
+        (None, _) if !is_asked => Err(
             "The server ended before it was ready. Steam must run, and its account must own the \
              game. A track may also have a key that doesn't fit the server."
                 .to_owned(),
         ),
-    };
-    let status = server.wait().map_err(|error| error.to_string())?;
-    if let Some(reason) = failed {
-        return Err(reason);
-    }
-    match status.code().unwrap_or_default() as u32 {
-        code if code >= FIRST_CRASH_CODE => Err(format!("The server crashed ({code:#x}).")),
         // Its other codes say nothing: they aren't 0 after a normal end either
-        _ => {
-            println!("The server has ended.");
-            Ok(())
-        }
+        _ => Ok(()),
     }
 }
 
@@ -190,13 +194,15 @@ fn start(plan: &Plan, arguments: &Arguments) -> Result<Child, String> {
     if arguments.is_private {
         command.env(start::PRIVATE, OsString::from("1"));
     }
+    // Until the server runs or is gone
+    let _tied = job::Tied::new();
     let mut server = command
         .spawn()
         .map_err(|error| format!("The server can't be started: {error}"))?;
     quit::set_server(&server);
     let result = inject::load(&server, &plan.hook).and_then(|answer| {
         if answer != start::GO {
-            return Err("the hook refused".to_owned());
+            return Err("it refused".to_owned());
         }
         inject::resume(&server)
     });
@@ -206,7 +212,7 @@ fn start(plan: &Plan, arguments: &Arguments) -> Result<Child, String> {
         let _ = server.wait();
         return Err(match read_report(&mut server) {
             Some(Report::Failed(reason)) => reason,
-            _ => format!("The hook can't be loaded into the server: {error}."),
+            _ => format!("The server hook can't be loaded into the server: {error}."),
         });
     }
     Ok(server)
@@ -217,4 +223,24 @@ fn read_report(server: &mut Child) -> Option<Report> {
     let mut text = Vec::new();
     server.stdout.take()?.read_to_end(&mut text).ok()?;
     Report::from_text(&String::from_utf8_lossy(&text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_that_was_not_ready_is_an_error_unless_it_was_asked_to_end() {
+        assert!(outcome(None, 1, false).unwrap_err().contains("Steam"));
+        assert_eq!(outcome(None, 1, true), Ok(()));
+        assert!(outcome(None, 0xC000_0005, true).is_err());
+    }
+
+    #[test]
+    fn only_a_forced_end_or_a_crash_is_an_error_later() {
+        let runs = || Some(Report::Runs(vec![]));
+        assert_eq!(outcome(runs(), 1, false), Ok(()));
+        assert!(outcome(runs(), quit::FORCED, true).is_err());
+        assert!(outcome(runs(), 0xC000_0005, false).is_err());
+    }
 }

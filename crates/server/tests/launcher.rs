@@ -17,6 +17,7 @@ use windows_sys::w;
 /// A launcher, a game and a server's folder for each test.
 struct Setup {
     root: PathBuf,
+    folder: PathBuf,
     port: u16,
 }
 
@@ -40,19 +41,15 @@ impl Setup {
         .unwrap();
         fs::copy(examples.join("fake_kart.exe"), root.join("game/kart.exe")).unwrap();
         fs::write(root.join("my server/server.ini"), "[connection]\n").unwrap();
-        // One that is free, as nothing holds it after this line
-        let port = UdpSocket::bind("0.0.0.0:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        Self { root, port }
+        let port = free_port();
+        let folder = root.join("my server");
+        Self { root, folder, port }
     }
 
     fn command(&self, options: &[&str]) -> Command {
         let mut command = Command::new(self.root.join("bin/krp-server.exe"));
         command
-            .arg(self.root.join("my server"))
+            .arg(&self.folder)
             .args(["--port", &self.port.to_string()])
             .arg("--game")
             .arg(self.root.join("game"))
@@ -62,13 +59,16 @@ impl Setup {
         command
     }
 
-    /// Starts a server and waits until it runs.
-    fn start(&self) -> Child {
-        let launcher = self
-            .command(&[])
+    fn spawn(&self) -> Child {
+        self.command(&[])
             .creation_flags(CREATE_NEW_PROCESS_GROUP)
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+
+    /// Starts a server and waits until it runs.
+    fn start(&self) -> Child {
+        let launcher = self.spawn();
         wait_for(|| self.root.join("game/started.txt").exists().then_some(()));
         launcher
     }
@@ -83,8 +83,19 @@ impl Setup {
     }
 
     fn log(&self) -> String {
-        fs::read_to_string(self.root.join("my server/krp-server.log")).unwrap_or_default()
+        fs::read_to_string(self.folder.join("krp-server.log")).unwrap_or_default()
     }
+}
+
+/// Nothing holds it after this.
+fn free_port() -> u16 {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.local_addr().unwrap().port()
+}
+
+/// Waits until nothing runs from this file: Windows lets nobody write to it before.
+fn wait_for_end(program: &Path) {
+    wait_for(|| fs::OpenOptions::new().write(true).open(program).ok());
 }
 
 fn wait_for<T>(mut found: impl FnMut() -> Option<T>) -> T {
@@ -172,11 +183,7 @@ fn a_folder_has_one_server_at_a_time() {
     let first = setup.start();
     fs::remove_file(setup.root.join("game/started.txt")).unwrap();
     let port = setup.port;
-    setup.port = UdpSocket::bind("0.0.0.0:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    setup.port = free_port();
     let output = setup.run(&[]);
     let said = text(&output.stderr);
     assert!(said.contains("Another server runs from"), "{said}");
@@ -210,6 +217,76 @@ fn an_interrupted_launcher_ends_the_server() {
         "{output:?}"
     );
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn a_server_that_hangs_is_stopped_by_force() {
+    let setup = Setup::new("hangs");
+    fs::write(setup.root.join("game/hang.txt"), "").unwrap();
+    let launcher = setup.start();
+    // SAFETY: the launcher is a process group of its own.
+    unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, launcher.id()) };
+    let output = launcher.wait_with_output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let said = text(&output.stderr);
+    assert!(said.contains("was stopped by force"), "{said}");
+}
+
+#[test]
+fn a_server_that_does_not_run_yet_ends_with_the_launcher() {
+    let setup = Setup::new("killed early");
+    let folder = setup.root.join("my server");
+    fs::write(folder.join("slow.txt"), "").unwrap();
+    let mut launcher = setup.command(&[]).spawn().unwrap();
+    wait_for(|| folder.join("loading.txt").exists().then_some(()));
+    let killed = Instant::now();
+    launcher.kill().unwrap();
+    launcher.wait().unwrap();
+    wait_for_end(&setup.root.join("game/kart.exe"));
+    // Not only because the slow loading is over
+    assert!(killed.elapsed() < Duration::from_secs(5));
+    assert_eq!(setup.started(), None);
+}
+
+#[test]
+fn a_running_server_goes_on_without_the_launcher() {
+    let setup = Setup::new("killed late");
+    let mut launcher = setup.start();
+    // The launcher may still be busy with the start
+    std::thread::sleep(Duration::from_millis(500));
+    launcher.kill().unwrap();
+    launcher.wait().unwrap();
+    // Finds its window, so it runs
+    press_quit(&setup);
+    wait_for_end(&setup.root.join("game/kart.exe"));
+}
+
+#[test]
+fn a_folder_with_an_umlaut_goes_by_a_plain_name() {
+    let mut setup = Setup::new("umlaut");
+    let folder = setup.root.join("sch\u{f6}ner Server");
+    fs::rename(setup.root.join("my server"), &folder).unwrap();
+    setup.folder = folder.clone();
+    let mut launcher = setup.spawn();
+    let is_running = wait_for(|| match setup.started() {
+        Some(_) => Some(true),
+        None => launcher.try_wait().unwrap().map(|_| false),
+    });
+    if !is_running {
+        // The drive has no short names
+        let said = text(&launcher.wait_with_output().unwrap().stderr);
+        assert!(said.contains("only plain ones"), "{said}");
+        return;
+    }
+    press_quit(&setup);
+    assert!(launcher.wait_with_output().unwrap().status.success());
+    let started = setup.started().unwrap();
+    let ini = started.lines().nth(4).unwrap();
+    assert!(ini.is_ascii(), "{ini}");
+    assert_eq!(
+        fs::canonicalize(ini).unwrap(),
+        fs::canonicalize(folder.join("server.ini")).unwrap()
+    );
 }
 
 #[test]

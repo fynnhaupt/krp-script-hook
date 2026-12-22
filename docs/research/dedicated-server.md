@@ -23,6 +23,7 @@ kart.exe -dedicated <port> -set params <file>
 
 - `0` as the port means 54410. Without `-set params` the file is `server.ini` in the game folder, which the game doesn't come with.
 - The file may be a full path (observed), at most 99 characters long. So nothing has to be put into the game folder.
+- The path may have only ASCII characters: from a folder with an umlaut the server reads nothing, though the code page has the letter, and so runs without its password, without a message (observed). The short name of the same folder works (observed). Why is not known. Paths inside the file may have umlauts (observed for `[log] file`).
 - Steam must run, as for the game. With the environment variable `SteamAppId` set to `415600` the process starts directly, also while other games run (observed); see [launch.md](launch.md#steam).
 - It was ready 1.3 to 1.7 s after the start (observed).
 
