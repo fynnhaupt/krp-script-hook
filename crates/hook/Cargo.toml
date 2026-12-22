@@ -10,7 +10,38 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# The scripts that the tests load
+[[example]]
+name = "test_script"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "old_script"
+crate-type = ["cdylib"]
+
 [dependencies]
+krp-script-hook-sdk = { path = "../sdk" }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_OpenGL",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]
 
 [lints]
 workspace = true

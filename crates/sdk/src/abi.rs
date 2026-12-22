@@ -1,0 +1,190 @@
+//! The C interface between the hook and a script. The rest of this crate wraps it; a script
+//! written with the crate doesn't need it.
+//!
+//! Before 1.0 a script needs a hook with the same version of the interface. From 1.0 on the
+//! interface only grows: new fields go to the end of [`Api`], and new kinds of [`Call`] are ones a
+//! script may ignore.
+
+use std::ffi::{c_char, c_void};
+
+/// The version of this interface, as a script and the hook each were built with it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Version {
+    /// Changes when old scripts stop working.
+    pub major: u32,
+    /// Changes when something is added; before 1.0 also when old scripts stop working.
+    pub minor: u32,
+}
+
+/// The version of the interface in this crate.
+pub const VERSION: Version = Version { major: 0, minor: 1 };
+
+impl Version {
+    /// Whether a hook with this version can run a script built with `script`.
+    pub fn runs(self, script: Self) -> bool {
+        if self.major == 0 {
+            self == script
+        } else {
+            self.major == script.major && self.minor >= script.minor
+        }
+    }
+}
+
+/// UTF-8 text, borrowed for the length of a call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Str {
+    /// The first byte.
+    pub data: *const u8,
+    /// The number of bytes.
+    pub size: usize,
+}
+
+impl Str {
+    /// Borrows a text. The result must not outlive it.
+    pub fn new(text: &str) -> Self {
+        Self {
+            data: text.as_ptr(),
+            size: text.len(),
+        }
+    }
+
+    /// The text, with a replacement character for what isn't UTF-8.
+    ///
+    /// # Safety
+    /// `data` must be null or lead to `size` bytes.
+    pub unsafe fn read(self) -> String {
+        if self.data.is_null() {
+            return String::new();
+        }
+        // SAFETY: guaranteed by the caller.
+        let bytes = unsafe { std::slice::from_raw_parts(self.data, self.size) };
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// What a function of either side returns.
+pub type Status = i32;
+/// It worked.
+pub const OK: Status = 0;
+/// It failed; [`Api::last_error`] has the text.
+pub const FAILED: Status = 1;
+/// Another script has it; [`Api::last_error`] has that script's name.
+pub const TAKEN: Status = 2;
+/// The script panicked. The hook doesn't call it again.
+pub const PANICKED: Status = 3;
+
+/// The number the hook knows a script by.
+pub type ScriptId = u32;
+
+/// The name of the function that a script exports; see [`Entry`].
+pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_script";
+
+/// The function that a script exports as [`ENTRY`].
+pub type Entry = unsafe extern "C" fn() -> *const Descriptor;
+
+/// What a script tells the hook about itself. Lives as long as the script's DLL.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Descriptor {
+    /// The interface the script was built with. Stays the first field in every version.
+    pub version: Version,
+    /// Starts the script and writes its state, which the hook passes back to `call`.
+    pub load:
+        unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
+    /// Calls the script. `data` depends on the kind; see [`Call`].
+    pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
+}
+
+// SAFETY: it only holds plain values and function pointers.
+unsafe impl Sync for Descriptor {}
+
+/// The kinds of calls into a script. A script returns [`OK`] for kinds it doesn't know.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Call {
+    /// The last call; the state is gone afterwards. No data.
+    Unload = 0,
+    /// Once per frame, with a [`Frame`].
+    Frame = 1,
+    /// A command of the script was entered in the console, with a [`Command`].
+    Command = 2,
+}
+
+/// The data of [`Call::Frame`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    /// The time since the last frame, in seconds.
+    pub elapsed: f32,
+}
+
+/// The data of [`Call::Command`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Command {
+    /// The command's name.
+    pub name: Str,
+    /// The words after it.
+    pub arguments: *const Str,
+    /// How many words.
+    pub count: usize,
+}
+
+/// How serious a log line is.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Normal output.
+    Info = 0,
+    /// Something is off, but it goes on.
+    Warning = 1,
+    /// Something failed.
+    Error = 2,
+}
+
+/// The hook's functions. All but `log` may only be called on the game's main thread, inside a
+/// call into the script.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Api {
+    /// The interface of the hook. Stays the first field in every version.
+    pub version: Version,
+    /// Writes a line into the log and the console. Works on every thread.
+    pub log: unsafe extern "C" fn(ScriptId, level: u32, text: Str),
+    /// Copies the text of the script's last error, at most `size` bytes. Returns its length.
+    pub last_error: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// Copies the script's name, which is that of its folder. As `last_error`.
+    pub name: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// Copies the path of the script's folder. As `last_error`.
+    pub folder: unsafe extern "C" fn(ScriptId, buffer: *mut c_char, size: usize) -> usize,
+    /// Registers a command for the console, with a line of help.
+    pub register_command: unsafe extern "C" fn(ScriptId, name: Str, help: Str) -> Status,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Version;
+
+    fn runs(hook: (u32, u32), script: (u32, u32)) -> bool {
+        let version = |(major, minor)| Version { major, minor };
+        version(hook).runs(version(script))
+    }
+
+    #[test]
+    fn before_1_0_the_versions_must_be_equal() {
+        assert!(runs((0, 3), (0, 3)));
+        assert!(!runs((0, 3), (0, 2)));
+        assert!(!runs((0, 3), (0, 4)));
+        assert!(!runs((0, 3), (1, 3)));
+    }
+
+    #[test]
+    fn from_1_0_on_a_newer_hook_runs_older_scripts() {
+        assert!(runs((1, 4), (1, 4)));
+        assert!(runs((1, 4), (1, 2)));
+        assert!(!runs((1, 4), (1, 5)));
+        assert!(!runs((2, 0), (1, 0)));
+    }
+}

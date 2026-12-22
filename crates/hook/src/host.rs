@@ -1,0 +1,556 @@
+//! Loads the scripts, calls them, and knows what each one owns.
+//!
+//! The state belongs to the main thread. It is never borrowed while a script runs: a script calls
+//! back into it, and a crash inside would leave it borrowed for good.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::{c_char, c_void};
+use std::fs;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+use krp_script_hook_sdk::abi::{self, Api, Call, Descriptor, Entry, Level, ScriptId, Status, Str};
+use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::System::LibraryLoader::{
+    AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
+};
+
+use crate::{guard, log};
+
+struct Script {
+    name: String,
+    folder: PathBuf,
+    descriptor: Descriptor,
+    state: *mut c_void,
+    last_error: String,
+}
+
+struct Command {
+    script: ScriptId,
+    help: String,
+}
+
+#[derive(Default)]
+struct Host {
+    scripts_folder: PathBuf,
+    copies_folder: PathBuf,
+    scripts: BTreeMap<ScriptId, Script>,
+    commands: BTreeMap<String, Command>,
+}
+
+thread_local! {
+    static HOST: RefCell<Host> = RefCell::default();
+}
+
+/// Unique over all starts, so nothing of a stopped script is taken for one of its successor
+static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+
+static API: Api = Api {
+    version: abi::VERSION,
+    log: api_log,
+    last_error: api_last_error,
+    name: api_name,
+    folder: api_folder,
+    register_command: api_register_command,
+};
+
+/// The hook's own commands, with their help.
+const COMMANDS: [(&str, &str); 6] = [
+    ("clear", "Empties the console"),
+    ("help", "Lists all commands"),
+    ("restart", "[script]: loads a script anew, or all"),
+    ("scripts", "Lists the scripts"),
+    ("start", "<script>: starts a script from the scripts folder"),
+    ("stop", "<script>: stops a script"),
+];
+
+fn with<R>(run: impl FnOnce(&mut Host) -> R) -> R {
+    HOST.with_borrow_mut(run)
+}
+
+/// Sets where the scripts are and where the hook puts the copies it loads.
+pub fn init(scripts_folder: &Path, copies_folder: &Path) {
+    with(|host| {
+        host.scripts_folder = scripts_folder.to_owned();
+        host.copies_folder = copies_folder.to_owned();
+    });
+}
+
+/// The names of the scripts in the scripts folder.
+pub fn installed() -> Vec<String> {
+    let folder = with(|host| host.scripts_folder.clone());
+    let Ok(entries) = fs::read_dir(&folder) else {
+        return vec![];
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| dll(&folder, name).is_file())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn dll(scripts_folder: &Path, name: &str) -> PathBuf {
+    scripts_folder.join(name).join(format!("{name}.dll"))
+}
+
+/// The names of the scripts that run.
+pub fn running() -> Vec<String> {
+    with(|host| {
+        host.scripts
+            .values()
+            .map(|script| script.name.clone())
+            .collect()
+    })
+}
+
+fn find(name: &str) -> Option<ScriptId> {
+    with(|host| {
+        host.scripts
+            .iter()
+            .find(|(_, script)| script.name.eq_ignore_ascii_case(name))
+            .map(|(id, _)| *id)
+    })
+}
+
+pub fn start_all() {
+    for name in installed() {
+        if let Err(error) = start(&name) {
+            log::error(error);
+        }
+    }
+}
+
+/// Starts a script from the scripts folder.
+pub fn start(name: &str) -> Result<(), String> {
+    // Also turns a name in another case into that of the folder
+    let Some(name) = installed()
+        .into_iter()
+        .find(|installed| installed.eq_ignore_ascii_case(name))
+    else {
+        return Err(format!(
+            "there is no script {name}: scripts\\{name}\\{name}.dll is missing"
+        ));
+    };
+    if find(&name).is_some() {
+        return Err(format!("{name} is already running"));
+    }
+    let id = NEXT_ID.fetch_add(1, Relaxed);
+    log::set_name(id, &name);
+    let (folder, descriptor) = load(&name, id)?;
+    with(|host| {
+        host.scripts.insert(
+            id,
+            Script {
+                name: name.clone(),
+                folder,
+                descriptor,
+                state: std::ptr::null_mut(),
+                last_error: String::new(),
+            },
+        );
+    });
+    let mut state = std::ptr::null_mut();
+    // SAFETY: the script gets the hook's own functions and a place for its state.
+    let result = guard::call(|| unsafe { (descriptor.load)(&API, id, &mut state) });
+    if result == Ok(abi::OK) {
+        with(|host| {
+            if let Some(script) = host.scripts.get_mut(&id) {
+                script.state = state;
+            }
+        });
+        log::info(format!("started {name}"));
+        return Ok(());
+    }
+    remove(id);
+    // The script has logged the reason, unless it is a fault
+    let reason = match result {
+        Err(fault) => format!(": {fault}"),
+        Ok(_) => String::new(),
+    };
+    Err(format!("{name} did not start{reason}"))
+}
+
+/// Loads a copy of a script's DLL, so that the file can be replaced while the game runs.
+fn load(name: &str, id: ScriptId) -> Result<(PathBuf, Descriptor), String> {
+    let (scripts, copies) = with(|host| (host.scripts_folder.clone(), host.copies_folder.clone()));
+    let folder = scripts.join(name);
+    let copy = copies.join(format!("{name}-{id}.dll"));
+    fs::create_dir_all(&copies)
+        .and_then(|()| fs::copy(dll(&scripts, name), &copy))
+        .map_err(|error| format!("{name} can't be copied: {error}"))?;
+
+    // DLLs that the script brings along
+    let wide_folder = wide(&folder);
+    let wide_copy = wide(&copy);
+    // SAFETY: both paths end with a zero.
+    let module = guard::call(|| unsafe {
+        AddDllDirectory(wide_folder.as_ptr());
+        LoadLibraryExW(
+            wide_copy.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        )
+    })
+    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
+    if module.is_null() {
+        // SAFETY: always safe to call.
+        let error = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
+        return Err(format!("{name} can't be loaded: {error}"));
+    }
+    // SAFETY: the module stays loaded, and the name ends with a zero.
+    let Some(entry) = (unsafe { GetProcAddress(module, abi::ENTRY.as_ptr().cast()) }) else {
+        return Err(format!(
+            "{name} is not a script: it doesn't use script!() of the SDK"
+        ));
+    };
+    // SAFETY: a function of this name has this signature.
+    let entry: Entry = unsafe { std::mem::transmute(entry) };
+    // SAFETY: the version is the first field in every version of the interface, and the rest is
+    // only read if it fits.
+    let descriptor = guard::call(|| unsafe {
+        let descriptor = entry();
+        let version = descriptor.cast::<abi::Version>().read();
+        if abi::VERSION.runs(version) {
+            Ok(descriptor.read())
+        } else {
+            Err(version)
+        }
+    })
+    .map_err(|fault| format!("{name} can't be loaded: {fault}"))?;
+    match descriptor {
+        Ok(descriptor) => Ok((folder, descriptor)),
+        Err(version) => {
+            let hook = abi::VERSION;
+            let advice = if (version.major, version.minor) > (hook.major, hook.minor) {
+                "update the hook"
+            } else {
+                "the script needs a new build"
+            };
+            Err(format!(
+                "{name} was built for version {}.{} of the interface, this hook has {}.{}: {advice}",
+                version.major, version.minor, hook.major, hook.minor
+            ))
+        }
+    }
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// Stops a script.
+pub fn stop(name: &str) -> Result<(), String> {
+    let id = find(name).ok_or_else(|| format!("{name} is not running"))?;
+    if call(id, Call::Unload, std::ptr::null()) {
+        let name = remove(id);
+        log::info(format!("stopped {name}"));
+    }
+    Ok(())
+}
+
+pub fn stop_all() {
+    for name in running() {
+        let _ = stop(&name);
+    }
+}
+
+/// Stops a script if it runs, and starts it anew.
+pub fn restart(name: &str) -> Result<(), String> {
+    if find(name).is_some() {
+        stop(name)?;
+    }
+    start(name)
+}
+
+/// Forgets a script and frees what it owns. Its DLL stays in memory: a thread it left behind
+/// would crash the game otherwise.
+fn remove(id: ScriptId) -> String {
+    with(|host| {
+        host.commands.retain(|_, command| command.script != id);
+        host.scripts
+            .remove(&id)
+            .map(|script| script.name)
+            .unwrap_or_default()
+    })
+}
+
+/// Calls a script; `false` if it crashed and is gone.
+fn call(id: ScriptId, kind: Call, data: *const c_void) -> bool {
+    let Some((call, state)) = with(|host| {
+        let script = host.scripts.get(&id)?;
+        Some((script.descriptor.call, script.state))
+    }) else {
+        return false;
+    };
+    // SAFETY: the state is the script's own, and callers pass the data that fits the kind.
+    let result = guard::call(|| unsafe { call(state, kind as u32, data) });
+    let reason = match result {
+        Ok(abi::PANICKED) => "a panic".to_owned(),
+        Err(fault) => fault.to_string(),
+        Ok(_) => return true,
+    };
+    let name = remove(id);
+    log::error(format!("{name} is switched off after {reason}"));
+    false
+}
+
+/// Calls every script once.
+pub fn frame(elapsed: f32) {
+    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    let frame = abi::Frame { elapsed };
+    for id in ids {
+        call(id, Call::Frame, (&raw const frame).cast());
+    }
+}
+
+/// What the console has to do after a command.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Clear,
+}
+
+/// Runs a line from the console.
+pub fn run(line: &str) -> Outcome {
+    let words = split(line);
+    let Some((name, arguments)) = words.split_first() else {
+        return Outcome::Done;
+    };
+    let name = name.to_ascii_lowercase();
+    let result = match (name.as_str(), arguments) {
+        ("clear", []) => return Outcome::Clear,
+        ("help", []) => {
+            help();
+            Ok(())
+        }
+        ("scripts", []) => {
+            list();
+            Ok(())
+        }
+        ("start", [script]) => start(script),
+        ("stop", [script]) => stop(script),
+        ("restart", [script]) => restart(script),
+        ("restart", []) => {
+            stop_all();
+            start_all();
+            Ok(())
+        }
+        _ => run_script_command(&name, arguments),
+    };
+    if let Err(error) = result {
+        log::error(error);
+    }
+    Outcome::Done
+}
+
+fn run_script_command(name: &str, arguments: &[String]) -> Result<(), String> {
+    if let Some((name, help)) = COMMANDS.iter().find(|(command, _)| *command == name) {
+        return Err(format!("usage: {name} {help}"));
+    }
+    let script = with(|host| host.commands.get(name).map(|command| command.script))
+        .ok_or_else(|| format!("there is no command {name}; help lists them"))?;
+    let arguments: Vec<_> = arguments.iter().map(|word| Str::new(word)).collect();
+    let command = abi::Command {
+        name: Str::new(name),
+        arguments: arguments.as_ptr(),
+        count: arguments.len(),
+    };
+    call(script, Call::Command, (&raw const command).cast());
+    Ok(())
+}
+
+fn help() {
+    for (name, help) in COMMANDS {
+        log::info(format!("{name} {help}"));
+    }
+    let lines: Vec<_> = with(|host| {
+        host.commands
+            .iter()
+            .filter_map(|(name, command)| {
+                let script = &host.scripts.get(&command.script)?.name;
+                Some(format!("{name} {} ({script})", command.help))
+            })
+            .collect()
+    });
+    for line in lines {
+        log::info(line);
+    }
+}
+
+fn list() {
+    let running = running();
+    let installed = installed();
+    if installed.is_empty() {
+        let folder = with(|host| host.scripts_folder.display().to_string());
+        log::info(format!("there are no scripts in {folder}"));
+    }
+    for name in installed {
+        let state = if running.contains(&name) {
+            "running"
+        } else {
+            "stopped"
+        };
+        log::info(format!("{name}: {state}"));
+    }
+}
+
+/// Splits a line into words. Quotes keep words with spaces together.
+fn split(line: &str) -> Vec<String> {
+    let mut words = vec![];
+    let mut word: Option<String> = None;
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                word.get_or_insert_default();
+            }
+            c if c.is_whitespace() && !quoted => words.extend(word.take()),
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// What the last word of a line could become: names of commands, or of scripts after the hook's
+/// own commands that take one.
+pub fn completions(line: &str) -> Vec<String> {
+    let (before, word) = match line.rfind(' ') {
+        Some(space) => line.split_at(space + 1),
+        None => ("", line),
+    };
+    let candidates = match before.trim() {
+        "" => {
+            let mut names: Vec<_> = COMMANDS
+                .iter()
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
+            names.extend(with(|host| {
+                host.commands.keys().cloned().collect::<Vec<_>>()
+            }));
+            names.sort_unstable();
+            names
+        }
+        "start" => {
+            let running = running();
+            let mut names = installed();
+            names.retain(|name| !running.contains(name));
+            names
+        }
+        "stop" => running(),
+        "restart" => installed(),
+        _ => vec![],
+    };
+    let word = word.to_ascii_lowercase();
+    candidates
+        .into_iter()
+        .filter(|name| name.to_ascii_lowercase().starts_with(&word))
+        .collect()
+}
+
+/// Runs a function of the interface for a script. A panic must not leave it: it would end the
+/// game.
+fn answer(id: ScriptId, run: impl FnOnce(&mut Host) -> Result<(), (Status, String)>) -> Status {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        with(|host| {
+            let (status, error) = match run(host) {
+                Ok(()) => return abi::OK,
+                Err(error) => error,
+            };
+            if let Some(script) = host.scripts.get_mut(&id) {
+                script.last_error = error;
+            }
+            status
+        })
+    }));
+    result.unwrap_or(abi::FAILED)
+}
+
+/// Copies a text of a script into its buffer.
+///
+/// # Safety
+/// The buffer must have room for `size` bytes.
+unsafe fn copy(
+    id: ScriptId,
+    buffer: *mut c_char,
+    size: usize,
+    text: impl FnOnce(&Script) -> String,
+) -> usize {
+    let text = with(|host| host.scripts.get(&id).map(text)).unwrap_or_default();
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), buffer.cast(), text.len().min(size));
+    }
+    text.len()
+}
+
+unsafe extern "C" fn api_log(id: ScriptId, level: u32, text: Str) {
+    let level = match level {
+        0 => Level::Info,
+        1 => Level::Warning,
+        _ => Level::Error,
+    };
+    // SAFETY: the script passes a valid text. It is copied before the log is locked.
+    let text = unsafe { text.read() };
+    log::write_as(id, level, &text);
+}
+
+unsafe extern "C" fn api_last_error(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: the script passes a buffer of this size.
+    unsafe { copy(id, buffer, size, |script| script.last_error.clone()) }
+}
+
+unsafe extern "C" fn api_name(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: as above.
+    unsafe { copy(id, buffer, size, |script| script.name.clone()) }
+}
+
+unsafe extern "C" fn api_folder(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
+    // SAFETY: as above.
+    unsafe {
+        copy(id, buffer, size, |script| {
+            script.folder.display().to_string()
+        })
+    }
+}
+
+unsafe extern "C" fn api_register_command(id: ScriptId, name: Str, help: Str) -> Status {
+    // SAFETY: the script passes valid texts.
+    let (name, help) = unsafe { (name.read().to_ascii_lowercase(), help.read()) };
+    answer(id, |host| {
+        if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '"') {
+            return Err((abi::FAILED, format!("{name:?} is not one word")));
+        }
+        if COMMANDS.iter().any(|(command, _)| *command == name) {
+            return Err((abi::FAILED, format!("{name} is a command of the hook")));
+        }
+        if let Some(owner) = host.commands.get(&name).map(|command| command.script)
+            && owner != id
+        {
+            let owner = host.scripts.get(&owner).map(|script| script.name.clone());
+            return Err((abi::TAKEN, owner.unwrap_or_default()));
+        }
+        host.commands.insert(name, Command { script: id, help });
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split;
+
+    #[test]
+    fn quotes_keep_words_together() {
+        assert_eq!(
+            split(r#"say "two words" three"#),
+            ["say", "two words", "three"]
+        );
+        assert_eq!(split(r#"say """#), ["say", ""]);
+        assert_eq!(split("  "), Vec::<String>::new());
+    }
+}

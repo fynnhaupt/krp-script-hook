@@ -5,7 +5,7 @@ scopes = ["krp-script-hook"]
 
 # Built by the Deploy workflow's build-hook job
 [[packages.krp-script-hook.assets]]
-path = "artifacts/krp_script_hook.dll"
+path = "artifacts/krp_script_hook.dlo"
 
 [packages.krp-script-hook-sdk]
 versioned_files = ["crates/sdk/Cargo.toml", "Cargo.lock"]

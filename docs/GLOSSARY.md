@@ -24,3 +24,15 @@ _Avoid_: test plugin
 
 **Test track**:
 The track built for runtime checks, with a loop, a row of surfaces and a ramp. Installed as `krptest`, `krptest_pads` and `krptest_ramp`, which differ only in where the kart starts.
+
+**Hook**:
+The DLL `krp_script_hook.dlo`, which Kart Racing Pro loads as a plugin and which runs the scripts.
+_Avoid_: mod loader, framework
+
+**Script**:
+A DLL written against the SDK that the hook loads from its own folder in the game's `scripts` folder. The folder's name is the script's name.
+_Avoid_: mod, plugin (that is what the game loads itself), resource
+
+**Console**:
+The hook's window over the picture with the log and an input line for commands. Not the text window of a dedicated server.
+_Avoid_: terminal, chat

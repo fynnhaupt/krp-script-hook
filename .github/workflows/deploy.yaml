@@ -2,7 +2,7 @@ name: Deploy
 
 # On every push to main:
 # - releases every package whose version has no tag yet (after a release PR is merged):
-#   the hook with its DLL attached; the SDK is also published to crates.io if its version is not there yet
+#   the hook with krp_script_hook.dlo attached; the SDK is also published to crates.io if its version is not there yet
 # - opens or updates the release PR (chore/prepare-releases) while change files wait in .changeset/
 #
 # Publishing to crates.io uses trusted publishing (OIDC), configured on crates.io
@@ -45,12 +45,15 @@ jobs:
       - if: steps.hook.outputs.release == 'true'
         uses: dtolnay/rust-toolchain@stable
       - if: steps.hook.outputs.release == 'true'
-        run: cargo build --release -p krp-script-hook
+        # The game loads plugins that end in .dlo
+        run: |
+          cargo build --release -p krp-script-hook
+          cp target/release/krp_script_hook.dll krp_script_hook.dlo
       - if: steps.hook.outputs.release == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: krp-script-hook-dll
-          path: target/release/krp_script_hook.dll
+          name: krp-script-hook-dlo
+          path: krp_script_hook.dlo
           if-no-files-found: error
 
   knope-deploy:
@@ -78,7 +81,7 @@ jobs:
       - if: needs.build-hook.outputs.release == 'true'
         uses: actions/download-artifact@v8.0.2
         with:
-          name: krp-script-hook-dll
+          name: krp-script-hook-dlo
           path: artifacts
       - run: knope release
         env:
