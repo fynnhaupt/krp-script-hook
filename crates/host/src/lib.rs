@@ -2,9 +2,11 @@
 //! into the game.
 
 pub mod ansi;
+pub mod bytes;
 pub mod game;
 pub mod guard;
 pub mod log;
+pub mod results;
 pub mod scripts;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
