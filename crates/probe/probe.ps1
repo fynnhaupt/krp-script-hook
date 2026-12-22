@@ -14,19 +14,31 @@ crates\probe\probe.ps1 start -Track krptest
 crates\probe\probe.ps1 send 'steer 0' 'throttle 0' 'start'
 crates\probe\probe.ps1 lap
 
+.EXAMPLE
+crates\probe\probe.ps1 start -Name a
+crates\probe\probe.ps1 start -Name b -Kart b_kz1
+crates\probe\probe.ps1 send -Name b 'state'
+crates\probe\probe.ps1 stop -Name a
+crates\probe\probe.ps1 stop -Name b
+
 .DESCRIPTION
 start   Builds and installs the probe, starts a test session and waits for the pit.
         -Kart and -Track pick the kart and the track.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
-stop    Closes the game and removes the probe from it.
+stop    Closes the game, and removes the probe with the last one.
 track   Builds the test track with Blender and installs it into the game's mods folder, as three
         tracks that differ in where the kart starts: krptest on the loop's straight, krptest_pads
         in front of the row of surfaces, krptest_ramp in front of the ramp.
 lap     Drives around krptest for -Seconds at -Speed (m/s), once the kart is on track. Needs Python.
+
+-Name runs several games at once. Each has a folder (krpprobe-<name>) and a profile
+(krptest-<name>) of its own; without it they are krpprobe and krptest. Start the games one after
+the other. They share the installed probe, so changing it means stopping them all.
 #>
 param(
     [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'send', 'stop', 'track', 'lap')][string]$Action,
     [Parameter(Position = 1, ValueFromRemainingArguments)][string[]]$Commands,
+    [ValidatePattern('^[a-zA-Z0-9]*$')][string]$Name = '',
     [string]$Kart = 'c_kf1',
     [string]$Track = 'essay',
     [int]$Seconds = 75,
@@ -35,7 +47,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $appId = 415600
-$testProfile = 'krptest'
+$suffix = if ($Name) { "-$Name" } else { '' }
+$testProfile = "krptest$suffix"
 
 $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamExe
 $libraries = Select-String -Path "$(Split-Path $steam)\steamapps\libraryfolders.vdf" -Pattern '"path"\s+"(.+)"' |
@@ -44,14 +57,48 @@ $library = $libraries | Where-Object { Test-Path "$_\steamapps\appmanifest_$appI
 if (-not $library) { throw 'Kart Racing Pro is not installed in any Steam library.' }
 $game = "$library\steamapps\common\Kart Racing Pro"
 $plugin = "$game\plugins\krpprobe.dlo"
-$parameters = "$game\krpprobe.ini"
+$parameters = "$game\krpprobe$suffix.ini"
 
 $userData = "$([Environment]::GetFolderPath('MyDocuments'))\PiBoSo\Kart Racing Pro"
-$folder = "$userData\krpprobe"
+$folder = "$userData\krpprobe$suffix"
 $log = "$folder\log.txt"
 $position = "$folder\position.txt"
+$processFile = "$folder\process.txt"
 
-function Get-Game { Get-Process kart -ErrorAction SilentlyContinue | Select-Object -First 1 }
+# The running game that `start` noted in this file. Windows reuses process ids, hence the start time
+function Get-Game([string]$File = $processFile) {
+    if (-not (Test-Path $File)) { return }
+    $id, $started = Get-Content $File
+    Get-Process -Id $id -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -eq 'kart' -and $_.StartTime.Ticks -eq $started }
+}
+
+function Test-AnyGame { [bool](Get-Item "$userData\krpprobe*\process.txt" | Where-Object { Get-Game $_.FullName }) }
+
+function Start-Steam {
+    $active = 'HKCU:\Software\Valve\Steam\ActiveProcess'
+    $ready = { (Get-Process steam -ErrorAction SilentlyContinue) -and (Get-ItemProperty $active).ActiveUser }
+    if (& $ready) { return }
+    Start-Process $steam '-silent'
+    if (-not (Wait-Until $ready 60)) { throw 'Steam did not log in.' }
+}
+
+# Steam starts a game only once, so this starts it directly. With SteamAppId set, the game does
+# not hand itself back to Steam; it still needs Steam to run.
+function Start-Game([string]$Arguments) {
+    $before = $env:SteamAppId
+    $env:SteamAppId = $appId
+    try { $process = Start-Process "$game\kart.exe" $Arguments -WorkingDirectory $game -PassThru }
+    finally { $env:SteamAppId = $before }
+    Set-Content $processFile $process.Id, $process.StartTime.Ticks
+}
+
+# A running game keeps the plugin's file open
+function Install-Probe([string]$Dll) {
+    if ((Test-Path $plugin) -and (Get-FileHash $plugin).Hash -eq (Get-FileHash $Dll).Hash) { return }
+    if (Test-AnyGame) { throw 'The probe has changed. Stop the other games first.' }
+    Copy-Item $Dll $plugin
+}
 
 function Read-Log { if (Test-Path $log) { @(Get-Content $log) } else { @() } }
 
@@ -87,21 +134,26 @@ function New-TestProfile {
     Copy-Item "$target\profile.ini" "$target\profile.ini.bak" -Force
 }
 
-function Remove-Probe { Remove-Item $plugin, $parameters -ErrorAction SilentlyContinue }
+function Remove-Probe {
+    Remove-Item $parameters, $processFile -ErrorAction SilentlyContinue
+    if (-not (Test-AnyGame)) { Remove-Item $plugin -ErrorAction SilentlyContinue }
+}
 
 switch ($Action) {
     'start' {
-        if (Get-Game) { throw 'The game is already running.' }
+        if (Get-Game) { throw 'This game is already running. Use -Name to start another one.' }
         $root = Resolve-Path "$PSScriptRoot\..\.."
         cargo build --release --quiet --manifest-path "$root\Cargo.toml" -p krp-script-hook-probe
         if ($LASTEXITCODE) { throw 'The build failed.' }
         New-TestProfile
         New-Item -ItemType Directory -Force $folder | Out-Null
         Remove-Item $log, $position, "$folder\commands.txt" -ErrorAction SilentlyContinue
-        Copy-Item "$root\target\release\krp_script_hook_probe.dll" $plugin
+        Install-Probe "$root\target\release\krp_script_hook_probe.dll"
         Set-Content $parameters '[kart]', "kart_id=$Kart", '', '[track]', "track_id=$Track" -Encoding Ascii
-        Start-Process $steam "-applaunch $appId -testing -set profile $testProfile -set params krpprobe.ini"
-        $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' } 45
+        Start-Steam
+        Start-Game "-testing -set profile $testProfile -set params $(Split-Path $parameters -Leaf)"
+        $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' -or -not (Get-Game) } 45
+        $inPit = $inPit -and (Get-Game)
         Show-Log
         if (-not $inPit) {
             if (-not (Get-Game)) { Remove-Probe }
@@ -140,8 +192,6 @@ switch ($Action) {
     'stop' {
         $process = Get-Game
         if ($process) {
-            # Only a game that the probe started may be closed
-            if (-not (Test-Path $plugin) -or (Read-Log | Select-Object -Last 1) -notmatch '^ *\d+ (?!SHUTDOWN)') { throw 'The probe did not start this game.' }
             $process.CloseMainWindow() | Out-Null
             if (-not $process.WaitForExit(15000)) { throw 'The game did not close.' }
         }

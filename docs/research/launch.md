@@ -36,6 +36,8 @@ With a start mode other than `0`, the shutdown (`0x11f300`) does not write `last
 
 Engine init calls `0x1a36b0`, which checks the size and checksum of `steam_api64.dll` and then calls `SteamAPI_RestartAppIfNecessary(415600)`. If that returns true, the process ends and Steam starts the game anew. The options survive that restart (observed).
 
+With the environment variable `SteamAppId` set to `415600`, the call returns false and the process goes on (observed). Steam must still be running.
+
 ## Test session
 
 In start mode `1`, game event 0 reads the parameter file, starts a local server (`0x162080`) and opens the `connection` screen. Without `-set params`, the file is `testing.ini` in the game folder.
@@ -113,6 +115,17 @@ Game event 1 (`0x11eed0`) makes engine call 868 once per frame, right before it 
 - The keyboard does not reach the game in the background (see [engine-calls.md](engine-calls.md#keyboard)). A plugin that sets the controls through the engine dispatcher does not need it.
 - `[framerate] cap` in `core.ini` limits the frame rate, `10`–`1000`, default `200`.
 
+## Several games at once
+
+Runtime check (2026-12-22, `release14`): two games ran at once in test sessions.
+
+- While one game runs, `steam.exe -applaunch` does not start another, and neither does `kart.exe` alone, which hands itself back to Steam. `kart.exe` with `SteamAppId` set does start a second one.
+- `kart.exe` imports nothing commonly used to keep a second instance out: no mutex, no window search.
+- Both drove at the same time on different tracks, each with its own profile and parameter file, and gained speed alike. Closing one left the other running.
+- Only the first game held a UDP port (54410). The second ran its test session without one; whether two games can meet on one server was not tried.
+
+`probe.ps1 -Name` runs games this way.
+
 ## Screenshots
 
 - F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1a7610`, inferred), as `screenNNN.jpg` in the window's size. Any folder works. While the window is minimized, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
@@ -144,4 +157,4 @@ Not covered: replays, sessions with other players, `-directconnect`, `-connect` 
 ## Unknowns
 
 - What other failed starts look like from outside. The engine shows a message box when it cannot create its OpenGL context (`0x2bb940`).
-- Whether a second client or a dedicated server can run on the same PC, next to the game.
+- Whether two clients on the same PC can join one server, and whether a dedicated server can run next to the game.
