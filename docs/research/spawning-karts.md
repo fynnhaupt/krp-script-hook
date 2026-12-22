@@ -67,26 +67,9 @@ The new vehicle goes into pool 1. `0x1e90b0(handle)` returns its object, which s
 
 ### Preload calls (535–552)
 
-These are **not needed for 479**, which reads the files itself. They load the same files into small records, from which the game builds the vehicles of pools 2 and 3 ([vehicle pools](vehicle.md#vehicle-pools)). "Load" calls return `0` or `1`.
+These are **not needed for 479**, which reads the files itself. They load the same files into small records, from which the game builds the vehicles of pools 2 and 3 ([vehicle pools](vehicle.md#vehicle-pools)). Their arguments are in [engine-calls.md](engine-calls.md#shared-kart-files-535552).
 
-| Load | Free | Arguments of the load call |
-| ---- | ---- | -------------------------- |
-| 535 `0x21d330` | 536 | `(int* out, char* kart file)` |
-| 537 `0x21d780` | 538 | `(int* out, char* kit file)` |
-| 539 `0x21d890` | 540 | `(int* out, char* chassis file)` |
-| 541 `0x21e630` | 542 | `(int* out, char* engine file)` |
-| 543 `0x21f0a0` | 544 | `(int* out, char* tyres file)` |
-| 545 `0x21f340` | 546 | `(int* out, char* driver file)` |
-| 547 `0x21f420` | 548 | `(int* out, char* file, int kind)`: `0` front bumper, `1` sidepods, `2` rear bumper |
-
-| Call | Function | Arguments |
-| ---- | -------- | --------- |
-| 549 | `0x21f630` | `(kart, kit, char* chassis, engine, tyres, driver, front bumper, sidepods, rear bumper)`: copies out the ids the kart and the kit ask for |
-| 550 | `0x21f770` | `(kart, engine, out, char* file)`: reads a saved setup made for this kart |
-| 551 | `0x221040` | `(int* out, kart, kit, chassis, engine, tyres, driver, front bumper, sidepods, rear bumper)`: a pool 2 vehicle, for drawing |
-| 552 | `0x2211d0` | `(int* out, int world, the same nine, char* kart name)`: a pool 3 vehicle, which stands for a remote kart and is moved, not simulated (inferred from the order of the game's call at `0x7fc00`) |
-
-The arguments without a type are handles from the load calls. All of them except 550 returned `0` with the `c_kf1` files above. The vehicles from 551 and 552 were freed with 528 and 532, then the records with 536–548 (observed).
+With the `c_kf1` files above, all of them except 550, which was not called, returned `0`: the load calls 535–547, 549, then 551 and 552 with the handles from the load calls. The two vehicles were freed with 528 and 532, the records with 536–548 (observed).
 
 ## Life of a spawned kart
 
@@ -205,7 +188,6 @@ Not covered: race sessions, playing online, replays, laps of a spawned kart, dam
 ## Unknowns
 
 - Whether the timing, the recorder and the `mtrackm` screen accept a slot filled by hand.
-- What 550 writes. It was not called.
 - What happens online: other players do not get the kart, since only the player's own is sent (inferred).
 - How many karts can run before the game slows down.
 - Only a person can check: how the spawned kart sounds, and how its slipstream feels.
