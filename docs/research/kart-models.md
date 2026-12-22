@@ -23,23 +23,24 @@ Addresses are RVAs. Statements without a mark were read from the code. "Observed
 | Kart without driver | Struct field `0x12E0` = `1` | observed |
 | Seated driver without kart | Pose, then engine call 93 `(model, 1)` on the kart's models. The next pose shows them again | observed |
 | Standing driver | Engine calls only, [see below](#a-standing-driver) | observed |
-| Driver raises an arm, cheers, takes a hand to the lever | Struct fields `0x136C`–`0x1388`, [see below](#driver) | observed in part |
+| Driver raises an arm, cheers, takes a hand to the shift lever | Struct fields `0x136C`–`0x1388`, [see below](#driver) | observed in part |
+| Cockpit view of an own kart | Build without flag `4`, pose with [mode `1`–`3`](#posing) | observed |
 | Remove it | `0x737f0(block)`, 528 for the vehicle description | observed, the number of models was as before |
 
-It is a picture only: nothing can run into it. For a kart with physics see [spawning-karts.md](spawning-karts.md); the model is the same.
+It is a picture only: nothing can run into it, and it has no exhaust or tyre smoke. For a kart with physics, its smoke and turning on the sounds of a model see [spawning-karts.md](spawning-karts.md); the model is the same.
 
 The functions here are not engine calls but functions of the game module. They were called from the game's main thread, between two engine calls.
 
 ## Recipe: a ghost
 
-Memory of the script: one model block of 33,016 bytes (`0x80F8`), one [512 struct](vehicle.md#the-512-struct) of 5,716 bytes, one setup record of 204 bytes. **Clear the struct before the first use.** 526 does not fill all of it, and garbage in the damage level of a detachable part crashed the game at `0x7968e` (observed).
+Memory of the script: one model block of 33,016 bytes (`0x80F8`), one [512 struct](vehicle.md#the-512-struct) of 5,716 bytes, one setup record of 204 bytes. **Clear the struct and the record before the first use.** 526 does not fill all of the struct, and garbage in the damage level of a detachable part crashed the game at `0x7968e` (observed). 525 adds to the value at offset 108 of the record instead of setting it (`0x1e0690`), so clear the record before every 525.
 
 | Step | Call |
 | ---- | ---- |
 | 1. Find the kart and the bodywork | `0x15220(int* out, kart id)`, `0x2abf0(int* out, bodywork id)`; `0` = found |
 | 2. Load the description that the pose needs | Engine call 524 `(int* handle, nine files)`, [below](#the-nine-files-of-524) |
 | 3. Get a setup | Engine call 525 `(handle, record)` gives the default setup |
-| 4. Build the models | `0x64380(…)`, [16 arguments](#building-from-files), `0` = done. Flags `5` for a ghost |
+| 4. Build the models | `0x64380(…)`, [16 arguments](#building-from-files). Flags `5` for a ghost. It always returns `0`, also when files are missing |
 | 5. Make the struct from a made-up pose | Engine call 526 `(handle, struct, pose, record)`, [pose](#the-pose-of-526) |
 | 6. Add what 526 leaves out, if wanted | Driver's hands, pedals, dirt: [fields](#what-the-pose-reads) |
 | 7. Pose and show | `0x7c8a0(block, struct, 0, 0, 0, 0)`. `0` = done, `1` = the block is hidden |
@@ -49,7 +50,7 @@ Memory of the script: one model block of 33,016 bytes (`0x80F8`), one [512 struc
 
 - **A ghost of the player's own kart** needs no 524 and 525: the slot holds a handle of the same kind at `0x9EBC` and the setup at `0x9BF8` (observed), and the ids at `0x30` and after ([game-state.md](game-state.md#layout)).
 - **Step 4 stops the game for 0.3 to 0.5 s** (observed: 323, 408 and 516 ms). Do it in the pit, or preload.
-- Until the first pose the kart stands at the world's origin (observed), so pose it in the same frame.
+- Until the first pose the kart stands at the world's origin (observed), so pose it in the same frame. The hidden flag is clear after building.
 - The block outlives a trip to the pit and back (observed). It was also still allocated when a session was left; there the program ended without an error (observed). Going on to the menu and to the next session with a block was not tried. Free it at the end of the session at the latest.
 - `0x737f0` frees the models but does not clear the block. Clear it, or build again into it; both builders clear it first. Do not call it twice (inferred).
 - On the stock track `essay` the kart casts a shadow (observed). On the test track none was visible.
@@ -79,13 +80,13 @@ File 6 is the driver's physics file. With `driver\driver.cfg`, which describes t
 | Offset | Type | Field | Goes to struct |
 | ------ | ---- | ----- | -------------- |
 | 0 | `f32[16]` | kart matrix, four rows, position in the last column | `0x18` |
-| 64 | `f32[4]` | flex of the chassis at each corner | `0xE4` |
+| 64 | `f32[4]` | flex of the chassis at each corner, in radians: turns that corner with its wheel about the kart's forward axis. `0.5` at the left front pushed the wheel into the ground (observed) | `0xE4` |
 | 80 | `f32[2]` | rotation of the front wheels, left and right, in degrees | `0x184`, `0x240` (observed) |
 | 88 | `f32[2]` | speed of the front wheels, rad/s | `0x180`, `0x23C` (observed) |
 | 96 | `f32` | rotation of the rear axle, degrees | rear wheels, `0x480` (observed) |
 | 100 | `f32` | speed of the rear axle, rad/s | rear wheels, `0x47C` (observed) |
-| 104, 108 | `f32` | an angle of the left and right spindle, added to the steering (meaning not settled) | in the matrices |
-| 112, 116 | `f32` | a second one, left and right (meaning not settled) | in the matrices |
+| 104, 108 | `f32` | left and right front wheel: tilt about the kart's forward axis, in degrees, the same direction on both sides (observed) | spindle and wheel matrices |
+| 112, 116 | `f32` | left and right front wheel: degrees added to its steering angle (observed: `30` gave a heading of 29.4 and 30.6, `0` gave −0.6 and 0.6) | the same, and the heading at `+0x40` of the spindle |
 | 120 | `f32` | steer, −1 to 1 | `0x58`, and in degrees `0x5C` |
 | 124 | `int` | `1`: take the next value | |
 | 128 | `f32` | how far the radiator is covered | `0xD8` |
@@ -118,14 +119,14 @@ Empty text (not a null pointer) stands for "no paint". Without paints kart and s
 
 | Flag | Meaning | Used by the game for |
 | ---- | ------- | -------------------- |
-| `0x01` | no sounds and no smoke | trainers |
+| `0x01` | no sounds | trainers |
 | `0x02` | no shadows | the kart in the menus |
 | `0x04` | no cockpit set | every kart but the player's |
 | `0x08` | no driver | the kart in the menus |
-| `0x10` | the `temporary` models of the `gfx.cfg` files instead of `model`, without shadows and dash | — |
+| `0x10` | the `temporary` models of the `gfx.cfg` files instead of `model`, without shadows, dash, sounds and reflection map | — |
 | `0x20` | leave out some textures when loading (`skip` of engine calls 81–84, 156 and 157) | the kart in the menus |
 
-The game passes `0` for the player, `4` for other karts and replays, `5` for trainers and `0x2D` in the menus. No stock file has `temporary` keys, so with `0x15` the function returned `0` and built nothing (observed).
+The game passes `0` for the player, `4` for other karts and replays, `5` for trainers and `0x2D` in the menus. No stock file has `temporary` keys, so with `0x15` the function built nothing (observed).
 
 ### Building from preloaded models
 
@@ -145,8 +146,9 @@ The game preloads the parts of karts that may join, and then copies them. A scri
 Lookups for the indexes: `0x2c3a0` intake, `0x2d190` helmet, `0x2ec30` dash, each `(int* out, id)`.
 
 - `0x71530` returns `1` and builds nothing if the chassis, the tyres, or a bumper or sidepod is not preloaded (observed). Other missing parts are only left out.
-- `0x72de0` loads what was left out. It does not remember that: **called a second time on a kart whose dash was not preloaded, it loaded the dash again**, and the first one stayed behind on the track as a model that nobody owns (observed). With the dash preloaded, two calls left no model behind (observed). So preload everything, and repaint at will.
-- The preloaders do nothing for a part that is there already. Beyond these numbers they give up: chassis 10, tyres 1, engines 5, drivers 2, seats 2, each kind of bodywork part 10, fuel tanks 5, intakes 5, helmets 5, dashes 5. **With one tyre type preloaded, a kart on another type cannot use this way.** The game then uses the shared models in `misc\temporary\`, if there are any.
+- `0x72de0` loads what was left out, but remembers only the driver and the helmet as loaded. **Called a second time, it loads a dash or intake that was not preloaded again**, and after freeing one model of each stayed behind on the track with no owner (observed). Seat, engine and fuel tank are read to do the same. With everything preloaded, two calls left no model behind (observed). So preload everything, and repaint at will.
+- `0x72de0` also loads the sounds, even for a block built with flags `5` (observed: `0x5E20` and `0x5E30` went to `1`). They stay silent until `0x74430` turns them on.
+- The preloaders do nothing for a part that is there already. Beyond these numbers they give up: chassis 10, tyres 1, engines 5, drivers 2, seats 2, each kind of bodywork part 10, fuel tanks 5, intakes 5, helmets 5, dashes 5, both kinds together. **With one tyre type preloaded, a kart on another type cannot use this way.** The game then uses the shared models in `misc\temporary\`, if there are any.
 - The numbers are shared with the game. In an online session it preloads too, so a script takes places from it (inferred).
 - The game frees all preloaded parts at the end of a session (game event 44, `0x31320`). Free the karts before (inferred).
 
@@ -154,14 +156,15 @@ Lookups for the indexes: `0x2c3a0` intake, `0x2d190` helmet, `0x2ec30` dash, eac
 
 | Function | Does |
 | -------- | ---- |
-| `0x64df0`, `0x65e60` | Swap bodywork, intake and dash in an existing block; for the kart in the menus (`0x116c60`). New parts stay hidden if the block is hidden (read in `0x65e60`) |
+| `0x64df0`, `0x65e60` | Swap bodywork with fuel tank, intake and dash: free the old models and load the new ones from files. The first does one set, the second both sets of a block, and keeps the new parts hidden if the block is hidden. For the kart in the menus (`0x116c60`); not tried |
 | `0x731f0(kart index, bodywork index, paint id, model*)` | Finds a paint file and paints one model with it (engine call 158) |
 | `0x73570(block)` | Hides everything |
 | `0x735e0(block)` | Clears the hidden flag. The next pose shows the kart |
 | `0x73790(block, f32)` | Alpha of all models (engine call 96) |
-| `0x737f0(block)` | Frees models, shadows, sounds and smoke |
+| `0x737f0(block)` | Frees models, shadows, sounds and reflection map |
 | `0x63c50`, `0x63e30` | Show and hide all models of one [set](#a-set) |
 | `0x641a0`, `0x64040` | Show the cockpit set only in one viewport, hide the outside set there (engine calls 95 and 94) |
+| `0x74430(block, f32, f32)`, `0x744b0(block)` | Sounds on, off, [spawning-karts.md](spawning-karts.md#model) |
 | `0x28880(vehicle, setup out, setup in, flags)` | Copies a setup field by field. Flag `1` leaves the fuel, `2` tyre set and pressures, `4` the fields 24 and 25 |
 
 ## Posing
@@ -175,11 +178,13 @@ Lookups for the indexes: `0x2c3a0` intake, `0x2d190` helmet, `0x2ec30` dash, eac
 | `2` | as `1`, without steering wheel, dash, driver and helmet |
 | `3` | as `1`, without driver and helmet |
 
-`dash data` may be `0`. Weather `2` (rain) picks the wet visor and suit. `viewport` is its number plus 1. It also runs sounds and smoke, which do nothing for a block built with flag `1`. A script's kart needs mode `0`; the others were not tried.
+`dash data` may be `0`. Weather `2` (rain) picks the wet visor and suit. `viewport` is its number plus 1. It also updates the sounds, even while the block is hidden; that does nothing until they are turned on.
+
+A ghost needs mode `0`. The other modes need a block built without flag `4`, else they work like `0`. With flags `1` and viewport `1` they showed what the table says in the driver's view, and with viewport `2` that view kept the outside set (observed). In mode `1` the driver had no head: the cockpit helmet is not visible from outside. The cockpit set took 22 more models. `0x71530` builds only the outside set.
 
 ### What the pose reads
 
-Fields of the 512 struct that `0x77340` uses. A script may set every one of them by hand.
+Fields of the 512 struct that `0x77340` uses. A script may set them by hand after 526.
 
 | Offset | Moves |
 | ------ | ----- |
@@ -188,9 +193,9 @@ Fields of the 512 struct that `0x77340` uses. A script may set every one of them
 | `0x8C`, `0x90` | throttle and brake pedal, and the driver's feet, 0 to 1 |
 | `0x94`, `0x98`, `0x9C` | front brake lever, clutch lever, shift lever |
 | `0xD8`, `0xDC` | cover of the radiator |
-| `0xF4` + 188·i | wheel i (left front, right front, left rear, right rear): matrix `+0x28`; speed `+0x8C`, from 10 rad/s the blurred rim, from 20 and 65 other tyre pictures; rotation `+0x90`; radius `+0x94`; dirt `+0x9C`, `+0xA0`, `+0xA4` (steps at 0.1 and 0.7); wear `+0xAC` (steps at 0.015, 0.3, 0.6) |
+| `0xF4` + 188·i | wheel i (left front, right front, left rear, right rear): matrix `+0x28`; speed `+0x8C`, from 10 rad/s the blurred rim, from 20 and 65 other tyre pictures; rotation `+0x90`, which turns only the front brake disc: the wheel itself turns with its matrix, so use offset 80 of the pose; radius `+0x94`; dirt `+0x9C`, `+0xA0`, `+0xA4` (steps at 0.1 and 0.7); wear `+0xAC` (steps at 0.015, 0.3, 0.6) |
 | `0x3E4` + 76·i | front spindles: matrix, and the heading at `+0x40` |
-| `0x47C`, `0x480` | speed of the rear axle (blurs the chain from 10), its rotation |
+| `0x47C`, `0x480` | speed of the rear axle (blurs the chain from 10), its rotation (sprocket, chain, rear brake disc) |
 | `0x488` | tyre type, which picks the tyre's picture |
 | `0x48C`, `0x490` + 244·i | number of detachable parts, and each: hit `+0x64`, damage level `+0x68`, came off `+0x6C`, matrices |
 | `0x12DC` | wing |
@@ -199,30 +204,30 @@ Fields of the 512 struct that `0x77340` uses. A script may set every one of them
 | `0x1364`, `0x1368` | tucked, how far |
 | `0x136C`–`0x1378` | right hand |
 | `0x137C`–`0x1388` | left hand |
-| `0x138C`, `0x1398` | looking to a side |
+| `0x138C`, `0x1398` | looking to a side: `1` left, `2` right; how far, 0 to 1 |
 | `0x13B4` | lean of the head; half the value, limited to ±1 |
 
 ### Driver
 
-The driver is one model with bones. Clips from `driver.anm` and its followers are mixed by weight, then two bone chains bring the hands to the wheel or to what they reach for.
+The driver is one model with bones. Clips from `driver.anm` and its followers are mixed by weight. The hands on the wheel come from the clip `steer`. Two bone chains take over only when a hand reaches for the shift lever, the intake or the radiator (read; `0x77340`).
 
 | Hand fields | Meaning |
 | ----------- | ------- |
 | `0x136C` (right), `0x137C` (left) | what the hand does, below; `0` = at the wheel |
 | `0x1370`, `0x1380` | place in the clip, 0 to 1 |
-| `0x1374`, `0x1384` | `1`: use the next value; `0`: the gesture has its full weight |
-| `0x1378`, `0x1388` | how far the hand has gone, 0 to 1 |
+| `0x1374`, `0x1384` | `1`: the clip is weighted with the next value; `0`: the clip has its full weight |
+| `0x1378`, `0x1388` | how far the hand has gone, 0 to 1. The bone chains use it in both cases |
 
 | Value of `0x136C` | Does | Checked |
 | ----------------- | ---- | ------- |
-| `1`, `2` | to the shift lever | `1` observed |
+| `1`, `2` | to the shift lever, shifting up or down | observed |
 | `3` | raises an arm | observed |
 | `4` | complains | read |
 | `5` | cheers | observed |
 | `6` | angry | read |
 | `7` | thumbs up | observed |
 | `8` | pulls a tear-off from the visor | read |
-| `9` | front brake lever | read |
+| `9` | front brake lever | tried on `b_kz1`, which has none: the hand stays at the wheel |
 | `10` | covers the intake silencer | observed |
 
 | Value of `0x137C` | Does | Checked |
@@ -230,7 +235,8 @@ The driver is one model with bones. Clips from `driver.anm` and its followers ar
 | `1` | clutch lever | read |
 | `2` | covers the radiator | observed |
 
-For lever, intake and radiator the hand leaves the wheel below 0.5 and arrives between 0.5 and 1 (observed at 0.6 and 0.95). The shift lever needs a kart with one.
+- **Shift lever, intake, radiator:** below 0.5 the hand leaves the wheel, from 0.5 to 1 it goes to the target. So set `0x1378` to `1` for the end position. With `0x1374` and `0x1378` both `0` the hand stays near the wheel (observed). The shift lever needs a kart with one: on `b_kz1` the right hand went down to the right of the wheel (observed; whether it touches the knob could not be judged).
+- **Front brake and clutch lever:** with `0x1374` = `0` the place (`0x1370`, `0x1380`) mixes the clips for the released and the pressed lever; with `1` only the released one is used, weighted.
 
 Clip positions: steer and head at `0.5 · v + 0.5`, with v = steering wheel angle ÷ (`steer_rot` ÷ 2) or the lean of the head. Throttle and brake at the pedal × `throttlescale` or `brakescale`.
 
@@ -258,7 +264,7 @@ He is white and has no shadow (observed). Move the position in 133 every frame t
 | Kart on its stand | `0x29340(slot, –, struct out, stand matrix out, place matrix out)` | The same, on the stand (`0x13E4` in the struct) |
 | Kart in the menus | `0x116c60`, `0x115c60` | Block at `0x56A000` |
 
-The trainer's kart is hidden when it is near the player's (less than 1.4 m to the side, 1 m up or down and 2 m along), and its alpha rises from 0.2 to 1 between 2 and 10 m ahead. Trainers are at `0x8E9350`, `0x951350` and `0x8FD100` + 34,000·i, with the block at `+0x2D0`. More in [replays.md](replays.md#trainers).
+The trainer's kart is hidden when it is near the player's (less than 1.4 m to the side, 1 m up or down and 2 m along). Ahead of the player its alpha rises from 0.2 to 1 between 2 and 10 m, in a corridor that widens from 1.4 to 4 m to each side; elsewhere it is 1. The trainers' entries are at `0x8E9080`, `0x951080` and `0x8FD100` + 34,000·i, with the block at `+0x2D0` (`0x8E9350`, `0x951350`, `0x8FD3D0` + 34,000·i). More in [replays.md](replays.md#trainers).
 
 ## The model block
 
@@ -272,10 +278,10 @@ The trainer's kart is hidden when it is near the player's (less than 1.4 m to th
 | `0x2F10` | set seen from the cockpit, same layout |
 | `0x383C` | data of the dash (`0x57890`) |
 | `0x5E18`, `0x5E1C` | group of shadows (engine call 218), of ambient shadows (223) |
-| `0x5E20` | smoke and rolling sounds loaded |
-| `0x5E24` | effects on; `0`: `0x76670` does nothing |
-| `0x5E30` | engine sounds loaded; data of the effects up to `0x80F0` |
-| `0x80F0` | handle from engine call 210, moved along with the kart by 211 |
+| `0x5E20` | brake and tyre sounds loaded |
+| `0x5E24` | sounds on; `0`: `0x76670` does nothing |
+| `0x5E30` | engine sounds loaded; data of the sounds up to `0x80F0` |
+| `0x80F0` | live reflection map from engine call 210. 211 ties it to the chassis model, 213 gives it to every model of the block, 212 frees it |
 | `0x80F4` | hidden |
 
 ### A set
@@ -314,7 +320,7 @@ The trainer's kart is hidden when it is near the player's (less than 1.4 m to th
 | `0x890`, `0x894`, `0x898` | textures: visor, suit, name on the suit |
 | `0x89C`, `0x8A0` | `throttlescale`, `brakescale` |
 | `0x8A4`–`0x904` | 25 clip numbers: `steer`, `tuck`, `frontbrakesreleased`, `frontbrakespressed`, `clutchreleased`, `clutchpressed`, `head`, `lookleft`, `lookright`, `throttle`, `brake`, `shiftblend`, `shiftupleft`, `shiftupright`, `shiftdownleft`, `shiftdownright`, `raisearm`, `complaint`, `win`, `angry`, `thumbsup`, `tearoff`, `airchoke`, `radiatorblend`, `radiatorarmcover` |
-| `0x908`, `0x90C` | left grip: type, position |
+| `0x908`, `0x90C` | left grip: type, position. Loaded, but `0x77340` never uses the grips |
 | `0x918`, `0x91C` | right grip: type, position. A kart from preloaded models gets the left position here too |
 | `0x928` | dash model |
 
@@ -332,7 +338,7 @@ What the preloaders keep, and what `0x6ebf0` builds from. They sit in the entrie
 | Bodyworks | — | — | ids: front bumper 628, sidepods 660, rear bumper 692, fuel tank 724; `gfx.cfg` read 624 |
 | Chassis | 296 (`3` = the shared stand-in) | 332 | definition of 3,736 bytes from 296, below |
 | Tyres | 296 (`3` = the shared stand-in) | 332 (4) | definition of 1,204 bytes from 296, below |
-| Engines | 296 | 300 | sprocket 304, chain 408, radiator 516, cover 640, shadow 856, `intakelinkobj` 860; exhaust: loaded 4308, number of pipes 4312, positions 4316, directions 4340, rpm limits 4364 and 4368 |
+| Engines | 296 | 300 | sprocket 304, chain 408, radiator 516, cover 640, shadow 856, `intakelinkobj` 860; exhaust: loaded 4308, number of pipes 4312, positions 4316, directions 4340, limits 4364 and 4368 in revolutions per second (rpm ÷ 60) |
 | Bumpers, sidepods | 296 | 300 | shadow 304, ambient shadow 308, number of detachable parts 312, parts of 504 bytes from 316: name, 4 node names from `+100` (100 bytes each), their number `+500` |
 | Seats, fuel tanks | 292 | 296 | shadow 300 |
 | Intakes | 496 | 500 | node 504, position 604, direction 616, shadow 628 |
@@ -366,7 +372,7 @@ What the preloaders keep, and what `0x6ebf0` builds from. They sit in the entrie
 
 ## Runtime check (2026-12-22, `release14`)
 
-Four games with the [probe](../../crates/probe), alone, on the test track and on `essay`; screenshots compared by eye. Expected each time: a kart in the picture where there is none before, and the named change after each call.
+Five games with the [probe](../../crates/probe), alone, on the test track and on `essay`; screenshots compared by eye. The last one followed the recipes of this file step by step. Expected each time: a kart in the picture where there is none before, and the named change after each call.
 
 | Check | Result |
 | ----- | ------ |
@@ -381,12 +387,14 @@ Four games with the [probe](../../crates/probe), alone, on the test track and on
 | Posed before 66 in every frame, 1 and 3 m off the driven kart | stayed in place beside it while it drove and steered; 820 frames in 4.9 s |
 | `b_kz1` while the player drives a `c_kf1`, struct not cleared | crash at `0x7968e` |
 | The same, cleared, on `essay` | white KZ kart with number 5 and a shadow; 23 more models |
-| Hand to the shift lever at `0.6` and `0.95`, to the radiator, to the intake; throttle `1` | each visible |
+| Hand to the shift lever at `0.6`, `0.95` and `1`, to the radiator, to the intake; throttle `1` | each visible; at `0.6` the hand has only just left the wheel |
+| Pose with `30` at 104 and 108; `30` at 112 and 116; `0.5` at 64 | front wheels lean; front wheels steer; left front wheel sinks into the ground |
+| Flags `1`, modes `1`, `2`, `3` in viewport `1`; mode `1` in viewport `2`; mode `0` | driver without head; no driver and steering wheel; no driver; outside set; outside set. 45 models instead of 23, all freed |
 | Pose with 100, 200, 55, 66, 300 and 77 from offset 80 | the values stood in the struct at the offsets above |
 | `0x71530` before preloading | `1` |
 | Preloading, then three karts | 22 or 23 models each; all three visible, with numbers 5, 8 and none |
 | `0x72de0` with paint `*official`, suit `red`, helmet `red`, number 23 | painted; the other karts unchanged |
-| `0x72de0` twice, dash not preloaded; preloaded | one model left behind after freeing, seen as a dark thing in the air; none |
+| `0x72de0` twice, dash not preloaded; intake not preloaded; all preloaded | one model left behind after freeing, the dash seen as a dark thing in the air; one; none |
 | Flags `0x15` | returns `0`, no models |
 | Standing driver | stands with crossed arms and helmet |
 | Pit and back | all still there |
@@ -395,13 +403,10 @@ Four games with the [probe](../../crates/probe), alone, on the test track and on
 
 The number of models was read from the first `int` behind the pointer at `0x975990`.
 
-Not covered: cockpit modes and the dash of an own block, sounds and smoke of an own block, replay, race and pit screens, sessions with other players, rain, VR, lost and damaged parts, wing and front brakes, mods, how smooth it looks in motion. The blurred rims at high wheel speed were posed, but made no difference that could be judged in the picture.
+Not covered: the dash of an own block, sounds of an own block, replay, race and pit screens, sessions with other players, rain, VR, lost and damaged parts, wing and front brakes, `0x64df0` and `0x65e60`, mods, how smooth it looks in motion. The blurred rims at high wheel speed were posed, but made no difference that could be judged in the picture.
 
 ## Unknowns
 
-- What engine call 210 makes (`0x80F0`), and whether an own block needs it.
-- The two extra spindle angles in the pose (104–116).
 - What happens to a block that is still alive when the game goes back to the menu and starts another session.
 - Whether a script's preloaded parts get in the way of the game's own in an online session.
-- Whether the cockpit modes work for a second block.
-- The body of `0x64df0`.
+- Whether the driver's hand meets the shift lever exactly.
