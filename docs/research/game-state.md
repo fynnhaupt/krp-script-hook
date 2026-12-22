@@ -2,7 +2,26 @@
 
 - Game version: `release14` (string returned by `0x3be60`)
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
-- Source: static analysis in IDA Pro (ida-mcp, Hex-Rays). Nothing here was observed at runtime.
+- Source: static analysis in IDA Pro (Hex-Rays), and one [runtime check](#runtime-check-2026-12-22-release14). A fact without a mark was read in the code; "observed" means seen in the running game, "inferred" means concluded.
+
+Where the game module keeps its state: the karts, the local player, input, settings, pause, the replay screen and the open screens. All addresses are static, so a script inside the game can read them directly.
+
+## What a script can do with it
+
+| To… | Use |
+| --- | --- |
+| find the player's kart | slot `[0x67AD10] - 1`; `0` means there is none (not in a session yet, or a spectator) |
+| list the karts | the 50 slots from `0x6F8540`; skip a slot if `0x0000` is `0`, and a kart that is not driving if `0x85B8` is `0` |
+| read a kart's speed, gear, position and so on | the [live block](#live-block) of its slot |
+| read the local kart without waiting for the slot | engine call 512 with index `3`, see [Reading the vehicle directly](#reading-the-vehicle-directly) |
+| get a driver's name | not in the slot: `0x158820`, see [Names](#names) |
+| get lap count and race position | not in the slot either: the [session functions](#session) |
+| know where the player is | the top of the [screen stack](#screens) |
+| pause the game alone | [engine call 834](#pause) |
+| know which kart the replay shows | [`0x5693A4`](#replay-and-spectating) |
+| open another screen | `0x11A5D0`, `0x11AA10`, see [Screens](#screens) |
+
+Read these on the game's main thread; nothing locks them.
 
 ## Architecture: engine and game module
 
@@ -29,32 +48,268 @@ The game events, where they come from, and the game module's screens: see [game-
 | 1 | `0x11eed0` | per-frame update, from the frame function `0x1aac80` |
 | 2 | `0x11f300` | called from the engine's shutdown `0x1aaeb0` |
 | 4 | `0x11f7c0` | telemetry tick: builds `RunTelemetry`'s data. Raised by the physics step for each vehicle every 10 ms of simulated time (see [engine-calls.md](engine-calls.md#physics-step)) |
-| 24 | `0x91b20` | sets the local kart's controls (engine calls 494–511); raised from the game client's tick inside the frame function, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) |
+| 24 | `0x91b20` | sets the local kart's controls (engine calls 494–511) from the [input](#input); raised from the game client's tick inside the frame function, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) |
 | 46 | `0x3b2d0` | per-frame update while `0x621B88` is set (inferred: dedicated server, since the window title then reads "Dedicated Server") |
 
 ## Kart slots
 
 The game module keeps karts in a static array (in `.data`):
 
-- Base `0x6F8540`, 50 slots, 40,664 bytes (`0x9ED8`) each.
-- Slot `i` starts at `0x6F8540 + i * 0x9ED8`.
-- `0x5693A4` holds the index of the slot whose data goes to `RaceVehicleData`, or `-1` for none (inferred: the kart the player is driving or watching).
-- `0x67AD10` is a 1-based slot index used when a run starts and stops (`0x11fcd0`), likely the local player's kart (inferred).
+- Base `0x6F8540`, 50 slots, 40,664 bytes (`0x9ED8`) each. Slot `i` starts at `0x6F8540 + i * 0x9ED8`.
+- `0x67AD10` (`int`) is the local player's slot **plus one**; `0` for a spectator. Only the two places that create the local slot write it (`0x8f2d0`, `0x87260`), and leaving the session does not reset it: check the slot's `0x0000` too.
+- `0x67AD0C` (`int`) is `1` when the player joined as a spectator.
+- `0xEF510(race number)` returns the slot index of a race number, `0xEF480(n)` the n-th used slot; `-1` for none (for `0xEF480`, only if no slot is used: past the end it returns the last one).
 
-Fields observed in `0xf7390`, where the game module builds `RaceTrackPosition` and `RaceVehicleData` for plugins:
+A slot index is not a race number, a position or a network id, and it can go to another driver once the slot is freed.
 
-| Offset | Content |
-| ------ | ------- |
-| `0x0000` | slot in use (`int`, non-zero) |
-| `0x0004` | handle of the kart's engine vehicle (engine calls 490, 494, …; read in `0x91b20`) |
-| `0x000C` | race number (`int`) |
-| `0x0194` | state (`int`), compared with `1` |
-| `0x8588` | index of the kart's camera set, passed to engine calls 396 and 397 (`0x15fa60`, `0x15fa90`) |
-| `0x8590` | flag, checked only while `0x66ECD0` is set (the replay screen watches live, see [plugin-interface.md](plugin-interface.md#draw)) |
-| `0x85B8` | on track / active (`int`); karts with `0` are left out of `RaceTrackPosition` |
-| `0x85BC` | orientation and position, 3×4 `float` matrix, row-major: the position is at `0x85C8`, `0x85D8`, `0x85E8` |
-| `0x85FC`, `0x8614`, `0x8630`, `0x8634`, `0x8648`, `0x865C` | the six values copied into `RaceVehicleData` after race number and active flag; `0x8648` is multiplied by 60 into an `int` (inferred: engine speed in revolutions per second → RPM). What the other five are is not yet verified |
-| `0x9ED0` | handle passed to `0x158820` when the names of all karts are listed |
+### Layout
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x0000` | `int` | slot in use |
+| `0x0004` | `int` | handle of the engine vehicle in physics world 1 (engine calls 479–523). Only the local kart has one; it is there in the pit too (observed) |
+| `0x0008` | `int` | `1` after the entry was removed from the event (`0x86c30`, with `RaceRemoveEntry`); `0` again when the driver comes back |
+| `0x000C` | `int` | race number |
+| `0x0010` | `char[32]` | name on the suit |
+| `0x0030` | `char[32]` | kart, the folder name (observed: `c_kf1`) |
+| `0x0050` | `char[32]` | bodywork |
+| `0x0070` | `char[32]` | paint; a leading `*` means a paint of the bodywork (observed: `*Official`) |
+| `0x0090` | `int` | number plate background |
+| `0x0094`, `0x00B4` | `char[32]` | intake silencer and its paint |
+| `0x00D4`, `0x00F4` | `char[32]` | helmet and its paint |
+| `0x0114`, `0x0134` | `char[32]` | suit paint and suit font |
+| `0x0154`, `0x0174` | `char[32]` | dash and its paint |
+| `0x0194` | `int` | what is loaded: `1` everything, `2` without cameras and name tag, `3` without the model too; the last two only while a kart that left is kept for the replay |
+| `0x0198` | 33,016 bytes | graphics model (filled by `0x64380`, posed by `0x7c8a0`, shown and hidden by `0x735e0` and `0x73570`) |
+| `0x8290` | `int` | model reload waiting: `1` paint, `2` everything; done when the local kart is off the track |
+| `0x8294` | 756 bytes | sounds of the kart (loaded by `0x74730`, updated by `0x75ba0`) |
+| `0x8588` | `int` | camera set (engine call 394), used with 396 and 397 |
+| `0x858C` | `int` | `1` for another client's kart, `0` for the local one |
+| `0x8590` | `int` | `1` while the driver is connected, `0` after leaving and in a saved replay |
+| `0x8594` | `int` | id of the entry in the network layer, the key for engine calls 857, 858 and 860 (observed: `1` in a test session). Not the player id of the [player list](#names) |
+| `0x8598` | `int` | handle of the engine object of a remote kart (engine calls 529–534); `0` for the local one |
+| `0x859C` | `int` | name tag (engine calls 205, 207) |
+| `0x85A0` | `int` | on the track, as last reported: for a remote kart by the network (857), for the local kart from `0x85B8` |
+| `0x85A4` | 5,716 bytes | the [live block](#live-block) |
+| `0x9BF8` | 708 bytes | the setup in use, as engine call 489 returns it; from the network (858) for a remote kart. In the pit it was equal to the local setup at `0x66C8A0` (observed) |
+| `0x9EBC` | `int` | handle of the kart's parts and setup object (engine calls 524–528) |
+| `0x9EC0` | `int` | `1` if the kart has a gearbox (observed: `0` for `c_kf1`, `1` for `b_kz1`) |
+| `0x9EC4` | two `int` | the stand the kart rests on in the pit: model handle, and `1` while hidden (observed: `0` in the pit, `1` on the track) |
+| `0x9ECC` | `int` | stand reload waiting, like `0x8290` |
+| `0x9ED0` | `int` | index of the driver in the recorder's table, see [Names](#names) |
+| `0x9ED4` | `int` | written with each split and lap by `0x159310`; meaning not known |
+
+### Live block
+
+The 5,716 bytes from `0x85A4` have exactly the layout of the [512 struct](engine-calls.md#the-512-struct): **slot offset = `0x85A4` + struct offset**. Useful fields (all `float` unless noted; metres, seconds, degrees Celsius):
+
+| Slot offset | 512 offset | Content |
+| ----------- | ---------- | ------- |
+| `0x85A4` | `0x0` | steering torque, averaged since the last read (labelled "Steer Torque" in the debug overlay) |
+| `0x85B8` | `0x14` | `int`: the kart is on the track. The whole block is zero otherwise (observed after going to the pit) |
+| `0x85BC` | `0x18` | pose, row-major matrix with rows 16 bytes apart; position at `0x85C8`, `0x85D8` (up), `0x85E8`; forward direction at `0x85C4`, `0x85D4`, `0x85E4` |
+| `0x85FC` | `0x58` | steer, −1 to 1; `0x8600` is the same as an angle (observed: `0.1` and `9.0`) |
+| `0x8608` | `0x64` | velocity, three `float` |
+| `0x8614` | `0x70` | speed in m/s |
+| `0x8618` | `0x74` | angular velocity, three `float` |
+| `0x8630`, `0x8634`, `0x8638`, `0x863C` | `0x8C`–`0x98` | throttle, brake, front brake, clutch, 0–1, **after** the driving aids (observed: throttle `0.22` while the control was held at `0`) |
+| `0x8648` | `0xA4` | engine speed in revolutions per second; × 60 = RPM |
+| `0x8654` | `0xB0` | a speed in the drivetrain, in revolutions per second (inferred: the gearbox output; observed `34.4` at 19 m/s with `b_kz1`, `0` with `c_kf1`) |
+| `0x865C` | `0xB8` | `int` gear; `0` neutral or no gearbox |
+| `0x8664` | `0xC0` | fuel (observed: `9.0`, falling) |
+| `0x8668`, `0x866C`, `0x8670` | `0xC4`–`0xCC` | cylinder, engine and water temperature |
+| `0x8674` | `0xD0` | thermostat, 0–1 |
+| `0x8678` | `0xD4` | the temperature that counts for this engine: water, engine or cylinder (observed: equal to the water temperature with both karts) |
+| `0x8688` | `0xE4` | per wheel, 4 × 188 bytes; for wheel `w` add `188 * w` to: `0x8698` `int` surface material, `0x86A4` load in newtons, `0x86A8` contact point (three `float`), `0x86CC`, `0x86DC`, `0x86EC` position of the wheel. Wheels 0 and 1 are in front |
+| `0x9910` | `0x136C` | `int`: what the driver's hand does: `1` shifts up, `2` shifts down, `3` raises an arm, `4` complains, `5` win, `6` angry, `7` thumbs up, `8` wipes the visor, `9` front brake, `10` not known (observed: `1`, `9`; the others from the controls that start them) |
+| `0x9948` | `0x13A4` | `int`: time on the track in ms (observed: starts when the kart is placed on the track) |
+| `0x99C8`, `0x99CC`, `0x99D0` | `0x1424`– | wheelbase, front track, rear track (observed: `1.037`, `1.126`, `1.227`) |
+| `0x99D8` | `0x1434` | per wheel, 20 bytes apart: load in newtons, then camber in degrees |
+| `0x9A28`, `0x9A2C` | `0x1484` | front and rear reference height |
+| `0x9A30`, `0x9A34` | `0x148C` | engine damage in percent, engine mix |
+| `0x9A38` | `0x1494` | damage per gear |
+| `0x9B28` | `0x1584` | per front wheel, 88 bytes apart: caster, kingpin inclination (inferred), steer angle at `+0x14` (degrees) |
+
+The six values `RaceVehicleData` takes after race number and active flag are, in its order: `0x8648` × 60 as `int` (RPM), `0x865C` (gear), `0x8614` (speed), `0x85FC` (steer), `0x8630` (throttle), `0x8634` (brake). Observed by overriding the controls: each value arrived in its own field.
+
+**How fresh it is.** `0x28ef0(index)` refreshes all slots. The client tick calls it with index `0` every 30 ms, and the pit, the HUD and the replay screen with `1` every frame. At engine call 868, where a script switches screens, a slot still holds the frame before (observed: 2.6 cm behind at 4.3 m/s).
+
+**Remote karts and replays** fill the block from a packet, not from physics: remote karts in `0x27910`, replays in `0x1538d0`, which also refills the local kart's slot while a replay of the running session is open. What a packet does not carry is `0`:
+
+| | Remote kart | Replay |
+| --- | --- | --- |
+| Pose, velocity, speed, engine speed, gear, throttle, brakes, clutch, driver's hand | yes | yes |
+| Steer | yes, through engine call 526 (inferred) | the same (inferred) |
+| Angular velocity | yes | no (observed: `0`) |
+| Fuel, temperatures, steering torque, wheel loads, `0x99C8`–`0x9A38` | no | no (observed: fuel, temperatures, torque and the load at `0x86A4` were `0`) |
+
+The remote column was only read in the code.
+
+### Reading the vehicle directly
+
+Engine call 512 is `(handle, out, index)`, with the handle from slot offset `0x4` and an `out` of 5,716 bytes. It returns `1` and a zeroed buffer when the kart is not on the track.
+
+The index picks one of three sets of running values (`0x1de3e0`): the steering torque's average, and the counter at `0xBC`. **Reading resets them for that index.** The game uses `0` (client tick), `1` (display) and `2` (`RunTelemetry`), so a script that passes one of these changes the steering torque the game itself reads next. Any index above `2` reads everything else and resets nothing; the steering torque and the counter are then `0`.
+
+### Life of a slot
+
+| Kart | Created | Differences |
+| ---- | ------- | ----------- |
+| Local, test session | game event 34, `0x8f2d0` | first free slot; entry data from the client's own entry (engine call 844); vehicle in world 1 (479) |
+| Local, on a server | `connection` screen, `0x87260` | the same; a spectator gets no slot and no vehicle |
+| Remote | game event 27, `0x7fc00`; changes of the entry through `0x820d0` | a returning race number gets its old slot back, otherwise the first free one; no vehicle handle, but an engine object at `0x8598` |
+| Saved replay | `0xef5a0`, when the `replay` screen opens with argument `1`, `2` or `4` | slots `0`…n−1. **The strings from `0x0010` to `0x0174` stay empty**; use the [recorder's table](#names) |
+
+- A driver who leaves the server (game event 30, `0x846f0`) loses `0x8590`, `0x8594` and the object at `0x8598`, but the slot stays in use for the replay. The client tick (`0x93290`) then unloads it step by step (`0x0194` = `2`, `3`) as the recording moves on, and clears the slot when no part of the recording needs it.
+- Going back to the pit keeps the slot and its handles; only the live block becomes zero (observed).
+- Leaving the session (game event 44, `0x962f0`) destroys the vehicles and clears all 50 slots. Leaving a saved replay does the same through `0xf0dd0`.
+
+So a slot in use may be a driver who is gone: check `0x8590` in a live session.
+
+## Names
+
+The slot holds no driver name. There are three other places:
+
+- **The recorder's table** at `0x606568`: 50 entries of 452 bytes, index from slot offset `0x9ED0`. `+0x0` in use, `+0x4` driver name `char[32]`, `+0x24` kart, `+0x44` bodywork, `+0x64` paint, `+0x188` race number, `+0x18C` suit name. It works for local, remote and replay karts. `0x158820(index, out)` copies an entry into a struct of 424 bytes: race number, suit name `+0x4`, driver name `+0x24`, kart `+0x44`, …; returns `1` for a free index.
+- **The local player's name** on the server: `0x67ACE8`, `char`.
+- **The player list** at `0x672CA0`, for everyone on a server, spectators too: 100 entries of 64 bytes. `+0x0` in use, `+0x4` player id, `+0x8` name `char[32]`, `+0x2C` spectator, `+0x30` slot plus one (`0` for spectators), `+0x3C` colour. It stays empty in a test session (observed).
+
+## Physics world 3
+
+World 3 holds one vehicle: a **preview of the local kart for the setup screen**. It is created next to the real one (479 with world `3`, handle in `0x66D14C`) in a flat world.
+
+- The `pit/setup` screen places it (482, `0xda5b0`). Each frame it writes the setup being edited into it (488) and reads the result (512) into `0x563780` (`0xda8c0`).
+- The panel `0xd8c60` shows wheel weights (load / 9.81), reference heights and toe-in from there.
+- Leaving the screen takes it off again (484, `0xda920`).
+
+Observed: with the setup screen open, 512 on this handle returned a kart at rest with loads of 351, 351, 466 and 466 N (together 167 kg); the vehicle in world 1 returned nothing at that time. After leaving the screen, neither did this one.
+
+A script can use the same vehicle to try a setup without touching the kart on the track (derived, not tried).
+
+## Input
+
+`0x6F7AA0` holds the game's 32 driving controls as `float`, read from the devices in `0x371c0` at the start of game event 24, before the aids. `0x91b20` turns them into engine calls 494–511. Address: `0x6F7AA0 + 4 * n`.
+
+| n | Control | n | Control | n | Control | n | Control |
+| - | ------- | - | ------- | - | ------- | - | ------- |
+| 0 | `STEER` | 8 | `CLUTCH` | 16 | `LOOKLEFT` | 24 | `CHAT` |
+| 1 | `THROTTLE` | 9 | `BRAKEBIAS` | 17 | `LOOKRIGHT` | 25 | `CHANGEDASH` |
+| 2 | `BRAKE` | 10 | `BRAKEBIASDIRECT` | 18 | `VISORWIPE` | 26 | `LOWSPEED` |
+| 3 | `FRONTBRAKES` | 11 | `RADIATORCOVER` | 19 | `RAISEARM` | 27 | `PUSH` |
+| 4 | `SHIFTUP` | 12 | `RADIATORCOVERDIRECT` | 20 | `COMPLAIN` | 28 | `STARTER` |
+| 5 | `SHIFTDOWN` | 13 | `RADIATORARMCOVER` | 21 | `WINGESTURE` | 29 | `TUCK` |
+| 6 | `SHIFTUPPL` | 14 | `CHANGEVIEW` | 22 | `ANGRYGESTURE` | 30 | `AIRCHOKE` |
+| 7 | `SHIFTDOWNPL` | 15 | `LOOKBACK` | 23 | `THUMBSUP` | 31 | `WINGSLIDER` |
+
+- The names (with `CTRL_` in front) come from the table at `0x3CADB0`, 32 bytes per control. The handles of the bindings are at `0x66DBC0`, in the same order (observed: `1`–`32`).
+- `0x6F7B20`: 15 controls of the replay camera (`RPLY_LEFT`, `RIGHT`, `FORWARD`, `BACKWARD`, `UP`, `DOWN`, `ROTATELEFT`, `ROTATERIGHT`, `ROTATEUP`, `ROTATEDOWN`, `ROLL`, `SPEEDUP`, `SPEEDDOWN`, `FOVOPEN`, `FOVCLOSE`), handles at `0x66DC40`.
+- `0x6F7B60`: `SYST_ESCAPE`, `ENTER`, `SPACE`, `INSTANTREPLAY`, `VRRESET`, read every frame in `0x11eed0`; handles at `0x66DC7C`.
+
+Without a player all of them were `0` (observed). Writing to them does not help to drive: the next event 24 overwrites them before use. Override engine calls 494–511 instead.
+
+## Settings of the player
+
+The profile (`profile.ini`) is loaded into globals by `0x11b3c0`. The useful ones; `int` unless noted:
+
+| Address | Content |
+| ------- | ------- |
+| `0x66DE80`–`0x66DEA0` | the driving aids `[aids]`, nine `int`: `autoshift`, `brakehelp`, `tractionhelp`, `bestline`, `shifthelp`, `autoclutch`, `autoidle`, `autotyreschange`, `autobrake`. **These are settings, not inputs.** `0x91b20` passes them to engine calls 516–523 every tick, unless the server forbids aids |
+| `0x66DE48`, `0x66DE4C`, `0x66DE50` | `float` volumes: master, user interface, music |
+| `0x66DE64` | units: `1` imperial |
+| `0x66DE7C` | hide name tags |
+| `0x66E038` | show the frame rate |
+| `0x66E040` | `float` field of view |
+| `0x66DA30` | profile folder, `char` (observed) |
+| `0x66DA0C`, `0x66DA10` | race number, suit name |
+| `0x66DC90`, `0x66DCB0`, `0x66DCD0` | chosen kart, bodywork, paint (`char[32]`; observed) |
+| `0x66D200` | user data folder, `char` |
+
+## Where the game is
+
+| Address | Type | Content |
+| ------- | ---- | ------- |
+| `0x66C4A4` | `int` | start mode, see [launch.md](launch.md#command-line) (observed: `1` in a test session) |
+| `0x621B88` | `int` | the game is a dedicated server |
+| `0x67B900`, `0x67B920` | `char[32]` | track folder and layout (observed: `krptest`, empty) |
+| `0xE07124` | `int` | state of the network client; `7` = in a session, also in a test session (observed) |
+| `0x67ACE4` | `int` | the player's own id (engine call 830), the number the [player list](#names) and the chat use (observed: `11` in a test session) |
+| `0x66C824` | `int` | time since the start of the game in ms; runs on while paused (observed) |
+| `0x66C828` | `int` | length of the current frame in ms |
+| `0x66C82C`, `0x66C830` | `int` | time in the session: in steps of 30 ms, and the same interpolated for the frame. Stand still while paused (observed) |
+| `0x66C8A0` | 708 bytes | the player's setup; its file name at `0x66CB64` |
+
+Rules of the server, copied when joining: `0x67BA28` damage off, `0x67BA30` realistic weather, `0x67BA34` cockpit view only, `0x67BA38` aids off, `0x67BA3C` limited tyre sets, `0x67BA40` and `0x67BA44` setup restricted, `0x67BA48` tucking off (inferred), `0x67BA4C` chat off. In the test session all were `0` but realistic weather (observed).
+
+### Session
+
+The event with its sessions and results is one struct at `0x5BC1A0`; its first `int` is the event type, and the current session and group are at `0x5C87A8` and `0x5C87AC` (what the values mean: [plugin-data.md](plugin-data.md#shared-values)). A test session is type `1`, session `1`, group `0` (observed). Functions that only read it:
+
+| Function | Returns through the pointer |
+| -------- | --------------------------- |
+| `0x144370(int[5])` | session, group, two values only for qualify heats, session state |
+| `0x1444D0(int*)` | session time in ms |
+| `0x146810(race number, session, group, int*)` | laps completed |
+| `0x1471D0(race number, session, group, int*)` | position, counted from `0` |
+| `0x144EF0(race number, session, group, 24 bytes, int*)` | the last lap's record |
+| `0x1450F0(race number, session, group, 24 bytes, int*)` | the best lap's record and its number (inferred: best) |
+
+They return `0` for success. Called at runtime from engine call 868: all but `0x1450F0`, with plausible results before the first lap (`0` laps, position `0`).
+
+### Pause
+
+Engine call 834 `(1)` pauses and `(0)` resumes; 835 returns the state (`0x663BDC`). It works only if the game is its own server and that server takes a single client (`0x309a20`), so not online.
+
+While paused, the frame function skips the whole client and server tick (`0x2fb2b0`): physics worlds 1 and 2, game events 24 and 25 and the session time stop; frames, `Draw` and world 3 go on. The pause panel and the instant replay use it.
+
+Observed: position, speed, engine speed and session time of a moving kart stood still for 2.3 s and went on from the same values.
+
+## Replay and spectating
+
+The `replay` screen (`0xf6d40`, `0xf7390`) serves saved replays, the instant replay and live spectating. While it is open, `RaceVehicleData` comes from the slot in `0x5693A4`. **On the track it comes from the local slot instead** (`0x121100`, `0x125380`): with `-1` written into `0x5693A4`, the callback went on unchanged (observed).
+
+| Address | Type | Content |
+| ------- | ---- | ------- |
+| `0x5693A4` | `int` | slot index of the watched kart, from `0`; `-1` for none. Set when the screen opens, by its keys and by `SpectateVehicles`. It keeps its last value afterwards, and is `0` before the first replay (observed), so check the screen first |
+| `0x56828C` | `int` | the screen's argument: `0` replay of the running session, `1`, `2`, `4` saved replay, `3` live, `5` instant replay, from 10 s before the end |
+| `0x66ECD0` | `int` | `1` = live (observed with argument `3`) |
+| `0x66ECD4` | `int` | position in ms (observed) |
+| `0x66ECDC` | `int` | speed: `1` normal, `0` paused, negative backwards; with `0x66ECC8` set it divides instead (slow motion) |
+| `0x66ECE0`, `0x66ECC0` | `int` | start and end in ms |
+| `0x66ECCC`, `0x66ECC4` | `int` | start and end marker, `-1` for none |
+| `0x56939C` | `int` | camera: `0` trackside, `1`…n the kart's own cameras (n in `0x5682CC`), then orbit, free, free roam, VR |
+| `0x5694C0` | three `float` | position of the free camera; yaw, pitch and roll at `0x568298`, `0x56829C`, `0x5682A0` |
+
+Observed: the instant replay ran at real time through these fields and closed itself at the end.
+
+## Screens
+
+Names, numbers and what each screen is: [game-events.md](game-events.md#screens). Where the current path is: [launch.md](launch.md#current-screen). How it works underneath:
+
+- **Table** `0x3E98E0`: 35 entries of 40 bytes: name, `enter(arg)`, `frame()`, `leave()`, `+0x20` level (`int`), `+0x24` menu music (`int`: `1` play, `0` no opinion, `-1` off).
+- **Groups** `0x3E9EA0`: 24 bytes each: name, enter, leave. Entering `race` (`0x842d0`) or `spectate` (`0x84550`) starts the network client; leaving them (`0x846d0`) stops client and server.
+- **Stack** `0x66E300`: 596 bytes per group, depth in `0x5722D8`.
+
+| Offset | Content of a stack entry |
+| ------ | ------------------------ |
+| `0x00` | group, from `1` |
+| `0x04`, `0x08` | length of the path and up to four screen numbers |
+| `0x18` | level of the last screen in the path. `-1` keeps a path out of the history; going back skips remembered paths with a lower level |
+| `0x1C` | argument |
+| `0x20` | number of paths in the history, at most 20 |
+| `0x24` | the history, 28 bytes each: path length, four screens, level, argument |
+
+| Function | Does |
+| -------- | ---- |
+| `0x11A5D0(path, arg)` | opens a path and remembers the old one |
+| `0x11A6D0(path, arg)` | adds to the current path |
+| `0x11A870(path, arg)` | replaces the last part of the path |
+| `0x11B080(path, arg)` | opens a path and forgets the history |
+| `0x11AD70(group, path, arg)` | opens a new group |
+| `0x11AA10()` | goes back; leaves the group when the history is empty |
+
+Every screen of a path is entered, but only the last one gets its `frame()` (`0x11a390`); screens that both paths share are kept open (`0x11a420`). When the stack becomes empty, the game quits.
+
+Observed: `0x11A5D0("pit/setup", 0)`, `("replay", 5)` and `("replay", 3)` from engine call 868 opened these screens, and `0x11AA10()` left the setup screen, with the stack as above. **Don't leave the track with `0x11AA10()` alone**: it skips what the button does (`RunDeinit`, engine call 484), so the pit opened while the kart was still on the track. Use the way in [launch.md](launch.md#from-the-start-to-the-track).
 
 ## Engine-side vehicle state
 
@@ -64,13 +319,29 @@ The physics state of a vehicle lives in the engine, not in the kart slots. The g
 | ----------- | --------------- | ------- |
 | 952 | `0x16f690` | the four values of the current telemetry tick: physics world (`0x66BF7C`), `0` (`0x66BF58`), vehicle handle (`0x66BF64`), and the vehicle's simulated time in 10 ms units (`0x66BF54`) |
 | 490 | `0x1dd600` | copies a vehicle's setup into a 7,520-byte buffer (`0x1dc8a0`); `RunTelemetry` uses only its first `int` |
-| 512 | `0x1de480` | fills a 5,716-byte struct; almost all of `RunTelemetry` comes from it (see [engine-calls.md](engine-calls.md#the-512-struct)) |
+| 512 | `0x1de480` | fills a 5,716-byte struct; almost all of `RunTelemetry` comes from it (see [Live block](#live-block)) |
 | 313, 315 | `0x1e5700`, `0x1e5770` | data from the track part of one of the three physics worlds (index `1`–`3`; worlds of 24,928 bytes at `0x95A0A0`, track part at world offset `0xCE8`) |
 
 Vehicles are found by handle: `0x1e90b0` looks the handle up in the table at `0x95A090` (`0x1c0910`), and that entry again in a second table. A vehicle object is larger than 151 KB: `0x1dc8a0` reads up to offset `151,248`.
 
+## Runtime check (2026-12-22, `release14`)
+
+With the probe, in two test sessions on the test track, with the karts `c_kf1` and `b_kz1`. The probe read and dumped memory, made engine calls and called functions at engine call 868, on the game's main thread, and overrode the controls.
+
+Observed, besides what is marked above:
+
+- The local slot was slot `0` with `0x67AD10` = `1`; all entry fields, handles and flags in the layout table held the expected values in the pit, on the track and back in the pit.
+- On the track, the live block and a buffer from engine call 512 had the same layout: `int` fields were equal, and `float` fields differed as much as one frame of driving explains.
+- With `b_kz1`, gear, clutch and engine speed followed the driving; `RaceVehicleData` showed gear `2`, then `3`.
+- The nine aids at `0x66DE80` were `1` at the start, their default.
+
+Not covered: remote karts, spectating, a server, saved replays, drivers who leave, challenges, real input devices, and the debug overlay's labels against its picture.
+
 ## Unknowns
 
-- The meaning of most kart slot fields.
+- What `0x9ED4` is, and the inside of the model and sound blocks (`0x0198`, `0x8294`).
+- In the live block: `0x85A8`–`0x85B4` (averages over two wheels each), `0x8624`–`0x862C`, `0x8640`, `0x8644`, `0x864C` and `0x8684` (engine state and starter), `0x867C` and `0x8680` (constant `0.3` and `0.6` in the check), and most of the wheel fields.
+- Which fields a remote kart fills in practice; the list above comes from the decoder.
+- What the rule at `0x67BA2C` is.
+- Whether each control in `0x6F7AA0` reaches its value range with a real wheel and pedals (needs a person).
 - The layout of the engine's vehicle object and of the 7,520-byte setup buffer.
-- What the vehicle in physics world 3 is for.
