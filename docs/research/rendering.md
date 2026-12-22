@@ -10,19 +10,20 @@ How the game draws a frame, and where a script can draw into it. Terms and call 
 
 | Goal | How | Checked |
 | ---- | --- | ------- |
-| Draw own 3D over the world, hidden by it where it should be | In the engine dispatcher forwarder, let call 66 through, then draw with OpenGL. The depth buffer and the camera matrices are still there. See [After call 66](#after-call-66) | Observed |
-| Draw 2D under the game's HUD | The same place, or the plugin callback `Draw` | 2D after 66 observed |
+| Draw own 3D over the world, hidden by it where it should be | In the engine dispatcher forwarder, let call 66 through, then load the camera's matrices, turn the depth test on and draw with OpenGL. Not with HDR: the depth buffer is empty then. See [After call 66](#after-call-66) | Observed with a clear visor |
+| Draw 2D under the game's HUD | The same place | 2D after 66 observed |
+| Draw 2D over the HUD, under the menus' widgets | The plugin callback `Draw` | Read |
 | Draw 2D over everything | Before `SwapBuffers` (`0x1ab100`) | Read |
 | Put a box or ball in the world | Calls 89 and 86, then 91 or 90 to place it, 92 to remove it | Observed |
 | Put text in the world | Calls 204, 205, 206 | Observed |
-| Load a model into the world | Call 81 | Read |
-| Change fog, ambient light, sunlight | Calls 72, 71, 181 | Observed |
+| Load a model into the world | Call 81, then 91 or 90 | Observed |
+| Change fog, ambient light, the sun's colour and direction | Calls 72, 71, 181, 180. The sun is light 0 | Observed |
 | Read the camera | View and viewport structs, see [Camera](#camera) | Observed |
 | Switch shaders, shadows or reflections off while running | Write the [options](#render-options) | Shaders observed |
 | Change or remove the FPS cap while running | Write `0x622488` and `0x621A38`, see [Frame timing](#frame-timing) | Observed |
 | Replace a shader with a file | Not possible: the GLSL is inside the executable. See [Shaders](#shaders) | Read |
 
-Drawing calls made **before** call 66, such as in the forwarder at call 868, do not show on track: the world is painted over them (observed). Objects, world text, fog and lights can be set at any time, because call 66 draws them.
+Drawing calls made **before** call 66, such as in the forwarder at call 868, do not show on track: the world is painted over them (observed). Objects, world text, fog and lights stay set, and the next call 66 draws them.
 
 ## Frame order
 
@@ -31,13 +32,13 @@ The frame function `0x1aac80`, outside a dedicated server:
 | Step | Function | What |
 | ---- | -------- | ---- |
 | 1 | `0x2f90a0`, `0x2fb2b0`, `0x1e8a30` | Input, network, physics world 3 |
-| 2 | `0x26b440` | Begin frame: in VR it gets the head poses and binds the eye target; then clears colour and depth. The clear colour is at `0x977170` |
-| 3 | `0x262100` | UI update |
+| 2 | `0x1a95f0` → `0x26b440` | Begin frame: in VR it gets the head poses and binds the eye target; then clears colour and depth. The clear colour is at `0x977170` |
+| 3 | `0x262100`, `0x26ba60` | UI update |
 | 4 | `0x197cb0` | **Game event 1**: the game module's frame. The 3D world, the HUD and the plugin callback `Draw` are drawn in here. If it returns non-zero, steps 5–10 are skipped |
 | 5 | `0x2ebe10` | Sound update (no drawing) |
 | 6 | `0x16ebc0` | Video decoding (no drawing) |
 | 7 | `0x2624b0` | UI widgets |
-| 8 | `0x1a9830`, `0x1a9f20` | FPS, render statistics, network statistics |
+| 8 | `0x1a9830`, `0x1a9f20` | FPS, version and render statistics (`0x1a9830`); network statistics (`0x1a9f20`) |
 | 9 | `0x1a7610` | Screenshot, if `0x621A48` is set |
 | 10 | `0x1ab100` | Buffer swap; in VR it also hands over the eye images |
 | 11 | `0x1aaf60` | Applies a waiting change of the display mode |
@@ -47,14 +48,14 @@ On track (`0x121100`), game event 1 makes these engine calls in this order:
 | Order | Call | What |
 | ----- | ---- | ---- |
 | 1 | 868 | Before any screen function |
-| 2 | 20, 21 | Show or hide FPS and network statistics |
+| 2 | 20, 21 | Show or hide the FPS and the game version |
 | 3 | 164 | Viewport size, near and far distance |
 | 4 | 177, 176 | Camera matrix, field of view |
-| 5 | 90 and others | Kart, driver and object positions |
+| 5 | 174 or 175, 90 and others | Dirt and rain on the visor; kart, driver and object positions |
 | 6 | **66** | **Draws the world** |
-| 7 | 235, 187, 241 | HUD pictures, text, rectangles |
+| 7 | 235, 187, 241 | HUD |
 | 8 | 946, 947 | Plugin callbacks `RaceTrackPosition`, `RaceVehicleData` |
-| 9 | 948 | Plugin callback `Draw` |
+| 9 | 948 | Plugin callback `Draw`. Only debug text can follow |
 
 Call 66 is sent from five functions: `0xb8840`, `0xf7390` (replay), `0x115c60`, `0x121100` (on track) and `0x125380`. Screens without a 3D scene don't send it.
 
@@ -64,55 +65,55 @@ Method: the probe on the test track, one kart, 1280 × 720 in a window. `counts`
 
 Observed:
 
-- On track, in 354 frames: 354 each of 868, 164, 177, 176, 66, 946, 947 and 948.
+- On track, in 354 frames: 354 each of 868, 164, 177, 176, 66, 946, 947 and 948. A second run gave the same, 358 times in 358 frames, and also for 20, 21, 174 and 175.
 - In the pit, in 348 frames: 348 each of 868, 177 and 66; no 946, 947 or 948.
 - The order in the log was 20, 164, 177, 176, 90, 66, 946, 947, 948.
 - A full-width rectangle drawn with call 243 at call 868 was not in the picture: the world covered it.
 
-Not covered: 187, 235 and 241 (the HUD was not on screen, so they were not sent), the replay, other screens, VR.
+Not covered: 187, 235 and 241 (the HUD was not on screen, so they were not sent), the replay, other screens, VR. The place of 174 and 175 in the order is read, not traced.
 
 ## After call 66
 
 At the end of call 66 (`0x2b4f40`) the engine turns lighting off, sets the shader program to 0 and sets the viewport to the full target.
 
-State observed directly after call 66, read with `glGetIntegerv` and `glGetFloatv` (one viewport, HDR off):
+What else it leaves behind depends on the pass that ran last. Observed directly after call 66, with one viewport:
 
-| State | Value |
-| ----- | ----- |
-| Shader program | 0 |
-| Lighting | off |
-| Depth test | on |
-| Depth writing | **off** |
-| Blending | on |
-| Face culling | on |
-| Fog | on, with the track's density |
-| Alpha test | off |
-| Active texture unit | **not unit 0** (inferred: `GL_TEXTURE_2D` read as off while the state cache has it on for unit 0) |
-| Texture unit 0 | a texture still enabled |
-| Viewport | 0, 0, 1280, 720 |
-| Framebuffer | 0 |
-| Projection matrix | the camera's |
-| Modelview matrix | world to camera |
-| Depth buffer | filled with the scene |
+| State | Clear visor | Dirt on the visor | Rain on the visor | HDR on |
+| ----- | ----------- | ----------------- | ----------------- | ------ |
+| Projection and modelview matrix | the camera's | **identity** | **identity** | **identity** |
+| Depth test | on | on | **off** | **off** |
+| Depth writing | off | off | off | off |
+| Blending | on | on | on | off |
+| Depth buffer | the scene's | the scene's | the scene's | **empty** (1.0 everywhere) |
 
-So a script can use world coordinates right away. Two triangles were drawn there with `glBegin`/`glVertex3f`, without loading a matrix:
+With a clear visor and with HDR, the shader program and the framebuffer were 0 and lighting was off. Face culling and fog (with the track's density) were on and the alpha test was off with a clear visor. The active texture unit was 7 (`GL_TEXTURE7`) with a clear visor and 0 with dirt or rain.
 
-- One 8 m ahead of the camera, above the ground: its pixel changed from (88, 92, 107) to (162, 0, 220).
-- One below the ground: its colour did not appear at the pixel read inside it, so the depth test works.
-- The first triangle was drawn in (255, 0, 255). The tint comes from the texture that is still enabled (inferred).
-- A rectangle drawn after that with call 243 had exactly its own colour.
+The visor gets dirty by driving: the game sends call 174 with a growing opacity every frame in the cockpit view, and the effect is drawn from 1/255 on. So a script that relies on the leftover matrices works at the start of a run and breaks later (inferred: the dirt was forced in the check, not driven up).
 
 Rules for drawing here:
 
-1. **Load your own matrices.** The leftover ones were right in this check, but the last pass that ran decides what is left. With several viewports it is the last one's camera. [Camera](#camera) has the formulas.
-2. Switch the texture off for unit 0, or bind your own.
+1. **Load your own matrices**, from the view and the viewport. [Camera](#camera) has the formulas.
+2. **Turn the depth test on.** Select texture unit 0 and switch its texture off, or bind your own: a texture of the scene is still enabled there.
 3. **Put the OpenGL state back, or go through the state cache.** The engine remembers the state it set and skips calls it thinks are not needed.
+4. With HDR on, use objects and world text instead: the scene's depth stays in another framebuffer.
 
-With `hdr_enable` the scene goes into another framebuffer first, and only the picture is copied to the screen, so the depth buffer after call 66 is probably not the scene's (inferred, not checked).
+### Runtime check (2026-12-22, `release14`)
+
+Method: the probe sent call 66 itself, then read the state with `glGetIntegerv`, `glGetFloatv` and `glReadPixels`, in a 1280 × 720 window. Dirt was forced with `174 0 0 0.5 0 0 0 0`; for rain the game was started with rain and a wet track; for HDR, `0x9770DC` was set to 1 and the mode set again with call 61.
+
+Observed:
+
+- The states in the table. In the rain, switching both lens effects off (`175 0 0`, `175 0 1`) and sending 66 again gave the camera's matrices and the depth test back, so the lens effects are the cause.
+- In the pit, the matrices were the camera's as well (field of view 60).
+- With a clear visor, a triangle drawn with `glBegin` in world coordinates 8 m ahead of the camera showed: its pixel changed from (88, 92, 107) to (162, 0, 220). It was drawn in (255, 0, 255); the tint comes from the texture still enabled (inferred).
+- The same below the ground did not show at the pixel read inside it, so the depth test works.
+- A rectangle drawn after that with call 243 had exactly its own colour.
+
+Not covered: several viewports, the replay, VR, and a triangle drawn with own matrices over a dirty visor.
 
 ### State cache
 
-A pointer to it is at `0x976BD0`. The setters do nothing if the cached value is already the wanted one.
+A pointer to it is at `0x976BD0`; it belongs to the current render target and changes with it. The setters do nothing if the cached value is already the wanted one.
 
 | Offset | Type | State | Setter |
 | ------ | ---- | ----- | ------ |
@@ -125,19 +126,20 @@ A pointer to it is at `0x976BD0`. The setters do nothing if the cached value is 
 | +44 | `int` | Blending on (source alpha, one minus source alpha) | `0x26c8f0 (on)` |
 | +48 | `int` | Alpha test on (`GL_GEQUAL`) | `0x26c960 (on, float reference)` |
 | +80 + 28·n | `int` | 2D texture on for unit n (0–7) | `0x26c690 (on)`: unit 0; turns the others off |
+| +84 + 28·n | `int` | Cube map on for unit n | |
 | +88 + 28·n | `int` | 2D texture bound to unit n | `0x26c890 (texture)`: unit 0 |
-| +312 | `int` | Shader program | `0x26cc00` (with the textures of a material) |
+| +312 | `int` | Shader program | `0x26cbb0 (program)`; `0x26cc00` sets a material's program and textures |
 
 ## Camera
 
 Coordinates are in metres, with y up and a left-handed system: camera z points forward. Matrices are row-major 4 × 4 `float`, with the position in elements 3, 7 and 11. OpenGL needs them transposed.
 
-**Viewports**: 10 × 1872 bytes at `0x970CC0`. Handles count from 1.
+**Viewports**: 10 × 1872 bytes at `0x970CC0`. The handle from call 162 is the index, from 0; the game keeps its own at `0x572308`.
 
 | Offset | Type | Meaning |
 | ------ | ---- | ------- |
 | +0 | `int` | In use |
-| +4 | `int` | Handle |
+| +4 | `int` | Index + 1. Calls 94 and 95 take this number |
 | +20, +24 | `float` | Width and height as a part of the target (1 = all) |
 | +28, +32 | `float` | Left and right edge, 0–1 |
 | +36, +40 | `float` | 1 − bottom edge, 1 − top edge |
@@ -145,10 +147,10 @@ Coordinates are in metres, with y up and a left-handed system: camera z points f
 | +104 | `float` | Near distance as set by call 164 |
 | +112 | `float` | Far distance |
 | +196, +200 | `int`, `float` | Orthographic flag and size |
-| +400, +404, +408 | `int` | Off switches: ground reflection, 3D grass, marbles |
+| +400, +404, +408 | `int` | Off switches: ground reflection, 3D grass, marbles. In mirrors they come from `0x9770E0`–`0x9770E8` |
 | +416 | 2 × 728 bytes | Lens effect slots |
 
-**Views** (cameras): 12 × 228 bytes at `0x96E980`.
+**Views** (cameras): 12 × 228 bytes at `0x96E980`. Their handles (call 178) count from 1. Call 163 `(i viewport, i view)` connects the two.
 
 | Offset | Type | Meaning |
 | ------ | ---- | ------- |
@@ -176,10 +178,10 @@ Method: the cockpit camera on the test track. The viewport and view were read wi
 
 Observed:
 
-- Viewport 1 had near 0.1, far 1000, all of the target. The view had field of view 65 and the camera at (−95.63, 0.76, −30.00), with the kart at (−95.58, 0.04, −30.00).
+- The first viewport (handle 0) had near 0.1, far 1000, all of the target. The view had field of view 65 and the camera at (−95.63, 0.76, −30.00), with the kart at (−95.58, 0.04, −30.00).
 - With `t` = tan(32.5°) × 1.7778 ÷ 1.3333 = 0.8494, the formulas give [0] = 1.177, [5] = 2.093 and a near distance of 0.0208. The matrix held 1.177, 2.093 and −0.0415 in [14], which is a near distance of 0.0208.
 - The modelview matrix was the inverse of the camera matrix.
-- The target read 1280, 720, 1.7778.
+- The target read 1280, 720, 1.7778. In a minimized window the size is 0 and the aspect is not a number.
 
 Not covered: several viewports, orthographic viewports, VR, mirrors.
 
@@ -196,7 +198,8 @@ Not covered: several viewports, orthographic viewports, VR, mirrors.
 7. If HDR is on, bind its target (`0x27d000`).
 8. For each viewport: mirror pictures (`0x2b34b0`), the scene (`0x2b1ad0`), lens effects (`0x2b48a0`).
 9. If HDR is on, finish it (`0x27d100`).
-10. In VR, bind the UI's own target. Restore the state named in [After call 66](#after-call-66).
+10. With several monitors (`core.ini` `[display] setup`), draw the scene again for each extra picture and read it back.
+11. In VR, bind the UI's own target. Restore the state named in [After call 66](#after-call-66).
 
 The scene (`0x2b1ad0`), for the main picture as for mirrors, screens and cube maps, which leave parts out by flags:
 
@@ -218,17 +221,17 @@ Calling 66 a second time in a frame works (observed), and the game does so itsel
 
 | Call | Function | Effect |
 | ---- | -------- | ------ |
-| 69 `(p sky, f, f, p background, f, f, f, p colour)` | `0x26b500` | Sky and background models with rotation, height and (background) size. The colour is 3 `float`; it fills the reflection's sky |
+| 69 `(p sky, f, f, p background, f, f, f, p colour)` | `0x26b500` | Sky and background models with rotation, height and (background) size. The colour is 3 `float`; it fills the reflection's sky. **Returns 1 and does nothing while a sky is set** (`0x977140`): send 70 first |
 | 70 `()` | `0x26b620` | Remove the sky |
 | 71 `(f r, f g, f b)` | `0x26b680` | Ambient light, kept at `0x977160` |
 | 72 `(f density, f r, f g, f b)` | `0x26b6e0` | Fog, kept at `0x977090` (density) and `0x977130` (colour, limited to 0–1). `GL_EXP`; density 0 is no fog. The sky gets no fog |
-| 180 `(i light, f x, f y, f z)` | | Direction towards the light (inferred: the sun's y is positive) |
+| 180 `(i light, f x, f y, f z)` | | Direction **towards** the light |
 | 181 `(i light, f r, f g, f b)` | | Its colour |
-| 182 `(out, i type)` / 183 `(i light)` | | Create / free a light: 0 directional, 1 point, 2 spot |
+| 182 `(out, i type)` / 183 `(i light)` | | Create / free a light: 0 directional, 1 point, 2 spot. Handles count from 0 |
 | 73 `()` | | Work out the track's lighting again after a weather change |
 | 184 `(out, p .lgh, p glow.cfg)` / 185 | | Load / free a track's lamps |
 
-Lights are 100 × 60 bytes at `0x96F540`: +0 in use, +4 type, +8 position, +20 1 ÷ range (inferred), +24 direction, +36 colour, +48 and +52 cosines of the cone, +56 falloff. The first is the sun; the game keeps its handle at `0x8F15A8`.
+Lights are 100 × 60 bytes at `0x96F540`: +0 in use, +4 type, +8 position, +20 1 ÷ `attenuationfactor` of the lamp's file, +24 direction, +36 colour, +48 and +52 cosines of the cone, +56 falloff. **The sun is light 0**; the game keeps its handle at `0x8F15A8`. The shadow maps are drawn from its direction, too.
 
 ### Where the values come from (`.amb`)
 
@@ -255,11 +258,14 @@ Observed:
 
 - `72 0.02 0 0 1` coloured the ground and walls blue with distance. The sky stayed clear.
 - `72 0 1 1 1` removed it again.
-- `71 0.1 0.1 0.6` with `181 1 0 0 0` made the kart, a box and a ball dark. The test track's ground did not get darker.
-- On the test track, light 1 was directional with direction (0.447, 0.716, −0.537) and colour (0.5, 0.5, 0.5); ambient was (0.6, 0.6, 0.6).
+- `71 0.1 0.1 0.6` made the kart, a box and a ball dark. The test track's ground did not get darker.
+- Light 0 was in use and directional, with direction (0.447, 0.716, −0.537) and colour (0.5, 0.5, 0.5); light 1 was not in use. Ambient was (0.6, 0.6, 0.6).
+- `181 0 1 0 0` turned the light on the steering wheel and the driver red and the yellow arrows on the track orange. The grey ground stayed as it was.
+- `180 0 −0.447 0.716 0.537` lit the side of a ball that had been in the shade. That side faces the new direction, so the direction points towards the light.
+- With the track's sky set, call 69 returned 1 and changed nothing. After 70, which returned 0, 69 with `misc\skies\rainysky.edf` and no background returned 0 and set the sky.
 - Use call 72, not `poke`: setting the "fog on" flag `0x977094` to 0 by hand left fog on for everything, the sky too, because of the state cache.
 
-Not covered: 69 with a model, 70, 73, 180, 182–185. Call 69 with null pointers returned 1 and changed nothing.
+Not covered: a picture of the changed sky, 73, 182–185.
 
 ## Objects in the world
 
@@ -267,7 +273,7 @@ Objects are found by handle in the pool at `0x975990`, 6416 bytes each. Only som
 
 | Call | Effect |
 | ---- | ------ |
-| 81 `(out, p file, p paint, i)` | Load a model as an object. Paint may be 0 |
+| 81 `(out, p file, p paint, i)` | Load a model as an object. Paint may be 0. Returns 1 and handle 0 if the file is missing |
 | 83 `(out, p file, p paint, i parent, p node, i)` | The same, attached to a node of another object |
 | 85 `(out)` | Empty object |
 | 86 `(out, f radius, i segments, i colour)` | Ball |
@@ -277,16 +283,17 @@ Objects are found by handle in the pool at `0x975990`, 6416 bytes each. Only som
 | 91 `(i object, f x, f y, f z)` | Place it by position |
 | 92 `(i object)` | Remove it |
 | 93 `(i object, i hide)` | Hide or show |
-| 94 / 95 `(i object, i view)` | Hide it in this view / show it only in this view |
+| 94 / 95 `(i object, i viewport)` | Hide it in this viewport / show it only there. The number is the viewport's handle **+ 1**; 0 is none |
 | 96 `(i object, f alpha)` | Transparency, 0–1 |
 | 99 `(out, i object, p name)` | Find a texture by name; counts from 1 |
 | 112 `(i object, i texture, i frame)` | Choose a frame of an animated texture |
 | 114 `(i object, i texture, f, f)` | Move the texture |
 | 120 `(out, i object, p name)` | Find a node by name; counts from 1 |
 | 121 `(i object, i node, i hide)` | Hide or show a node |
-| 122, 123 `(i object, i node, f, f, f)` | Turn or move a node (which is which: inferred only) |
+| 122 `(i object, i node, f x, f y, f z)` | Turn a node, in degrees about these axes |
+| 123 `(i object, i node, f x, f y, f z)` | Move a node away from its place |
 | 124 `(i object, i node, p out)` | A node's matrix in the world |
-| 129 `(i object, p .anm)`, 131 `(i object, i animation, i mode)`, 132, 133 `(i object, i animation, f 0–1)` | Load, play, stop, set an animation |
+| 129 `(i object, p .anm)`, 131 `(i object, i animation, i mode)`, 132, 133 `(i object, i animation, f 0–1)` | Load, play (mode 1–5), stop, set an animation |
 | 153, 154, 156, 157, 155 | Shared models: load, make instances, free |
 | 158 `(i object, p paints)` | Paint again; several names are separated by `\|` |
 
@@ -298,14 +305,20 @@ The game uses this for the names above the karts (`misc\helpers\name3d.fnt`, set
 
 | Call | Effect |
 | ---- | ------ |
-| 204 `(out, p font, f near, f fade in, f far, f fade out)` | Create a set of labels that share a font and distances. The game passes a far distance of 200 and a fade of 50 |
+| 204 `(out, p font, f near, f fade in, f far, f fade out)` | Create a set of labels that share a font and distances. Far 0 is no limit |
 | 205 `(i set, out)` | Add a label |
-| 206 `(i set, i label, p position, f height, p text, i colour, i background)` | Set the label: 3 `float` in the world, height in metres, at most 99 characters. Background alpha 0 is no background |
+| 206 `(i set, i label, p position, f height, p text, i colour, i background)` | Set the label: 3 `float` in the world, height in metres, at most 99 characters. A background with alpha 0 is not drawn; a text colour with alpha 0 hides the label |
 | 207 `(i set, i label)` | Remove the label |
 | 208 `(i set, i show)` | Show (1) or hide (0) the set |
 | 209 `(i set)` | Free the set |
 
-Labels turn to the camera. They are drawn without a depth test, so they show **through** walls and karts. The distances grow with the label's height and with zoom (`0x2a0ad0`). The text is copied without a length check into 100 bytes.
+Labels turn to the camera. They are drawn without a depth test, so they show **through** walls and karts. The text is copied without a length check into 100 bytes.
+
+The distances of call 204 are **not metres**. They scale with the label's height and the zoom (`0x2a0ad0`):
+
+distance in metres = value × height × tan(30°) ÷ tan(field of view ÷ 2)
+
+A label is hidden nearer than `near` and fades in over the next `fade in`; it fades out over the last `fade out` before `far`. The game passes 0, 0, 200, 50 with a height of 0.3 m, so a name above a kart ends at about 54 m with a field of view of 65.
 
 ### Lines
 
@@ -321,12 +334,15 @@ Observed:
 - `96 ball 0.4` made the ball see-through. `92 box` removed the box.
 - 204, 205 and 206 showed a red `HELLO` (`0xFF0000FF`) on a half-dark plate (`0x80000000`) at the given point.
 - With 0 as the matrix of call 89, the game stopped answering and closed.
+- `81 out misc\objs\cone.edf 0 0` returned 0 and a handle; after call 91 the cone stood on the track. A missing file returned 1 and handle 0. Call 83 with an unknown node name returned 1.
+- With far 20 and height 0.5, the formula gives a limit of 9.1 m. A label 8.6 m away showed, one 9.6 m away did not.
+- A label 0.6 m below the ground showed through it.
 
-Not covered: models from files, nodes, animations, textures, labels behind a wall.
+Not covered: turning and moving nodes, animations, textures, calls 94 and 95 (seen only as the game sends them, with viewport number 1).
 
 ## 2D drawing
 
-All of these draw at once, into the current target, and load identity matrices. They go through the state cache, so nothing has to be restored after them.
+All of these draw at once, into the current target, and load identity matrices. They go through the state cache and turn the depth test back on, but they leave the identity matrices behind.
 
 | Call | Effect |
 | ---- | ------ |
@@ -341,39 +357,50 @@ All of these draw at once, into the current target, and load identity matrices. 
 | 242 `(f x1, f y1, f x2, f y2, i colour)` | Line |
 | 243 | As 241, in parts of the whole window |
 
-Coordinates are 0–1 with (0, 0) at the top left. Except for 243 and 245 they are **not** parts of the window, but of a rectangle with the aspect `display_ratio` (`0x9770F0`), in the middle of the window. If the window has another aspect, values below 0 and above 1 reach the edges. The function `0x26bbd0 (float* left, float* top, float* right, float* bottom)` gives that rectangle in parts of the window; call 62 `(i ratio)` sets the ratio. In the check, `0x9770F0` was 1.7778.
+Coordinates are 0–1 with (0, 0) at the top left. Except for 243 and 245 they are **not** parts of the window, but of a rectangle with the UI's aspect (`0x9770F0`), in the middle of the window. If the window has another aspect, values below 0 and above 1 reach the edges. `0x26bbd0 (float* left, float* top, float* right, float* bottom)` gives that rectangle in parts of the window.
+
+Two aspects are easy to mix up:
+
+| Address | Aspect | Set by |
+| ------- | ------ | ------ |
+| `0x9770F0` | The UI's | Call 248, from the `ratio` line of `ui\ui.ui`: 16:9 (1.7778 observed) |
+| `0x976C08` | The screen's | Call 62 `(i ratio)`, from `display_ratio`. In a window always width ÷ height. In fullscreen 0 is width ÷ height, 1 is 4:3, 2 is 16:9, 3 is 5:3, 4 is 16:10, 5 is 5:4 |
 
 ## Render options
 
-Call 67 `(p options)` copies the options to `0x9770A0`. The renderer reads them every frame, so writing them there works at once for most; textures need loading again (inferred).
+Call 67 `(p options)` copies the options to `0x9770A0`. The renderer reads most of them every frame, so writing them there works at once. Exceptions: textures need loading again (inferred), and HDR needs the graphics made anew.
 
 | Address | Setting in the profile, `[gfx]` | Meaning |
 | ------- | ------- | ------- |
-| `0x9770A0` | `texture_quality` in `[core]` | |
+| `0x9770A0` | none: `texture_quality` in `global.ini`, `[core]` | 4 by default |
 | `0x9770A4` | `texturesize` | |
 | `0x9770A8` | `texturefilter` | |
 | `0x9770AC` | `anisotropic` | As `float`: 2 to the power of the setting |
 | `0x9770B0` | `detail_bias` | `float` |
+| `0x9770B4` | none | `float`, detail bias of the terrain |
+| `0x9770B8` | none | No mirrors |
 | `0x9770BC` | `screens_disable` | No pictures on track screens |
-| `0x9770C0` | `reflection_disable` | No reflections |
-| `0x9770C4` | `shaders_disable` | Fixed-function drawing |
-| `0x9770C8` | `map_shadow_disable` | No baked track shadows |
+| `0x9770C0` | `reflection_disable` | No reflections from cube maps |
+| `0x9770C4` | `shaders_disable` | Fixed-function drawing; no reflection cube maps either |
+| `0x9770C8` | `map_shadow_disable` | No baked track shadows, **and no shadow maps** |
 | `0x9770CC` | `shadow_disable` | No shadow maps |
+| `0x9770D0` | none | No ground reflection on a wet track |
 | `0x9770D4` | `3d_grass`, inverted | No 3D grass |
 | `0x9770D8` | `marbles_disable` | No marbles |
-| `0x9770DC` | `hdr_enable` | HDR and bloom |
+| `0x9770DC` | `hdr_enable` | HDR and bloom. Takes effect with the next call 61 |
+| `0x9770E0`, `0x9770E4`, `0x9770E8` | none | In mirrors: no ground reflection, no 3D grass, no marbles |
 
-`hdr_enable`, `marbles_disable`, `map_shadow_disable` and `screens_disable` are only read, so they have no menu entry and must be set by hand in the profile (inferred).
+Options without a setting are 0 in the game. `hdr_enable`, `marbles_disable`, `map_shadow_disable` and `screens_disable` are only read, so they have no menu entry and must be set by hand in the profile (inferred).
 
 `[gfx]` also holds the size, colour depth, `fullscreen`, `refresh`, `vsync`, `multisample`, `display_ratio` and `drawdistance` (the far distance of call 164, `0x66DE20`).
 
-Observed: writing 1 to `0x9770C4` on track removed the chrome and reflections from the kart in the next picture, and 0 brought them back.
+Observed: writing 1 to `0x9770C4` on track removed the chrome and reflections from the kart in the next picture, and 0 brought them back. With `0x9770DC` = 1, HDR came on after call 61 set the mode again.
 
-`core.ini` holds switches for old drivers in `[HACKS]`: `NoFBO`, `NoVBO`, `NoPBO`, `NoPBuffer`, `NoRenderToTexture`, `Force32IB`, `InterleavedVB`, `InterleavedVBP`, `MapVB`, `ColorMipMaps`.
+`core.ini` holds switches for old drivers in `[hacks]`: `nofbo`, `novbo`, `nopbo`, `nopbuffer`, `norendertotexture`, `force32ib`, `interleavedvb`, `interleavedvbpadding`, `mapvb`, `colormipmaps`.
 
 ## Shaders
 
-- All GLSL is stored as strings in the executable, from `0x3efad0` to `0x4058c0` (`#version 110`). `0x26ef70 (program*, vertex, fragment)` compiles and links them with the ARB shader functions. It takes the text itself, no file name, so **no file can replace a shader**. A script could detour `0x26ef70` or the OpenGL function pointers.
+- All GLSL is stored as strings in the executable, from `0x3efad0` on; the last one starts at `0x4058c0`. Most begin with `#version 110`. `0x26ef70 (program*, vertex, fragment)` compiles and links them with the ARB shader functions. It takes the text itself, no file name, so **no file can replace a shader**. A script could detour `0x26ef70` or the OpenGL function pointers.
 - Shaders are compiled when the graphics start (call 61 in game event 0), **before** the plugins are loaded (call 924, both in `0x11d400`). So a plugin's `Startup` is too late for the first compile. They are compiled again after a change of the display mode (`0x1aaf60` rebuilds all OpenGL objects).
 - Failed compiles are not reported: the log text is fetched and dropped.
 - There is one program for each combination of features. `0x2ada70` picks it for each part of an object: paint mask, bump map, specular map, reflection map or cube map, shadow, wet ground. Without a fitting one, or with `shaders_disable`, it uses fixed-function OpenGL.
@@ -383,7 +410,7 @@ Observed: writing 1 to `0x9770C4` on track removed the chrome and reflections fr
 
 - **HDR and bloom**, only with `hdr_enable`: the scene goes into a `float` target, is halved, keeps only what is brighter than 1.0, is blurred both ways at a quarter of the size, and is added to the picture (`0x27d100`). The threshold is fixed. No engine call changes it.
 - **Radial blur** (`blurFactor`, `0x3efad0`): used in the last HDR step if `0x624714` is not 0. The game only ever writes 0 there, so it is dead code.
-- **Lens effects**: 171 `(i viewport, i slot, p cfg)` loads one, 174 gives it drops and trails, 175 turns it off. The game uses them for rain on the visor. They work without HDR.
+- **Lens effects**: 171 `(i viewport, i slot, p cfg)` loads one, 174 gives it drops and trails, 175 turns it off. The game uses slot 0 for dirt on the visor and slot 1 for rain. They work without HDR.
 
 Without HDR and lens effects there is no post-processing.
 
@@ -392,9 +419,9 @@ Without HDR and lens effects there is no post-processing.
 - One legacy (compatibility) context, made with `wglCreateContext` (`0x2bbc20`); its handle is at `0x625420`. Observed: OpenGL 4.6 on an NVIDIA card, 24-bit depth, 8-bit stencil. So old and new OpenGL both work.
 - `0x26db40` fetches the extension functions. Render targets use `EXT_framebuffer_object`.
 - `0x26b890` writes `e3dlog.txt` with the driver's name, version and limits.
-- The window is made by `0x1a6f70`, its window procedure is `0x1a6d10`. In a window it is centred with a title bar; in fullscreen it is a topmost popup with `ChangeDisplaySettingsEx`.
-- Call 61 `(width, height, colour depth, fullscreen, refresh, vsync, multisample)` sets the mode: at once the first time, later after the next swap (`0x1aaf60`). `vsync` 0 and 1 set the swap interval; other values leave it.
-- **After a mode change, OpenGL objects a script made are gone** (inferred: the context and the engine's own objects are made anew). Compare `wglGetCurrentContext` with the last one to notice it.
+- The window is made by `0x1a6f70`, its window procedure is `0x1a6d10`. In a window it is centred with a title bar; in fullscreen it is a topmost popup.
+- Call 61 `(width, height, colour depth, fullscreen, refresh, vsync, multisample)` sets the mode: at once the first time, later after the next swap (`0x1aaf60`). `fullscreen` 1 changes the display mode with `ChangeDisplaySettingsEx`, 2 only covers the screen. `vsync` 0 and 1 set the swap interval; other values leave it.
+- **A mode change makes a new context** (observed: the handle at `0x625420` changed after call 61), so textures, buffers and shaders a script made are lost. Compare `wglGetCurrentContext` with the last one to notice it.
 - `core.ini` `[display] setup` names a file for several monitors. The extra pictures are read back and copied to windows with `BitBlt`.
 
 ## Frame timing
@@ -406,15 +433,15 @@ Without HDR and lens effects there is no post-processing.
 | `0x621A38` | 1: cap on. 0: only wait until 1 ms has passed |
 | `0x622488` | Shortest frame time in whole ms: 1000 ÷ cap |
 
-The cap comes from `core.ini`, `[framerate] cap`: 200 by default, valid from 10 to 1000. As the time is a whole number, a cap of 144 becomes 6 ms, so 166 FPS. The wait is a `Sleep`, so Windows' timer decides how exact it is.
+The cap comes from `core.ini`, `[framerate] cap`: 200 by default. A value outside 10–1000 turns the cap off. As the time is a whole number, a cap of 144 becomes 6 ms, so 166 FPS. The wait is a `Sleep`, so Windows' timer decides how exact it is.
 
 Observed, on track:
 
 | `0x621A38` | `0x622488` | Frames per second |
 | ---------- | ---------- | ----------------- |
-| 1 | 5 | 165 in one run, 62 in another |
+| 1 | 5 | 165, 135 and 62 in three runs |
 | 1 | 50 | 15 |
-| 0 | 50 | 432 |
+| 0 | any | 432 and 533 in two runs |
 
 62 and 15 fit a `Sleep` that is rounded up to steps of about 15.6 ms (inferred; other copies of the game ran at the same time). Scripts must not take the frame time from the cap.
 
@@ -422,11 +449,13 @@ Observed, on track:
 
 | Call | Effect |
 | ---- | ------ |
-| 20 `(i show, i)` | FPS. The game sends it every frame with its own value, so a script has to change the argument in the forwarder |
-| 21 `(i show, i)` | Network statistics, also sent every frame |
-| 22 `(i show, i corner)` | Render statistics: triangles, batches, textures. Stays on (observed); corner 1 is the top right |
-| 29 `(p folder)` | Screenshot at the end of the frame |
-| 30 `(p folder)` | High-resolution screenshot as `.tga`: draws the world again at the size in `core.ini` `[hrs]`, without HUD |
+| 20 `(i show, i corner)` | FPS. The game sends it every frame with its own value, so a script has to change the argument in the forwarder. Ctrl+F switches it |
+| 21 `(i show, i corner)` | The game version, also sent every frame. Ctrl+V switches it |
+| 22 `(i show, i corner)` | Render statistics: triangles, batches, textures. Stays on (observed). Ctrl+R switches it |
+| 29 `(p folder)` | Screenshot at the end of the frame, `.jpg` or `.tga` by `core.ini` `[screenshot] format`. F11 |
+| 30 `(p folder)` | High-resolution screenshot as `.tga`: draws the world again at the size in `core.ini` `[hrs]`, without HUD. F10 |
+
+Corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right. The network statistics (`0x1a9f20`) have no part in these calls; the engine switches them itself with a key (`0x621A00`).
 
 ## VR
 
@@ -439,9 +468,8 @@ Read only, nothing checked.
 
 ## Unknowns
 
-- What call 66 leaves behind with HDR, in VR, with several viewports, in the replay and on a wet track.
-- Whether the leftover matrices are always the camera's: only one scene was checked.
-- The meaning of `0x9770B4`, `0x9770B8`, `0x9770D0` and `0x9770E0`–`0x9770E8`; the game leaves them 0.
+- What call 66 leaves behind in VR, with several viewports and in the replay.
+- How mirrors, video screens and the ground reflection look when switched: they were read, not seen. In the rain, two pictures with `0x9770D0` 0 and 1 did not differ visibly.
+- Whether 122 and 123 work as read.
 - The layout of a particle (call 192, 36 bytes each).
-- Which of 122 and 123 turns and which moves a node.
 - Whether the VR path works as read. Only a person with a headset can check it.
