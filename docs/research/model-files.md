@@ -39,7 +39,7 @@ Pass the numbers marked `f` as `double`: that is what the engine dispatcher expe
 | `.frm` | 3 | Text: frames of a picture for the user interface | `0x2a7f10` |
 | `.scr` | 3 | Text: moving scenery of a track, such as flags | `0x29f040` |
 | `.lyt` | 13 | Text: objects on a track layout, such as cones | `0x15a10` |
-| `.grv` | 5 | State of the racing groove per track cell | `0x252680`, `0x2524a0` |
+| `.grv` | 5 | Rubber on the track, per cell | `0x252680`, `0x2524a0` |
 
 The counts are of the shipped archives. A parser built from the layouts below read all of the binary ones (`.edf`, `.anm`, `.pnt`, `.spr`, `.fnt`, `.grv`) to the last byte, and every compressed picture in `.edf` and `.pnt` unpacked to exactly the size its header gives. For all 169 `.hrc`, the models and scenes they name exist.
 
@@ -230,11 +230,12 @@ Characters are bytes: 32 to 255 are present. Engine call 186 loads a font.
 | `obj%d/name` | Name of an object in `misc\objs\objs.cfg` (`cone`, `haybale red`) |
 | `obj%d/pos/x`, `/y`, `/z` | Position |
 | `obj%d/rot/x`, `/y`, `/z` | Rotation in degrees |
-| `customobj%d/name`, `customobj%d/model` | Adds a model of the track's own to the list, relative to the track's folder. No shipped layout uses it |
+| `customobj%d/name`, `customobj%d/model` | Adds a model of the track's own to the list, relative to the track's folder (for a layout, the parent track's). With the name of a stock object, it replaces that one. No shipped layout uses it |
+| `customobj%d/coll/box0`, `/box1`, `customobj%d/material`, `customobj%d/soft` | Its collision, with the same meaning as in `objs.cfg` |
 
-The game loads them with call 81 and places them with 90. Up to 50 kinds. The shipped files also have `pos_x`, `pos_y`, `pos_z` and `rot_y`, which this loader doesn't read. The handles are in a list: pointer at `0x8F28D0`, count at `0x8F28C8`.
+The game loads them with call 81 and places them with 90. Up to 50 kinds, stock and custom together. The shipped files also have `pos_x`, `pos_y`, `pos_z` and `rot_y`, which this loader doesn't read. The handles are in a list: pointer at `0x8F28D0`, count at `0x8F28C8`.
 
-**`misc\objs\objs.cfg`**: `obj%d/name`, `obj%d/model`, `obj%d/coll/box%d` (three sizes), `obj%d/material`, `obj%d/soft`. The last three belong to the physics (`0x1e3a60`).
+**`misc\objs\objs.cfg`**: `obj%d/name`, `obj%d/model`, `obj%d/coll/box%d` (up to two boxes of three sizes), `obj%d/material`, `obj%d/soft`. The last three belong to the physics, which reads both files on its own (`0x1e3a60`). For their values and how karts hit these objects, see [track-files.md](track-files.md#lyt-and-objects).
 
 **`.scr`** (text), loaded by call 148, up to 100 objects:
 
@@ -247,7 +248,7 @@ The game loads them with call 81 and places them with 90. Up to 50 kinds. The sh
 | `obj%d/texture%d/name`, `loop_time` | Runs through a texture's frames |
 | `texture%d/name`, `loop_time` | The same for the track's own textures, up to 10 |
 
-**`.grv`**: `GRV\0`, `int` rows, `int` columns, then one `int` per cell from 0 to `0x7FFFFFFF` (inferred: how much rubber lies there). It loads only if rows and columns match the track (329 to 939 rows of 50 or 56 in the shipped ones). Engine calls 324 and 325 write and read it; the game keeps `testing.grv` in the profile.
+**`.grv`**: `GRV\0`, `int` rows, `int` columns, then one `int` per cell from 0 to `0x7FFFFFFF` (no rubber to most). It loads only if rows and columns match the track (329 to 939 rows of 50 or 56 in the shipped ones). Engine calls 324 and 325 write and read it; the game keeps `testing.grv` in the profile. What the rubber does, and the grids it is loaded into: [effects-and-weather.md](effects-and-weather.md#the-grids).
 
 ## Engine calls 81–161
 
@@ -366,9 +367,9 @@ The first argument is the track model's handle (150 takes any model).
 | Id | Function | Arguments | Purpose |
 | -: | -------- | --------- | ------- |
 | 141 | `0x29b7c0` | from the dispatcher only | Creates an overlay of cells on the track |
-| 142, 143 | `0x29de90`, `0x29e050` | `(i, p cells, p changes)` (names inferred) | Sends the state of the cells for its two layers, such as rubber and water (inferred) |
-| 144, 145 | `0x29e210`, `0x29e2f0` | the same pattern as 141 and 142 | The marbles beside the line (`effects\marbles`) |
-| 146, 147 | `0x29e3f0`, `0x29e460` | not followed | A further overlay |
+| 142, 143 | `0x29de90`, `0x29e050` | `(i, p cells, p changes)` | Sends the state of the cells for its two layers: 142 the rubber (from engine call 323), 143 the wetness (from 343). `cells` has one byte per cell; `changes` has one byte per block, and only blocks where it isn't 0 are sent. With 0 for `changes`, all are |
+| 144, 145 | `0x29e210`, `0x29e2f0` | the same pattern as 141 and 142 | The marbles beside the line (`effects\marbles`; 145 gets them from engine call 333) |
+| 146, 147 | `0x29e3f0`, `0x29e460` | 147 as 142, but 2 bytes per cell; 146 not followed | The deformation of the ground (147 gets it from engine call 354) |
 | 148 | `0x29f040` | `(i, p path, p folder for *)` | Loads a `.scr` |
 | 149 | `0x29a750` | `(i, f, f)` | Wind for the flags |
 | 150 | `0x29e7a0` | `(i model, i count, p records of 24 bytes)` | Places many small objects such as tyre walls: position, then 3 `float` of rotation (inferred) |
@@ -376,9 +377,9 @@ The first argument is the track model's handle (150 takes any model).
 
 ## Engine calls 376–391
 
-These are not vehicle parts but two kinds of moving dots.
+Two separate systems: particles, and water drops on a windscreen.
 
-**376–385: particles.** The game module uses them for smoke, exhaust, dust, sand, sparks and water, fetches them with 383 and hands them to the engine calls 191–194 for drawing.
+**376–385: particles.** The game module uses them for smoke, exhaust, dust, sand, sparks and water, fetches them with 383 and hands them to the engine calls 191–194 for drawing. Which effects there are, when the game makes them and where their particles lie in memory: [effects-and-weather.md](effects-and-weather.md#particles).
 
 | Id | Function | Arguments | Purpose |
 | -: | -------- | --------- | ------- |
@@ -466,6 +467,5 @@ Not covered: more than one view (mirrors, replay), models with a skin or vertex 
 
 - The last `int` of a kind 2 texture.
 - The difference between the modes 1 to 5 of call 131.
-- The arguments of the track calls 141–147 in detail, and the float after near and far in 151.
+- The arguments of the track calls 141, 144 and 146 in detail, and the float after near and far in 151.
 - Whether the game frees a script's models at the end of a session. Until that is known, free them before it ends, and don't trust old handles afterwards.
-- The exact meaning of the values in `.grv`.
