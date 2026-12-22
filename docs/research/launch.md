@@ -111,6 +111,7 @@ Game event 1 (`0x11eed0`) makes engine call 868 once per frame, right before it 
 ## Running in the background
 
 - Nothing in the main loop or the frame function waits for the window to be active, so the game runs on in the background, even minimized (observed).
+- The game follows the window state it is started with. Started with `SW_SHOWMINNOACTIVE` (7), it stays minimized and the window in front keeps the focus; with `SW_SHOWMINIMIZED` (2) it is minimized but takes the focus (observed).
 - The profile's `[gfx]` section sets the window: `x`, `y`, `fullscreen=0`.
 - The keyboard does not reach the game in the background (see [engine-calls.md](engine-calls.md#keyboard)). A plugin that sets the controls through the engine dispatcher does not need it.
 - `[framerate] cap` in `core.ini` limits the frame rate, `10`–`1000`, default `200`.

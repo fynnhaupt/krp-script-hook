@@ -23,7 +23,8 @@ crates\probe\probe.ps1 stop -Name b
 
 .DESCRIPTION
 start   Builds and installs the probe, starts a test session and waits for the pit.
-        -Kart and -Track pick the kart and the track.
+        -Kart and -Track pick the kart and the track. -Minimized keeps the window out
+        of the way and leaves the focus where it is; screenshots are black then.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
 stop    Closes the game, and removes the probe with the last one.
 track   Builds the test track with Blender and installs it into the game's mods folder, as three
@@ -41,6 +42,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9]*$')][string]$Name = '',
     [string]$Kart = 'c_kf1',
     [string]$Track = 'essay',
+    [switch]$Minimized,
     [int]$Seconds = 75,
     [int]$Speed = 11
 )
@@ -85,11 +87,19 @@ function Start-Steam {
 
 # Steam starts a game only once, so this starts it directly. With SteamAppId set, the game does
 # not hand itself back to Steam; it still needs Steam to run.
-function Start-Game([string]$Arguments) {
+function Start-Game {
+    $file = Split-Path $parameters -Leaf
+    # Unlike Start-Process, this can open a window minimized without giving it the focus
+    $shell = New-Object -ComObject WScript.Shell
+    $shell.CurrentDirectory = $game
+    $style = if ($Minimized) { 7 } else { 1 }
     $before = $env:SteamAppId
     $env:SteamAppId = $appId
-    try { $process = Start-Process "$game\kart.exe" $Arguments -WorkingDirectory $game -PassThru }
+    try { $shell.Run("`"$game\kart.exe`" -testing -set profile $testProfile -set params $file", $style, $false) | Out-Null }
     finally { $env:SteamAppId = $before }
+    $find = { Get-CimInstance Win32_Process -Filter "Name = 'kart.exe'" | Where-Object { $_.CommandLine -like "* $file*" } }
+    if (-not (Wait-Until $find 5)) { throw 'The game did not start.' }
+    $process = Get-Process -Id (& $find).ProcessId
     Set-Content $processFile $process.Id, $process.StartTime.Ticks
 }
 
@@ -151,7 +161,7 @@ switch ($Action) {
         Install-Probe "$root\target\release\krp_script_hook_probe.dll"
         Set-Content $parameters '[kart]', "kart_id=$Kart", '', '[track]', "track_id=$Track" -Encoding Ascii
         Start-Steam
-        Start-Game "-testing -set profile $testProfile -set params $(Split-Path $parameters -Leaf)"
+        Start-Game
         $inPit = Wait-Until { (Read-Log) -match 'SCREEN pit/time_trial' -or -not (Get-Game) } 45
         $inPit = $inPit -and (Get-Game)
         Show-Log
