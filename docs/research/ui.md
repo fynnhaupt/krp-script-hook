@@ -4,7 +4,7 @@
 - Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
 - Source: static analysis of the exported pseudocode and disassembly, the game's own `ui`, `dashes` and `misc` files, and [runtime checks](#runtime-check). "Observed" means seen in the running game, "inferred" means deduced; the rest was read in the code or the files, but not tried.
 
-Menus, dialogs, the on-track HUD and the text drawn over them. Terms as in [engine-calls.md](engine-calls.md) and [game-events.md](game-events.md). Engine calls go through the engine dispatcher (pointer at `0x60BDB8`) with the arguments in the order given here; numbers with a fraction are `double`, results come back through pointers.
+Menus, dialogs, the on-track HUD and the text drawn over them. What happens when a script uses an own panel while driving, with mouse, keys and text fields, is in [script-camera-and-panels.md](script-camera-and-panels.md#an-own-panel-on-the-track). Terms as in [engine-calls.md](engine-calls.md) and [game-events.md](game-events.md). Engine calls go through the engine dispatcher (pointer at `0x60BDB8`) with the arguments in the order given here; numbers with a fraction are `double`, results come back through pointers.
 
 ## What a script can do
 
@@ -57,7 +57,9 @@ Flags of 262: bit 0 **modal**, panels below get no input; bit 1 **hides** the pa
 
 The hide flag is unsafe over panels that open or close others in events 3 and 4. `testing_pit` does that with the panel of its tab: closing a box opened with `(box, 2, 1)` took the wrong entry off the list, so the box stayed and an own panel beneath it was gone without event 4 (observed). The engine looks up the entry before it sends the events and uses the old position after them.
 
-A screen change closes only the screen's own panels. An own panel stayed open from the track to the pit (observed), so a script has to close it.
+A screen change closes only the screen's own panels. An own panel stayed open from the track to the pit, so a script has to close it. It was visible there only if it had been opened with `topmost`; without, it got event 4 with value `1` and was covered by the pit's panel (all observed).
+
+A callback may close and unload its own panel or change the screen (observed), but events still in the queue can reach it afterwards, see [script-camera-and-panels.md](script-camera-and-panels.md#freeing-a-panel-in-its-own-callback).
 
 ### The game's wrapper
 
@@ -92,9 +94,9 @@ A script can call `0x268a80` directly with its own function of this form, which 
 | 19 | | Custom drawing, after the widget itself; only after call 264 |
 | 20 | | Guide of the widget clicked |
 
-For 9 to 20 the last argument is the widget's name as in the `.mnu` file. Compare without case, as the game does. An own callback got 1 to 5, 9 to 15 and 17 to 19 as in the table (observed; for 17 only `1` and `3`). A panel queues at most five events per frame and drops the rest.
+For 9 to 20 the last argument is the widget's name as in the `.mnu` file. Compare without case, as the game does. An own callback got 1 to 15 and 17 to 19 as in the table, 17 with all four values (observed). A panel queues at most five events per frame and drops the rest.
 
-While an edit box has the focus, it takes the typed characters, 6 to 8 do not come for its keys, and the game stops reading the keyboard state (`0x2f9650`), so keys do not steer the kart either (read). For the keys behind 6 to 8 see [Keys](#keys).
+While an edit box has the focus, it takes the typed characters, 6 to 8 do not come for its keys, and the game stops reading the keyboard state (`0x2f9650`, `0x2f90a0`). So new key presses do not reach the controls, but keys held when the focus starts stay pressed until it ends (observed). How to deal with that is in [script-camera-and-panels.md](script-camera-and-panels.md#text-fields). For the keys behind 6 to 8 see [Keys](#keys).
 
 **Order in a frame** (`0x1aac80`):
 
@@ -294,7 +296,7 @@ A `.pnt` file is the paint of a kart: the game passes `karts\<kart>\paints\<pain
 Observed in the pit with all widget types but the bitmap, and on track with some of them:
 
 1. Write `own.mnu`. Fonts, pictures and texts can come from the game's `ui` folder.
-2. Write a second file with `{`, `addmenu <full path of own.mnu>` and `}`. The path must not hold a space, and has room for 111 characters.
+2. Write a second file with `{`, `addmenu <full path of own.mnu>` and `}`. The path must not hold a space or be longer than 111 characters: the game copies it into a 112-byte buffer without checking the length. A path of 116 characters crashed the game, one of 110 worked (observed).
 3. Open it: `0x1bc200(out file, path)`.
 4. The engine puts the text at `0x96C80C` (`ui\`) in front of every file name. Set its first byte to `0`.
 5. `0x265ad0(file)` reads the menus and puts them into the first free places of the table at `0x96D5D0`.
@@ -651,9 +653,10 @@ Then a second check of the claims above, with a small DLL of our own, loaded int
 | Box above the own panel with `(1, 1)`, then `(2, 1)` | Event 5 with value `1`; then events 4 and 3 with value `1`, and the wrong entry removed, see [Lifecycle](#lifecycle-of-a-panel) |
 | Loose folder and `.pkz` with the same file name | The loose file was read, the listing was merged |
 
-Not covered: a real mouse and keyboard, events 6 to 8, 16 and 20, guides and tooltips, `.pnt` files, loose files in the game folder, VR, and everything in multiplayer.
+A third check, with a virtual mouse and keyboard on the track, is in [script-camera-and-panels.md](script-camera-and-panels.md#runtime-check). Events 6 to 8, values `2` and `4` of event 17, the held keys, the change to the pit, the path length and unloading in the callback were observed in that check.
+
+Not covered: a real mouse and keyboard, events 16 and 20, guides and tooltips, `.pnt` files, loose files in the game folder, VR, and everything in multiplayer.
 
 ## Unknowns
 
-- How an own panel feels with a real mouse while driving. The mouse cannot steer, but it can turn the view (see [input.md](input.md#mouse)). Needs someone at the mouse.
-- What happens when a callback changes the screen and unloads its own panel, with events still in the queue.
+- How an own panel feels with a real mouse and keyboard while driving. Clicks, keys and blocking the game's input worked with virtual ones, see [script-camera-and-panels.md](script-camera-and-panels.md#an-own-panel-on-the-track). Needs a person.
