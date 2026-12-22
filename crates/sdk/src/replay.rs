@@ -181,8 +181,8 @@ impl Context {
     /// the bodywork and another one the helmet. The game takes textures with the same name, size
     /// and key for the same, so new pixels need a new key.
     ///
-    /// This takes some milliseconds for each part, unless a texture that was painted before isn't
-    /// any more: then the kart is loaded anew, as with [`hold_look`](Self::hold_look).
+    /// This takes some milliseconds for each part, unless the files before had a texture that these
+    /// lack: then the kart is loaded anew, as with [`hold_look`](Self::hold_look).
     pub fn hold_paints<P: AsRef<Path>>(&mut self, kart: i32, files: &[P]) -> Result<()> {
         let files: Vec<_> = files
             .iter()

@@ -8,16 +8,17 @@
 //! `target\release\examples\highlights.dll` to `scripts\highlights\highlights.dll` in the game's
 //! folder.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use krp_script_hook_sdk::{Context, Error, Hotkey, Key, Result, Script, TimeSpan, script};
 
 struct Highlights {
-    saved: u32,
     /// A replay was opened, but may not be there yet
     is_opening: bool,
 }
 
 impl Highlights {
-    fn save(&mut self, context: &mut Context) -> Result<()> {
+    fn save(context: &mut Context) -> Result<()> {
         let recorded = context
             .recording()
             .ok_or_else(|| Error::new("nothing is recorded"))?;
@@ -26,13 +27,16 @@ impl Highlights {
             ..recorded
         };
         let track = context.track().map(|track| track.name.to_string());
+        // An existing file would be replaced, so each needs a name of its own
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         let name = format!(
             "highlight-{}-{}.rpy",
             track.unwrap_or_default(),
-            self.saved + 1
+            now.as_secs()
         );
         context.save_replay(&name, Some(part))?;
-        self.saved += 1;
         context.log().info(format!("saved {name}"));
         Ok(())
     }
@@ -58,15 +62,12 @@ impl Script for Highlights {
         context.register_hotkey(Key::F6)?;
         context.register_hotkey(Key::F7)?;
         context.register_command("helmet", "<helmet> [paint]: puts on another helmet")?;
-        Ok(Self {
-            saved: 0,
-            is_opening: false,
-        })
+        Ok(Self { is_opening: false })
     }
 
     fn hotkey(&mut self, context: &mut Context, hotkey: Hotkey) {
         let result = if hotkey.key == Key::F6 {
-            self.save(context)
+            Self::save(context)
         } else if context.replay().is_some() {
             context.close_replay()
         } else {

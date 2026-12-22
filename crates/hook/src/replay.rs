@@ -50,7 +50,7 @@ const TOP_SPEED: f32 = 16.0;
 #[derive(Clone, Copy, PartialEq)]
 enum Screen {
     /// The replay of the running session
-    Session(ReplaySource),
+    Session,
     /// The file whose path is in place
     File,
     Back,
@@ -79,7 +79,7 @@ pub fn init(user_data_folder: &Path) {
 }
 
 fn is_open() -> bool {
-    game::is_hooked() && state::screen() == "replay"
+    game::is_hooked() && state::is_replay(&state::screen())
 }
 
 fn seconds(milliseconds: i32) -> f32 {
@@ -115,7 +115,8 @@ fn part((first, last): (i32, i32), part: TimeSpan) -> Option<(i32, i32)> {
         return None;
     }
     let start = (milliseconds(part.start) / STEP * STEP).max(first);
-    let end = ((milliseconds(part.end) + STEP - 1) / STEP * STEP).min(last);
+    // Cut first, as a script may mean the end by a very large number
+    let end = ((milliseconds(part.end).min(last) + STEP - 1) / STEP * STEP).min(last);
     (start < end).then_some((start, end))
 }
 
@@ -238,28 +239,44 @@ pub fn replay() -> Option<Replay> {
 
 /// Where the replay of the running session can be opened from.
 fn source(screen: &str, is_alone: bool) -> Result<ReplaySource, Refusal> {
-    match screen {
-        "replay" => Err("a replay is open already".into()),
-        "mtrack" | "mtrackm" if is_alone => Ok(ReplaySource::INSTANT),
-        "mtrack" | "mtrackm" => Err("on a server, a replay can only be opened in the pit".into()),
-        _ if screen.starts_with("pit/") => Ok(ReplaySource::SESSION),
+    if state::is_replay(screen) {
+        return Err("a replay is open already".into());
+    }
+    // On a server, the chat may come before the names
+    let mut names = screen.split('/');
+    match names.next_back() {
+        Some("mtrack" | "mtrackm") if is_alone => Ok(ReplaySource::INSTANT),
+        Some("mtrack" | "mtrackm") => {
+            Err("on a server, a replay can only be opened in the pit".into())
+        }
+        _ if names.any(|name| name == "pit") => Ok(ReplaySource::SESSION),
         _ => Err("a replay can only be opened on the track or in the pit".into()),
     }
 }
 
-pub fn open() -> Result<(), Refusal> {
+fn session_source() -> Result<ReplaySource, Refusal> {
     if range().is_none() || !state::has_sessions() {
         return Err("nothing is recorded".into());
     }
-    let source = source(&state::screen(), state::is_alone())?;
-    NEXT.set(Some(Screen::Session(source)));
+    source(&state::screen(), state::is_alone())
+}
+
+pub fn open() -> Result<(), Refusal> {
+    session_source()?;
+    NEXT.set(Some(Screen::Session));
     Ok(())
 }
 
-pub fn open_file(path: &str) -> Result<(), Refusal> {
-    if !game::is_hooked() || state::is_open() || !state::screen().starts_with("home/") {
-        return Err("a replay file can only be opened in the menu".into());
+fn check_menu() -> Result<(), Refusal> {
+    if game::is_hooked() && !state::is_open() && state::screen().starts_with("home/") {
+        Ok(())
+    } else {
+        Err("a replay file can only be opened in the menu".into())
     }
+}
+
+pub fn open_file(path: &str) -> Result<(), Refusal> {
+    check_menu()?;
     let path = in_folder(path);
     let name = game_path(&path)?;
     let unreadable = || Refusal::Failed(format!("{} is no replay", path.display()));
@@ -291,11 +308,17 @@ pub fn open_file(path: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-pub fn close() -> Result<(), Refusal> {
+fn check_way_back() -> Result<(), Refusal> {
     check_open()?;
-    if !state::can_go_back() {
-        return Err("there is nothing to go back to".into());
+    if state::can_go_back() {
+        Ok(())
+    } else {
+        Err("there is nothing to go back to".into())
     }
+}
+
+pub fn close() -> Result<(), Refusal> {
+    check_way_back()?;
     NEXT.set(Some(Screen::Back));
     Ok(())
 }
@@ -407,30 +430,28 @@ pub fn frame() {
         NEXT_KART.set(None);
         NEXT_CAMERA.set(None);
     }
-    let Some(next) = NEXT.take() else { return };
-    // Another script or the game may have been quicker
-    if is_open() != (next == Screen::Back) {
-        return;
-    }
     let open = |source: ReplaySource| {
         // SAFETY: the function takes the name of a screen and its argument.
         unsafe {
             function!(OPEN_SCREEN, fn(*const c_char, c_int))(c"replay".as_ptr(), source.0);
         }
     };
-    match next {
-        Screen::Session(source) => {
+    // The game may have gone on since the script asked, so everything is checked again
+    match NEXT.take() {
+        Some(Screen::Session) => {
+            let Ok(source) = session_source() else { return };
             if source == ReplaySource::INSTANT {
                 // Without the pause, the kart would start anew afterwards
                 time::pause_for_game();
             }
             open(source);
         }
-        Screen::File => open(ReplaySource::FILE),
+        Some(Screen::File) if check_menu().is_ok() => open(ReplaySource::FILE),
         // SAFETY: there is a screen to go back to.
-        Screen::Back => unsafe {
+        Some(Screen::Back) if check_way_back().is_ok() => unsafe {
             function!(GO_BACK, fn())();
         },
+        _ => {}
     }
 }
 
@@ -462,6 +483,7 @@ mod tests {
         let part = |start, end| part(range, TimeSpan { start, end });
         assert_eq!(part(10.0, 20.01), Some((9990, 20_010)));
         assert_eq!(part(0.0, 99.0), Some(range));
+        assert_eq!(part(f32::MIN, f32::MAX), Some(range));
         assert_eq!(part(20.0, 10.0), None);
         assert_eq!(part(70.0, 80.0), None);
         assert_eq!(part(f32::NAN, 80.0), None);
@@ -470,17 +492,24 @@ mod tests {
     #[test]
     fn a_replay_opens_from_the_track_or_the_pit() {
         assert!(matches!(source("mtrack", true), Ok(ReplaySource::INSTANT)));
-        assert!(matches!(
-            source("pit/multi_pit", false),
-            Ok(ReplaySource::SESSION)
-        ));
+        for screen in ["pit/time_trial", "pit/multi_pit", "chat/pit/multi_pit"] {
+            assert!(matches!(source(screen, false), Ok(ReplaySource::SESSION)));
+        }
         for (screen, is_alone) in [
             ("mtrackm", false),
             ("replay", true),
+            ("chat/replay", false),
             ("home/main_menu", true),
+            ("home/view_replay", true),
         ] {
             assert!(source(screen, is_alone).is_err());
         }
+    }
+
+    #[test]
+    fn a_replay_is_open_also_beside_the_chat() {
+        assert!(state::is_replay("replay") && state::is_replay("chat/replay"));
+        assert!(!state::is_replay("home/view_replay") && !state::is_replay(""));
     }
 
     #[test]

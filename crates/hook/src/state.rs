@@ -164,6 +164,20 @@ fn number(slot: usize) -> i32 {
     unsafe { game::read(slot + 0xC) }
 }
 
+/// Whether the driver of this slot has left the running session. The game keeps the slot for its
+/// recording.
+pub fn has_left(slot: usize) -> bool {
+    has_sessions() && !is_connected(slot)
+}
+
+/// Whether the models and sounds of a slot aren't freed. Their handles stay there afterwards.
+pub fn has_models(slot: usize) -> bool {
+    /// Above this, only the recording needs the slot
+    const LOADED: i32 = 2;
+    // SAFETY: the slots are static data.
+    unsafe { game::read::<i32>(slot + 0x194) <= LOADED }
+}
+
 fn is_connected(slot: usize) -> bool {
     // SAFETY: the slots are static data.
     unsafe { game::read::<i32>(slot + 0x8590) != 0 }
@@ -196,6 +210,11 @@ pub fn is_slot(place: usize) -> bool {
 pub fn kart_in_slot(index: i32) -> Option<i32> {
     let slot = SLOTS + SLOT_SIZE * usize::try_from(index).ok()?;
     slots().find(|other| *other == slot).map(number)
+}
+
+/// Whether a screen is the one of an open replay, which on a server may belong to the chat.
+pub fn is_replay(screen: &str) -> bool {
+    screen.rsplit('/').next() == Some("replay")
 }
 
 /// Whether the open screen was opened from another one. Going back from it would end the game or
@@ -386,11 +405,8 @@ pub fn remote_bodies() -> Vec<(i32, i32)> {
 
 /// The race numbers of the karts, and the addresses of what the game keeps for their sounds.
 pub fn kart_sounds() -> Vec<(i32, usize)> {
-    /// Above this the driver has left, the sounds are gone, and only the recording needs the slot
-    const PRESENT: i32 = 2;
     slots()
-        // SAFETY: the slots are static data.
-        .filter(|slot| unsafe { game::read::<i32>(slot + 0x194) } <= PRESENT)
+        .filter(|slot| has_models(*slot))
         .map(|slot| (number(slot), game::base() + slot + 0x5FB8))
         .collect()
 }
@@ -463,7 +479,7 @@ pub fn kart_state(race_number: i32) -> Option<KartState> {
     // A replay shows the player's kart as it was, which only the slot has
     if has_sessions()
         && player_slot() == Some(slot)
-        && !screen().ends_with("replay")
+        && !is_replay(&screen())
         && let Some(state) = player_state()
     {
         return Some(state);

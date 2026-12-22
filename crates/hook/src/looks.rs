@@ -2,8 +2,10 @@
 //! `docs/research/live-swaps.md`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::ffi::{CString, c_int};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use krp_script_hook_sdk::KartLook;
@@ -24,8 +26,6 @@ const MOST_FILES: usize = 10;
 const FREE_MODEL: usize = 0x737F0;
 const HIDE_MODEL: usize = 0x73570;
 const SOUNDS_ON: usize = 0x74430;
-const FIND_OBJECT: usize = 0x1C0910;
-const MODELS: usize = 0x975990;
 
 /// In a slot: the block with the kart's models.
 const BLOCK: usize = 0x198;
@@ -42,21 +42,26 @@ const PARTS: [usize; 19] = [
     0x378, 0x870, 0x874, 0x928,
 ];
 
-/// In a model: its textures.
-const TEXTURE_COUNT: usize = 536;
-const TEXTURES: usize = 544;
-const TEXTURE_RECORD: usize = 72;
-const TEXTURE_KEY: usize = 132;
-
-type Name = [u8; 100];
-type Key = [u8; 16];
-/// Each part's textures, by which the engine tells pictures apart.
-type Textures = BTreeMap<(usize, Name), Key>;
+/// A paint file, and the names of the textures it paints.
+#[derive(Clone, Debug, PartialEq)]
+struct Paint {
+    path: CString,
+    textures: BTreeSet<Vec<u8>>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Wish {
     look: Option<KartLook>,
-    paints: Vec<CString>,
+    paints: Vec<Paint>,
+}
+
+impl Wish {
+    fn textures(&self) -> BTreeSet<&Vec<u8>> {
+        self.paints
+            .iter()
+            .flat_map(|paint| &paint.textures)
+            .collect()
+    }
 }
 
 struct Held {
@@ -67,8 +72,6 @@ struct Held {
     shown: Wish,
     /// The kart's own look, over which `shown` was put on
     own: Option<KartLook>,
-    /// The textures that the paints have changed
-    painted: Textures,
     /// The files may have other pixels than before
     is_new: bool,
 }
@@ -90,7 +93,8 @@ enum Step {
 }
 
 fn step(shown: &Wish, wish: &Wish, is_new: bool) -> Step {
-    if shown.look != wish.look || (wish.paints.is_empty() && !shown.paints.is_empty()) {
+    // What the paints before had and the new ones lack would stay
+    if shown.look != wish.look || !shown.textures().is_subset(&wish.textures()) {
         Step::Load
     } else if shown.paints != wish.paints || (is_new && !wish.paints.is_empty()) {
         Step::Paint
@@ -101,7 +105,8 @@ fn step(shown: &Wish, wish: &Wish, is_new: bool) -> Step {
 
 /// The address of a kart's models, if it has some.
 fn block(kart: i32) -> Option<usize> {
-    let block = game::base() + state::slot(kart)? + BLOCK;
+    let slot = state::slot(kart).filter(|slot| state::has_models(*slot))?;
+    let block = game::base() + slot + BLOCK;
     (read(block, 0) != 0).then_some(block)
 }
 
@@ -116,6 +121,11 @@ fn hold(script: ScriptId, kart: i32, change: impl FnOnce(&mut Held)) -> Result<(
     }
     if block(kart).is_none() {
         return Err(Refusal::Failed(format!("there is no kart {kart}")));
+    }
+    if state::slot(kart).is_some_and(state::has_left) {
+        return Err(Refusal::Failed(format!(
+            "the driver of kart {kart} has left"
+        )));
     }
     HELD.with_borrow_mut(|all| {
         let index = all.iter().position(|held| held.kart == kart);
@@ -132,7 +142,6 @@ fn hold(script: ScriptId, kart: i32, change: impl FnOnce(&mut Held)) -> Result<(
                     wish: Wish::default(),
                     shown: Wish::default(),
                     own: None,
-                    painted: Textures::new(),
                     is_new: false,
                 });
                 let last = all.len() - 1;
@@ -167,24 +176,54 @@ pub fn hold_paints(script: ScriptId, kart: i32, files: &[PathBuf]) -> Result<(),
         .iter()
         .map(|file| {
             // The engine says nothing about a missing one
-            let is_paint = std::fs::File::open(file)
-                .and_then(|mut file| {
-                    let mut magic = [0; 4];
-                    std::io::Read::read_exact(&mut file, &mut magic).map(|()| magic)
-                })
-                .map_err(|error| Refusal::Failed(format!("{}: {error}", file.display())))?;
-            if &is_paint != b"PNT\0" {
-                return Err(Refusal::Failed(format!("{} is no paint", file.display())));
-            }
-            ansi::path(file).ok_or_else(|| {
+            let textures = File::open(file)
+                .and_then(textures)
+                .map_err(|error| Refusal::Failed(format!("{}: {error}", file.display())))?
+                .ok_or_else(|| Refusal::Failed(format!("{} is no paint", file.display())))?;
+            let path = ansi::path(file).ok_or_else(|| {
                 Refusal::Failed(format!("the game can't use the path {}", file.display()))
-            })
+            })?;
+            Ok::<_, Refusal>(Paint { path, textures })
         })
         .collect::<Result<Vec<_>, _>>()?;
     hold(script, kart, |held| {
         held.wish.paints = paints;
         held.is_new = true;
     })
+}
+
+/// The names of the textures in a paint file, or nothing if it isn't a whole one. The layout is
+/// from `docs/research/model-files.md`.
+fn textures(mut file: impl Read + Seek) -> io::Result<Option<BTreeSet<Vec<u8>>>> {
+    const TITLE: usize = 100;
+    /// Name, width, height, key and the size of the pixels that follow
+    const HEADER: usize = 128;
+    const PIXELS: usize = 124;
+    let size = file.seek(SeekFrom::End(0))?;
+    file.rewind()?;
+    let mut start = [0; 4 + TITLE + 4];
+    if size < start.len() as u64 {
+        return Ok(None);
+    }
+    file.read_exact(&mut start)?;
+    if !start.starts_with(b"PNT\0") {
+        return Ok(None);
+    }
+    let mut place = start.len() as u64;
+    let mut names = BTreeSet::new();
+    let number = |bytes: &[u8]| bytes.try_into().map_or(0, u32::from_le_bytes);
+    for _ in 0..number(&start[4 + TITLE..]) {
+        if size < place + HEADER as u64 {
+            return Ok(None);
+        }
+        let mut header = [0; HEADER];
+        file.seek(SeekFrom::Start(place))?;
+        file.read_exact(&mut header)?;
+        place += HEADER as u64 + u64::from(number(&header[PIXELS..]));
+        let name = header[..TITLE].split(|byte| *byte == 0).next();
+        names.insert(name.unwrap_or_default().to_vec());
+    }
+    Ok((place <= size).then_some(names))
 }
 
 fn release(fits: impl Fn(&Held) -> bool, change: impl Fn(&mut Wish)) {
@@ -248,15 +287,18 @@ pub fn frame() {
     while let Some(mut held) =
         HELD.with_borrow_mut(|all| (index < all.len()).then(|| all.remove(index)))
     {
-        // The driver has left, or the kart isn't loaded yet
         let Some(slot) = state::slot(held.kart) else {
             continue;
         };
+        if state::has_left(slot) {
+            // The recording may still show the kart, with its own look
+            held.wish = Wish::default();
+        }
+        // Or it isn't loaded yet
         if let Some(block) = block(held.kart) {
             let own = state::kart_look(held.kart);
             let is_changed = held.own.is_some() && held.own != own;
             if reloaded.contains(&slot) || is_changed {
-                held.painted.clear();
                 // A paint that the game changed is put on over ours, so only a load is sure
                 held.shown = Wish::default();
                 if is_changed && !reloaded.contains(&slot) && !is_over(&held) {
@@ -282,18 +324,9 @@ fn update(held: &mut Held, block: usize) {
     }
     if step == Step::Load {
         load(block, held.wish.look.or(held.own).as_ref());
-        held.painted.clear();
     }
     if !held.wish.paints.is_empty() {
-        let painted = paint(block, &held.wish.paints);
-        // What the paints before had and these lack would stay
-        let is_left = |name: &(usize, Name)| !painted.contains_key(name);
-        if !painted.is_empty() && held.painted.keys().any(is_left) {
-            load(block, held.wish.look.or(held.own).as_ref());
-            held.painted = paint(block, &held.wish.paints);
-        } else {
-            held.painted.extend(painted);
-        }
+        paint(block, &held.wish.paints);
     }
     held.shown = held.wish.clone();
 }
@@ -339,25 +372,21 @@ fn load(block: usize, look: Option<&KartLook>) {
     }
 }
 
-/// Puts paints on all models of a kart. Returns the textures they changed.
-fn paint(block: usize, paints: &[CString]) -> Textures {
-    let files = paints
+/// Puts paints on all models of a kart.
+fn paint(block: usize, paints: &[Paint]) {
+    let paths = paints
         .iter()
-        .map(|file| file.as_bytes())
+        .map(|paint| paint.path.as_bytes())
         .collect::<Vec<_>>();
-    let files = CString::new(files.join(&b'|')).unwrap_or_default();
-    let before = textures(block);
-    for (_, handle) in parts(block) {
+    let paths = CString::new(paths.join(&b'|')).unwrap_or_default();
+    for handle in parts(block) {
         // SAFETY: the model exists, and the engine reads the text.
-        unsafe { game::engine()(REPAINT, handle, files.as_ptr()) };
+        unsafe { game::engine()(REPAINT, handle, paths.as_ptr()) };
     }
-    let mut after = textures(block);
-    after.retain(|name, key| before.get(name) != Some(key));
-    after
 }
 
-/// The models of a kart, from outside and in the cockpit, with their places.
-fn parts(block: usize) -> Vec<(usize, c_int)> {
+/// The models of a kart, from outside and in the cockpit.
+fn parts(block: usize) -> Vec<c_int> {
     let sets = if read(block, HAS_COCKPIT) == 0 {
         &[0][..]
     } else {
@@ -365,36 +394,9 @@ fn parts(block: usize) -> Vec<(usize, c_int)> {
     };
     sets.iter()
         .flat_map(|set| PARTS.map(|part| set + part))
-        .map(|place| (place, read(block, place)))
-        .filter(|(_, handle)| *handle != 0)
+        .map(|place| read(block, place))
+        .filter(|handle| *handle != 0)
         .collect()
-}
-
-fn textures(block: usize) -> Textures {
-    let mut textures = Textures::new();
-    for (part, handle) in parts(block) {
-        // SAFETY: the function looks the handle up and answers null if it isn't there. A model has
-        // this many records, each beginning with the address of a texture.
-        unsafe {
-            let find: unsafe extern "C" fn(usize, c_int) -> usize =
-                std::mem::transmute(game::base() + FIND_OBJECT);
-            let model = find(game::read(MODELS), handle);
-            if model == 0 {
-                continue;
-            }
-            let count = ((model + TEXTURE_COUNT) as *const c_int).read_unaligned();
-            let records = ((model + TEXTURES) as *const usize).read_unaligned();
-            for index in 0..count.max(0) as usize {
-                let texture = ((records + TEXTURE_RECORD * index) as *const usize).read_unaligned();
-                if texture != 0 {
-                    let name = (texture as *const Name).read_unaligned();
-                    let key = ((texture + TEXTURE_KEY) as *const Key).read_unaligned();
-                    textures.insert((part, name), key);
-                }
-            }
-        }
-    }
-    textures
 }
 
 #[cfg(test)]
@@ -408,11 +410,19 @@ mod tests {
             look: Some(KartLook::default()),
             ..Wish::default()
         };
-        let paint = |file: &std::ffi::CStr| Wish {
-            paints: vec![file.to_owned()],
+        let paint = |files: &[(&std::ffi::CStr, &str)]| Wish {
+            paints: files
+                .iter()
+                .map(|(path, texture)| Paint {
+                    path: (*path).to_owned(),
+                    textures: [texture.as_bytes().to_vec()].into(),
+                })
+                .collect(),
             ..Wish::default()
         };
-        let (red, blue) = (paint(c"red.pnt"), paint(c"blue.pnt"));
+        let red = paint(&[(c"red.pnt", "body")]);
+        let blue = paint(&[(c"blue.pnt", "body")]);
+        let both = paint(&[(c"red.pnt", "body"), (c"helmet.pnt", "helmet")]);
         assert_eq!(step(&own, &own, true), Step::Nothing);
         assert_eq!(step(&own, &look, false), Step::Load);
         assert_eq!(step(&look, &own, false), Step::Load);
@@ -421,6 +431,30 @@ mod tests {
         assert_eq!(step(&red, &red, false), Step::Nothing);
         assert_eq!(step(&red, &red, true), Step::Paint);
         assert_eq!(step(&red, &own, false), Step::Load);
+        assert_eq!(step(&red, &both, true), Step::Paint);
+        assert_eq!(step(&both, &red, true), Step::Load);
+    }
+
+    #[test]
+    fn a_paint_file_tells_its_textures() {
+        let mut file = b"PNT\0".to_vec();
+        file.extend([0; 100]);
+        file.extend(2_u32.to_le_bytes());
+        for (name, pixels) in [("helmet", 9_u32), ("visor", 0)] {
+            let mut header = [0; 128];
+            header[..name.len()].copy_from_slice(name.as_bytes());
+            header[124..].copy_from_slice(&pixels.to_le_bytes());
+            file.extend(header);
+            file.extend(vec![1; pixels as usize]);
+        }
+        let textures = |bytes: &[u8]| textures(io::Cursor::new(bytes.to_vec())).unwrap();
+        let names = [b"helmet".to_vec(), b"visor".to_vec()];
+        assert_eq!(textures(&file), Some(names.into()));
+        assert_eq!(textures(&file[..file.len() - 1]), None);
+        assert_eq!(textures(&file[..240]), None);
+        assert_eq!(textures(b"PNT\0"), None);
+        file[0] = b'Q';
+        assert_eq!(textures(&file), None);
     }
 
     #[test]
