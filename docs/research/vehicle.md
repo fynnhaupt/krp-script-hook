@@ -1,0 +1,495 @@
+# Vehicle
+
+- Game version: `release14` (string returned by `0x3be60`)
+- Unpacked executable SHA-256: `4f5a129586770e6d92f10481f5a4880335109647f507c81ec9457ac7f7f7121c`
+- Source: static analysis (Hex-Rays pseudocode and disassembly), and runtime checks with the probe. What was seen in the running game is marked "observed" and collected in [Runtime check](#runtime-check-2026-12-22-release14); the rest was read in the code. "Inferred" marks a meaning the code only suggests.
+
+The engine's vehicle object of a kart: what a script can read from it, what it can change, and the engine calls around it. Types are `f32` unless a table says otherwise. Matrices are 4×4 `f32`, row by row: rotation in the first three columns (right, up, forward), position in the fourth, `y` up. Wheels are numbered 0 front left, 1 front right, 2 rear left, 3 rear right.
+
+## What a script can do
+
+| Goal | How | Checked |
+| ---- | --- | ------- |
+| Read a kart's state | Read the 512 struct in its kart slot at `+0x85A4`; no engine call needed. See [The 512 struct](#the-512-struct) | observed for the local kart |
+| Change the kart's velocity | Write the linear velocity of its four [bodies](#bodies), not the vehicle's velocity field | observed |
+| Make it jump | The same, with `y` | observed |
+| Move it a little, keeping its speed | Add the same offset to the position of all four bodies | observed |
+| Put it somewhere, standing | Engine call 481 `(handle, x, z, yaw, y)`; 482 also resets engine, fuel, damage and tyres | observed |
+| Push it | Add a force to the central body with `0x30dcd0`, each 2 ms step: the force only lasts one step | observed |
+| Freeze it | Engine call 483 `(handle, 1)`; `(handle, 0)` lets go | observed |
+| Take it out of the simulation | Engine call 484 `(handle)`; 481 brings it back | observed |
+| Change fuel, temperatures, engine speed, engine damage, tyre temperature, wear, drag | Write the fields in [What sticks when written](#what-sticks-when-written) | observed |
+| Change the setup while driving | Read it with 489, change it, apply it with 488 | observed (fuel and tyre pressure) |
+| Switch driving aids | The game sets them every frame (516–523), so replace the argument of those calls or the game's settings, not the vehicle's fields | read; that a written field is overwritten: observed |
+
+All of this applies to a kart simulated on this machine. A remote kart and a kart in a replay have no such object, see [Vehicle pools](#vehicle-pools).
+
+**Finding the object:** the kart slot (see [game-state.md](game-state.md#kart-slots)) holds the engine handle at `+0x4`. `0x1e90b0(int handle)` returns the pointer to the vehicle object, or null.
+
+## Bodies
+
+The physics is a rigid body engine linked into `kart.exe` (inferred: Open Dynamics Engine, from the shape of its functions; the function names below are descriptions). A kart is not one body but four, joined by hinges and springs, plus one for each part that has come off. **The wheels are no bodies:** the vehicle code computes their forces itself.
+
+Pointers to the bodies in the vehicle object:
+
+| Offset | Body |
+| ------ | ---- |
+| `0x24B40` | front part of the chassis |
+| `0x24B48` | central part |
+| `0x24B50` | rear part |
+| `0x24AB8` | driver |
+
+`0x24B38` is the collision space, `0x24C18` and `0x24C20` are the two hinges between the chassis parts.
+
+Fields of a body:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x48` | mass, kg |
+| `0xC0` | position of its centre of mass, vec3 |
+| `0xD0` | rotation, 3 rows of 4 |
+| `0x100` | the same rotation as a quaternion |
+| `0x110` | linear velocity, vec3, m/s, world axes |
+| `0x120` | angular velocity, vec3, rad/s, world axes |
+| `0x130`, `0x140` | force and torque collected for the next step |
+
+Functions on a body (first argument the body, then `f32` values):
+
+| RVA | Does |
+| --- | ---- |
+| `0x30dae0` | set position |
+| `0x30db30` | set rotation (pointer to a 3×4 matrix) |
+| `0x30dbb0`, `0x30dbd0` | set linear, angular velocity |
+| `0x30dbf0`, `0x30dc00`, `0x30dc20`, `0x30dc30` | get a pointer to position, rotation, linear, angular velocity |
+| `0x30dcd0`, `0x30dd10` | add a force, a torque, in world axes |
+| `0x30dd50`, `0x30de20` | add a force, a torque, in the body's axes |
+| `0x30def0` | add a force at a point (force, then point, world axes) |
+| `0x30e3d0`, `0x30e3f0` | enable, disable the body |
+
+Rules for changing motion:
+
+- **Change all four bodies alike.** Setting only the central body to 5 m/s made the whole kart faster by about 1.1 to 1.3 m/s; setting all four left it at 4.8 m/s (observed).
+- The physics runs in steps of 2 ms (see [engine-calls.md](engine-calls.md#physics-step)). Each step (`0x1e8530`) turns the inputs into forces (`0x1d6e00`), handles collisions, moves the bodies (`0x30e590`), and then **copies the bodies' state into the vehicle object** (`0x1d9500`). So the matrices, velocity, speed and acceleration in the vehicle object are results. A value written there is gone after the next step and does not move the kart (observed for the velocity and the matrix; both writes disturbed the kart by a few cm/s for some steps).
+- Write from the game's main thread, between two frames or in a callback, as the probe does. Writing from another thread can hit the middle of a step (inferred).
+- The wheels keep their own angular speed. A kart sped up through its bodies first skids until its wheels have caught up (inferred from the short dip in speed after each write).
+
+## What sticks when written
+
+Observed: the value is still there afterwards and the simulation goes on from it.
+
+| Offset | Type | Content | Effect of a write |
+| ------ | ---- | ------- | ----------------- |
+| `0x23958` | f64 | fuel, litres | `0`: the engine dies. Refilling alone does not start it again |
+| `0x23BE0` | f32 | engine speed, revolutions per second | jumps there and falls back on its own; in gear the driveline pulls it back (inferred) |
+| `0x23DC0` | int | engine stalled | `0` together with an engine speed above stalling restarts the engine |
+| `0x23CF8` | f64 | engine temperature, °C | cools or heats on from there |
+| `0x23D20` | f64 | water temperature, °C | as above |
+| `0x23D40` | f64 | cylinder temperature, °C | as above |
+| `0x23DC8` | f64 | engine damage, percent (0–100) | grows on from there |
+| `0x23DD0` | int | engine broken | `1` sets the stalled flag; undo it with `0` here and the restart above |
+| `0x249C4` | f32 | drag coefficient (`0.8` on `c_kf1`) | `20` slowed the kart from 4.9 to 4.3 m/s in 0.6 s, where it otherwise loses about 0.07 m/s |
+| `0x23A0C` | f32 | brake bias, 0–1 (only for a braking system with bias) | written with engine call 502, kept |
+| wheel `+0x7A0` → | 3 × f64, 3 × f64 | pointer to the tyre's tread temperatures (°C) and wear, three zones each | both continue from the new value |
+| wheel `+0x7B0` | f64 | air temperature inside the tyre, °C | the pressure (wheel `+0x1C`) follows: 60 kPa at 20 °C became 94 at 82 °C |
+
+Observed not to work:
+
+| Offset | Content | Why |
+| ------ | ------- | --- |
+| `0x24CC0`, `0x37B60` | matrix, velocity | rewritten every step from the bodies |
+| `0x37AEC`, `0x37AFC`, `0x37B08`, `0x37B2C`, `0x37B30`, `0x37B44`, `0x37B4C` | driving aids | the game sets them again every frame (observed for `0x37B30`) |
+| `0x24D4C`–`0x24D78` | inputs | the same; override the engine calls instead, see [engine-calls.md](engine-calls.md#where-the-controls-are-set) (read) |
+| `0x24A50` | driver mass | the driver's body keeps its mass; it is only applied when the kart is set up (inferred) |
+| wheel `+0x20` | a value from the chassis file's `Friction` | `0.1` instead of `0.5` on all wheels changed nothing in a bend |
+| `0x24234` | gear | a `3` written while standing in neutral was gone 0.5 s later. That was with automatic shifting on, which may have undone it |
+
+## The 512 struct
+
+Engine call 512 is `(handle, out, index)` (`0x1de480`). It clears 5,716 bytes and fills them from the vehicle object. If the kart is not in the simulation it returns `1` and leaves the zeros.
+
+**Every kart slot holds a copy of this struct at `+0x85A4`**, refreshed by `0x28ef0` on every client tick and by the screens that draw karts. So the slot field for a struct offset is `0x85A4` + offset, for example speed at slot `+0x8614`. For a remote kart, only part of it is filled, see [Remote karts](#remote-karts). `0x85A0` in the slot is an `int` that says the data is fresh.
+
+### The index
+
+The index picks one of three independent readers. For each the vehicle collects, since that reader's last call, the steering torque and the steer rate (averaged into `0x00` and `0x60`) and the last gear shift (`0xBC`). Reading clears them for that reader only (observed: a second read in the same frame returns `0`). All other fields are the same for every index (read; compared at runtime for 1 and 3).
+
+| Index | Used by |
+| ----- | ------- |
+| `0` | the client tick (`0x28ef0`) and the setup screen: the copy in the kart slot |
+| `1` | the driving screens and the replay screen |
+| `2` | `RunTelemetry` (`0x11f7c0`) |
+| `-1` | the recording of trainer data (`0x365c0`) |
+
+A script should pass `-1`: then it takes nothing away from the game, and the three fields are `0` (observed for `0x00`; any other index outside 0–2 does the same).
+
+### Fields
+
+Motion and inputs:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x00` | f32 | mean steering torque since the last read |
+| `0x04`, `0x08` | f32 | mean slip ratio of the front, rear wheels |
+| `0x0C`, `0x10` | f32 | mean slip angle of the front, rear wheels, degrees |
+| `0x14` | int | `1`: filled |
+| `0x18` | matrix | kart matrix (`0x24CC0`) |
+| `0x58` | f32 | steer, −1 to 1, right positive |
+| `0x5C` | f32 | the same as an angle of the steering wheel, degrees |
+| `0x60` | f32 | mean steer rate since the last read |
+| `0x64` | vec3 | velocity, m/s, world axes |
+| `0x70` | f32 | speed, m/s |
+| `0x74` | vec3 | angular velocity, rad/s, kart axes; `y` is positive when turning right (observed) |
+| `0x80` | vec3 | acceleration in g, kart axes (right, up, forward), without gravity (observed: near 0 when standing) |
+| `0x8C`, `0x90`, `0x94`, `0x98` | f32 | throttle, brake, front brake, clutch as applied, 0–1 |
+| `0x9C` | f32 | shift lever, −1 to 1 |
+| `0xA0` | f32 | throttle the engine gets, idle included |
+
+Engine and cockpit:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0xA4` | f32 | engine speed, revolutions per second |
+| `0xA8` | int | engine stalled or broken |
+| `0xAC` | f32 | how far the rev limiter cuts in, 0–1 |
+| `0xB0` | f32 | speed of the shaft behind the gearbox, revolutions per second (inferred: which shaft) |
+| `0xB8` | int | gear, `0` neutral |
+| `0xBC` | int | shift since the last read: 1 up, 2 down, 3 failed |
+| `0xC0` | f32 | fuel, litres |
+| `0xC4`, `0xC8`, `0xCC` | f32 | cylinder, engine, water temperature, °C |
+| `0xD0` | f32 | thermostat opening |
+| `0xD4` | f32 | temperature for the dashboard: water if the kart has a radiator, else engine for an electric kart, else cylinder |
+| `0xD8`, `0xDC` | f32 | radiator covering, and the most it can be |
+| `0xE0` | int | starter: 1 cranking, −1 kill switch |
+| `0xE4` | 4 × f32 | flex of the chassis at each corner, an angle |
+
+Wheels, 4 records of 188 bytes from `0xF4`:
+
+| In the record | Type | Content |
+| ------------- | ---- | ------- |
+| `0x00` | int | touches the ground |
+| `0x04` | int | material: 3–7 as in the vehicle; 0, 1, 2 and 8 all become `0` |
+| `0x08` | f32 | a value of the surface (inferred: wetness) |
+| `0x0C` | f32 | load, N |
+| `0x10`, `0x1C` | vec3 | contact point, ground normal |
+| `0x28` | matrix | wheel matrix |
+| `0x68` | vec3 | lowest point of the tyre |
+| `0x74`, `0x78` | f32 | slip ratio, slip angle, each divided by the value where the tyre grips best |
+| `0x7C` | f32 | load divided by a quarter of the kart's weight |
+| `0x80` | vec3 | velocity at the contact patch |
+| `0x8C`, `0x90` | f32 | angular speed, rad/s; rotation, degrees 0–360 |
+| `0x94` | f32 | radius under load, m |
+| `0x98` | f32 | front brake, as a fraction |
+| `0x9C`, `0xA0`, `0xA4` | f32 | dirt picked up, 0–1: in general, from material 4, from material 5 |
+| `0xAC` | 3 × f32 | wear of the three tread zones |
+
+`0xA8` and `0xB8` in the record are never written. Tyre temperatures and pressures are not in this struct, but in [engine call 491](#reading-tyres-and-fuel-491).
+
+Chassis and parts:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x3E4` | 2 × 76 bytes | left, right front spindle: matrix, then at `+0x40` the wheel's heading in degrees, then two values copied from the vehicle's `0x253D8` and `0x253DC` (both 0 so far) |
+| `0x47C`, `0x480` | f32 | rear axle speed, rad/s; angle, degrees |
+| `0x484` | f32 | rear brake applied |
+| `0x488` | f32 | a value of the current tyre type; `0` for `c_kf1` |
+| `0x48C` | int | number of detachable parts, up to 15 |
+| `0x490` | 244 bytes each | the parts, see below |
+| `0x12DC` | f32 | position of a movable wing |
+| `0x12E4`, `0x1324`, `0x13E4` | matrix | kart matrix, moved by a fixed offset (`0x22F20`, `0x22F2C`, `0x22F38` in the vehicle). For `c_kf1` the first and third equal the kart matrix; the second is 0.22 m behind and 0.73 m above it (inferred: the driver) |
+| `0x14D4` | matrix | steering column |
+| `0x1514` | 4 × vec3 | steering rod ends: two at the column, two at the wheels |
+| `0x1544` | 2 × 88 bytes | front wheel geometry: matrix, then at `+0x40` caster and `+0x44` kingpin inclination in degrees, `+0x4C` and `+0x50` two offsets in metres (inferred: trail and scrub radius), `+0x54` an angle in degrees |
+| `0x15F4` | 2 × (vec3, vec3) | the two chassis hinges (`0x24C28` in the vehicle): both vec3 are points in the world |
+| `0x1624` | 4 × vec3 | the chassis corners |
+
+A part record: name (100 bytes), then `int`s at `0x64` was hit, `0x68` damage level, `0x6C` came off, the matrix at `0x70` once it is off, the matrix at `0xB0` in its place on the kart, and at `0xF0` an `int` that says it has come to rest. The stock `c_kf1` has `fbumper`, `nassau`, `sidepodleft`, `sidepodright`, `rbumper` (observed).
+
+Driver:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x1364`, `0x1368` | int, f32 | tucked, and how far, 0–1. The second only means something while the first is `1`: it keeps counting down below 0 afterwards (observed: −40) |
+| `0x136C` | int | hand action: 1 and 2 shifting, 3–8 gestures, 9 front brake, 10 covering the airbox |
+| `0x1370`, `0x1374`, `0x1378` | f32, int, f32 | its target, phase and blend |
+| `0x137C`–`0x1388` | as above | the other hand: 1 clutch, 2 covering the radiator |
+| `0x138C`, `0x1394`, `0x1398` | int, int, f32 | looking left (1) or right (2), phase, amount |
+
+Distance, averages and details:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x139C` | f32 | distance driven, m |
+| `0x13A4` | int | simulated time, ms |
+| `0x13A8` | 5 × vec3 | the running averages of [engine call 513](#running-averages-513) |
+| `0x1424`, `0x1428`, `0x142C` | f32 | wheelbase, front track, rear track, m, measured between the contact points |
+| `0x1430` | f32 | height of the centre of gravity above the ground, m |
+| `0x1434` | 4 × 5 f32 | for each wheel: load, slip angle from its motion alone, longitudinal and lateral deflection of the tyre, and wheel `+0x728` (unknown, 0 so far). The slip angle has its sign turned for the left wheels |
+| `0x1484`, `0x1488` | f32 | front, rear ride height, m |
+| `0x148C` | f32 | engine damage, percent |
+| `0x1490` | f32 | amount of fuel in the mixture; the driving screen shows it as `Engine Mix` |
+| `0x1494` | 10 × f32 | damage of each gear |
+| `0x14BC`, `0x14C0`, `0x14C4` | f32 | statistics on disengaging gears: count, least and most torque (inferred). `±3.4e38` while there is none |
+| `0x14C8`, `0x14CC`, `0x14D0` | f32 | the same for engaging: count, least and most speed difference (inferred) |
+
+`0xB4`, `0x12E0` and `0x13A0` are never written; `0x1390` is always `0`.
+
+## The vehicle object
+
+229,600 bytes, created by engine call 479 (`0x1ce460`), which also loads the part files. Only fields that seem useful to a script are listed; the ones in the tables above are not repeated unless a neighbour helps.
+
+### General, brakes and engine
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x8` | ptr | physics world: air temperature at `+0x339C`, track temperature `+0x33A0`, air density `+0x33A4`, wind vec3 `+0x33A8` |
+| `0x10` | text | kart id |
+| `0x30`, `0x38` | int, array | number of tyre types, and the types, `0x5D00` bytes each (id first, name at `+0x64`) |
+| `0x22E3C` | int | current tyre type |
+| `0x23010`, `0x232F0`, `0x23BA8`, `0x24A30` | text | ids of the chassis, bodywork, engine, driver |
+| `0x23030`, `0x23034`, `0x23038` | f32 | masses of the front, central, rear chassis part |
+| `0x23318`, `0x23320` | int, ptr | number of detachable parts, and the parts, `0x6E0` bytes each |
+| `0x23940`, `0x23944`, `0x23948`, `0x23950` | f32, f32, int, int | fuel choices of the setup: least, step, number of steps, chosen step |
+| `0x239F8`, `0x23A00` | f64 | battery capacity and charge (electric karts) |
+| `0x23A08` | int | braking system: 0 rear only, 1 separate front brake, 2 four wheels with bias |
+| `0x23BD8` | f32 | engine inertia |
+| `0x23BE4` | int | electric |
+| `0x23BE8`, `0x23BEC`, `0x23BF0` | f32 | idle, highest, stall speed, revolutions per second |
+| `0x23C1C`, `0x23C20` | int, f32 | number of rev limiters, and their speeds |
+| `0x23C40`, `0x23C48` | int, ptr | torque curve: number of points, points of 8 bytes |
+| `0x23C68` | f32 | engine torque |
+| `0x23C8C`, `0x23C90`, `0x23CA0` | int, f32, f32 | has a clutch, its largest torque, how far it is engaged (0–1) |
+| `0x23CA8`, `0x23CAC`, `0x23CB0` | int, f32, f32 | centrifugal clutch, and the engine speeds between which it closes |
+| `0x23CF0` | f32 | best engine temperature |
+| `0x23D70`, `0x23D7C` | int, f32 | radiator settings (`0`: no radiator), covering |
+| `0x23DC4` | f32 | engine speed that breaks the engine, revolutions per second |
+| `0x23DD4`, `0x23DE0` | int | has a starter, starter state |
+| `0x23E0C`, `0x23E10`, `0x23E14` | f32 | shift light speed (revolutions per second), temperature alarm low and high |
+
+### Driveline, air, driver
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x2413C` | int | number of gears; `0` without a gearbox |
+| `0x2418C` + 4·gear | f32 | ratio of each gear |
+| `0x241B8`, `0x24208` | f64[], int[] | damage of each gear, gear broken |
+| `0x24264`, `0x24268` | int | shifting, and the phase: 2 disengage, 4 move, 8 engage, 32 wait |
+| `0x242FC` | int × 3 | last shift for each reader of 512 |
+| `0x24690` | f64 | final drive ratio |
+| `0x246B0` | f32 | rear axle speed, rad/s; the rear wheels copy it every step |
+| `0x249C4`, `0x249C8`, `0x249CC` | f32 | drag and lift coefficient, air density at the kart after slipstream |
+| `0x24A50` | f32 | driver mass, kg |
+| `0x24A78` | matrix | driver matrix |
+| `0x24AF8` | f64 | distance driven, m |
+| `0x24B00` | f32 | minimum mass from the kart file, kg |
+| `0x24B04` | f32 | mass of the kart without its driver, kg (inferred; it fits: 91.7 + 75 kg against 1,636 N on the wheels) |
+
+### Inputs, aids and motion
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x24D4C`–`0x24D64` | f32 ×5, int ×2 | what the game sent: steer, throttle, brake, front brake, clutch, shift, shift lever held |
+| `0x24D68`–`0x24D78` | f32 | the same five as applied |
+| `0x24F54`, `0x24EEC` + 32·choice | int, f32 | chosen steering ratio, and its largest steering wheel angle in degrees |
+| `0x24F60`, `0x24F6C`, `0x24F78` | 3 f32, 3 int, 3 f32 | steering torque sum, step count, steer rate sum, for each reader of 512 |
+| `0x276B0`, `0x276B8` | int, array | number of tyre sets, and the sets, `0xA68` bytes each |
+| `0x37AE4` | int | current tyre set |
+| `0x37B60`, `0x37B6C` | vec3, f32 | velocity, speed |
+| `0x37B70`, `0x37B7C` | vec3 | angular velocity in world and in kart axes |
+| `0x37B94` | vec3 | acceleration in g, kart axes |
+| `0x37BA0` | f32 | drift angle |
+| `0x37F90` | int | in the simulation |
+| `0x37F94` | f32 | simulated time, s |
+| `0x37FA0`, `0x37FA4` | int, vec3 | held by engine call 483, and where |
+
+### Wheels
+
+Four records of `0x868` bytes from `0x25510`:
+
+| In the record | Type | Content |
+| ------------- | ---- | ------- |
+| `0x00` | ptr | tyre data: mass `+0x30`, inertia `+0x34`, radius `+0x38`, width `+0x3C` |
+| `0x0C` | f32 | vertical deflection, m |
+| `0x18`, `0x1C` | f32 | pressure when cold, and now (inferred: kPa) |
+| `0x24`, `0x28` | f32 | radius with speed, and under load, m |
+| `0x670` | int | material under the wheel |
+| `0x680` | int | index of the ground it touches |
+| `0x698`, `0x6B0` | vec3 | contact point, ground normal |
+| `0x6BC`, `0x6C0` | int | touched the ground in the last step, touches it now |
+| `0x6D8` | f32 | load, N |
+| `0x6EC`, `0x6F0` | f32 | slip ratio, slip angle in degrees |
+| `0x6FC`, `0x700` | f32 | longitudinal, lateral force, N |
+| `0x780`, `0x784` | f32 | angular speed rad/s, angle rad |
+| `0x7A0` | ptr | tread temperatures and wear, see [What sticks when written](#what-sticks-when-written) |
+| `0x7F0`, `0x7F4` | f32 | slip ratio and slip angle where the tyre grips best |
+| `0x7F8` | f32 | how much it skids |
+
+## Engine calls
+
+All take the handle first. In the engine dispatcher's variable argument list, floats travel as `double`.
+
+### Place, reset, hold
+
+| Id | RVA | Arguments | Does |
+| -- | --- | --------- | ---- |
+| 481 | `0x1da1d0` | `x, z, yaw, y` | Stops the kart, puts it on the ground and into the simulation. `x`, `z` is **the middle of its front axle**: the matrix lands 0.517 m behind it (observed). `yaw` 0 looks along +z, 90 along +x (observed). `y` is only the height from which the ground is searched: with `1` the kart was on the ground as well (observed) |
+| 482 | `0x1db110` | the same | First resets the kart: fuel to the setup's amount, engine to its best temperature, cylinder to 2.5 times that, damage and distance to 0, engine to idle (observed); tyres to air temperature, lost parts back on (read). Clears tyre wear only with the `autotyreschange` aid (`0x37B4C`) |
+| 483 | `0x1db4e0` | `int on` | Holds the kart where it is, with a force of up to 5,000 N on each axis. It still rolls a little and settles there: pushed to 5 m/s, it was back within 0.05 m a second later (observed) |
+| 484 | `0x1cdef0` | – | Disables the kart's bodies and collision. 512 then fails until 481 |
+
+### Setup and tyres
+
+| Id | RVA | Arguments | Does |
+| -- | --- | --------- | ---- |
+| 485 | `0x1dc5d0` | `out setup, file` | Loads a setup file. If that fails, it fills in the kart's default setup and returns `1` (observed) |
+| 486 | `0x1dbc00` | `setup, file` | Writes a setup file |
+| 487 | `0x1dc2e0` | `setup` | Stores the choices without applying them all; picks the least worn tyre set when the tyre type changes |
+| 488 | `0x1dc3d0` | `setup` | Stores and applies them at once, while driving too (observed) |
+| 489 | `0x1db790` | `out setup` | **Reads** the current setup. Fields the kart does not have (gears without a gearbox) and the notes keep what was in the buffer (observed) |
+| 490 | `0x1dd600` | `a2, out` | Reads the kart's description: names and the range of every setup choice, 7,520 bytes |
+| 491 | `0x1dd650` | `out, int set` | Reads tyres and fuel, see below |
+| 492 | `0x1dd990` | `int set` | Sets the temperatures and wear of a tyre set to 0, also of the one in use: its tread is then at 0 °C (observed). Refused if the kart was created with argument 13 set (`0x37AE8`) |
+| 493 | `0x1dda60` | `int set, ptr` | Sets a tyre set's wear, 12 `f32`: three zones for each tyre (observed) |
+
+A `set` counts from 1.
+
+The setup struct (489) is 708 bytes. All fields are `int` steps into the ranges that 490 describes, except the notes:
+
+| Offset | Content |
+| ------ | ------- |
+| `0x00` | fuel |
+| `0x04`, `0x08` | brake bias, brake leverage |
+| `0x0C`, `0x10` | steering ratio, Ackermann |
+| `0x14`, `0x18` | caster left, right |
+| `0x1C` | toe |
+| `0x20`, `0x24` | camber left, right |
+| `0x28`, `0x2C` | ride height front, rear |
+| `0x30`, `0x34` | track width spacers front, rear |
+| `0x38` | 10 gears |
+| `0x60`, `0x64` | front, rear sprocket |
+| `0x68`, `0x6C`, `0x70` | tyre type, tyre set, choice within the type |
+| `0x74` | pressure, 4 tyres |
+| `0x84`, `0x88` | front, rear hubs |
+| `0x8C` | rear axle |
+| `0x90`, `0x94`, `0x98` | front, middle, rear bar |
+| `0x9C`, `0xA0`, `0xA4` | front crash bar, side pod bars, rear crash bar |
+| `0xA8`, `0xAC` | floor pan, seat mount |
+| `0xB0`, `0xB4`, `0xB8` | seat forward, seat height, seat stays |
+| `0xBC`, `0xC0` | idle, carburettor |
+| `0xC4`, `0xC8` | radiator covering, wing angle |
+| `0xCC` | notes, text up to `0x2C0` |
+| `0x2C0` | one more `int`, unknown |
+
+The kart slot holds a copy at `+0x9BF8`, refreshed with the 512 struct (observed after 488).
+
+#### Reading tyres and fuel (491)
+
+Fills 164 bytes for a tyre set, or for the current one with `0`:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x00` | f32 | fuel, litres, or battery charge |
+| `0x04` | 4 int | which tyre of the set is on which wheel |
+| `0x14` | 4 × 3 f32 | tread temperatures, °C |
+| `0x44` | 4 × 3 f32 | wear |
+| `0x74` | 4 f32 | temperature inside the tyre, °C |
+| `0x84` | 4 f32 | pressure, kPa |
+| `0x94`, `0x98` | f32 | brake bias, radiator covering |
+| `0x9C` | int | tyre set, from 0 |
+| `0xA0` | f32 | steering wheel angle from lock to lock, degrees |
+
+### Controls
+
+The game sends these from `0x91b20`, most of them every frame, so a script that wants to hold one must replace the argument of the game's call. A call of its own lasts at most until the game's next one (observed for 505, 507 and 511). Ids 494–500 and 508: [engine-calls.md](engine-calls.md#karts-479556).
+
+| Id | RVA | Arguments | Does |
+| -- | --- | --------- | ---- |
+| 501 | `0x1ddfd0` | `int` | Shift lever held: 1 up, −1 down, 0. Used instead of 499 and 500 with the setting `gearbox_preload` |
+| 502 | `0x1dde40` | `float` | Brake bias, 0–1. Sent only when the player changes it, so a value from a script stays (observed); with the setting `brakebias_direct` it is sent every frame |
+| 503 | `0x1ddea0` | `float` | Radiator covering, limited to the kart's range. Also sent only on change, or every frame with `radiatorcover_direct` |
+| 504 | `0x1ddf20` | `float` | Moves a movable wing; returns `1` if there is none |
+| 505 | `0x1de000` | `int on, float direction` | The driver pushes the kart, forward (+0.5) or back (−0.5). Starts below 0.5 m/s with the throttle below 0.1. Pushes with 1,500 N while slower than 0.9 m/s, and lifts with three quarters of the kart's weight without driver (read) |
+| 506 | `0x1de050` | `int` | Push start: 500 N forward with a stalled engine, from below 0.5 m/s up to 6 m/s (read) |
+| 507 | `0x1de080` | `int` | 1 starter, −1 kill switch |
+| 509 | `0x1de0e0` | `int` | Covers the airbox with the hand, only on karts with `airchoking` |
+| 510 | `0x1de110` | `int` | Covers the radiator with the hand |
+| 511 | `0x1e0c10` | `int what, int action, float amount` | `what` 0: hand gesture 3–8. `what` 2: look left (1), right (2), ahead (0) |
+
+### Driving aids
+
+`0x91b20` sends them every frame from the game's `aids` settings (names read in `0x11b3c0`):
+
+| Id | RVA | Setting | Vehicle | Global |
+| -- | --- | ------- | ------- | ------ |
+| 516 | `0x1de260` | `autoshift` | `0x37B2C` | `0x66DE80` |
+| 517 | `0x1de290` | `brakehelp` | `0x37B30`; releases a locking wheel above 8 m/s | `0x66DE84` |
+| 518 | `0x1de2c0` | `tractionhelp` | `0x37B44`; above 8 m/s | `0x66DE88` |
+| 519 | `0x1de2f0` | – | `0x37B48`; no caller, and no reader found | – |
+| 520 | `0x1de320` | `autoclutch` | `0x37AFC` | `0x66DE94` |
+| 521 | `0x1de350` | `shifthelp`, or always 1 with `autoshift` | `0x37B08` | `0x66DE90` |
+| 522 | `0x1de380` | `autoidle` | `0x37AEC` | `0x66DE98` |
+| 523 | `0x1de3b0` | `autotyreschange` | `0x37B4C`; 482 clears the tyre wear | `0x66DE9C` |
+
+516, 517, 518 and 521 are not sent while `0x67BA38` is non-zero. In some session states, among them the start, the game forces `autoclutch` and `autoidle` to 1. `autobrake` (`0x66DEA0`) is no engine call: the game itself brakes a kart that stands on a slope.
+
+### Running averages (513)
+
+`(handle, int slot, int kind, int samples)` (`0x1e0db0`) makes the vehicle average a vector over the last `samples` steps of 2 ms and put it into the 512 struct at `0x13A8` + 12·slot. Kinds: 0 the forward direction, 2 the velocity, 3 the acceleration in g. There are five slots; it returns `1` if the slot is taken (observed).
+
+The game sets three when it creates a kart: slot 0 the direction over 80 steps, slot 1 the acceleration over 50, slot 2 the acceleration over 5. **Slots 3 and 4 are free** for scripts, such as `(handle, 3, 2, 500)` for the velocity over one second (observed). They are gone when the kart is created anew (inferred).
+
+### Recorder (553–555)
+
+`0x1dfc20`, `0x1dfc80` and `0x1dfd50` start, read and query a recorder that keeps 50,000 samples of 4,148 bytes (207 MB). The game never calls them.
+
+## Vehicle pools
+
+| Pool | Engine calls | Handle lookup | Holds | Used for |
+| ---- | ------------ | ------------- | ----- | -------- |
+| 1 | 479–523 | `0x1e90b0`, table `0x95A090` | the full, simulated kart: this file | the kart driven on this machine |
+| 2 | 524–528 | table `0x96C4C0` | the same layout, filled only with names, choices and geometry; no bodies | drawing karts that are not simulated here: remote karts, **replays**, the kart viewer |
+| 3 | 529–534 | `0x1e91d0` | one body that follows the network data | **remote karts** in a client, and every client's kart on the server |
+
+- Pool 2: 525 gives the default setup, 527 the description (as 490). 526 (`0x1e09a0`) works out the matrices of wheels and parts in a 512 struct, from the kart's matrix, steer and setup.
+- Pool 3: 530 (`0x21c930`) sets the state to reach, 531 (`0x21d040`) reads it, 533 and 534 set and read the setup. Each step (`0x21b900`) predicts where the kart should be and pulls the body there with a spring and a damper. If it is more than 1.5 m or 90° off, it jumps there.
+- A replay (`0xef5a0`) creates only pool 2 objects. So there is no physics to change in a replay: the poses come from the recording.
+
+### Remote karts
+
+Fields of the kart slot that tell them apart:
+
+| Slot offset | Type | Content |
+| ----------- | ---- | ------- |
+| `0x858C` | int | remote kart; `0` for a local one |
+| `0x8590` | int | connected |
+| `0x8594` | int | network id |
+| `0x8598` | int | pool 3 handle |
+| `0x9EBC` | int | pool 2 handle |
+
+For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, damage and wear stay 0**, because the game does not send them. All of this is read, not observed.
+
+## Runtime check (2026-12-22, `release14`)
+
+Method: the probe on the test track `krptest`, time trial, alone, karts `c_kf1` and `b_kz1`. The probe ran each read, write and engine call on the game's main thread, and sampled fields every 10–200 ms.
+
+Observed, besides what the tables mark:
+
+- The struct from 512 with index 3 and index 1, read in the same frame, differed only at `0x00`. The numbers fit each other: wheel loads of 1,636 N in sum, wheelbase 1.037 m, tracks 1.126 and 1.226 m, centre of gravity at 0.23 m, engine idling at 35.7 revolutions per second.
+- Writing `5` into the velocity field and `3` into the matrix's `y` did not move the kart.
+- 4 m/s upwards on all four bodies: the kart flew 0.8 s, with its vertical speed falling by 9.8 m/s each second, and bounced twice.
+- All four bodies moved by 10 m along x and 0.3 m up: the kart carried on from there at its speed.
+- A force of 20,000 N on the central body for one step gave the kart 0.25 m/s, as expected for 40 Ns on 167 kg.
+- Steer 0.5 at 7.5 m/s: 1.8 g to the right and 2.3 rad/s, on the flat test track.
+- On `b_kz1`, one engine call 499 in neutral led through the phases to gear 2 within 0.2 s; automatic shifting then went back to neutral.
+- Fuel choice 2 applied with 488 set the tank from 5.0 to 3.0 litres, pressure choice 0 the tyres from 60 to 40 kPa.
+
+Not covered: remote karts, replays, karts on a server, an electric kart, a kart with a wing or a front brake lever; lost parts; rain and other surfaces; holding 505–507, 510 and 511 for longer than a frame; writing the rotation or angular velocity of the bodies.
+
+## Unknowns
+
+- What the wheel field `+0x20` (`Friction` in the chassis file) is for, and which single field scales the grip.
+- Whether a value written to the gear field holds with automatic shifting off.
+- Whether the game server accepts a client that changes its kart's motion, fuel or damage. In a session, the server also has the client's kart in pool 3.
+- Struct 512: `0x488`, wheel `+0x08`, spindle `+0x44` and `+0x48`, wheel geometry `+0x54`, and the last value of the records at `0x1434`.
+- Units of the torque curve's points and of the steering torque at `0x00`.
+- The last `int` of the setup struct, and what engine call 519 is for.
+- How the gestures 3–8 of 511 look: needs a person watching.
