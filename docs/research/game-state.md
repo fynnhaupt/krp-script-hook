@@ -79,10 +79,10 @@ A slot index is not a race number, a position or a network id, and it can go to 
 | `0x00D4`, `0x00F4` | `char[32]` | helmet and its paint |
 | `0x0114`, `0x0134` | `char[32]` | suit paint and suit font |
 | `0x0154`, `0x0174` | `char[32]` | dash and its paint |
-| `0x0194` | `int` | what is loaded: `1` everything, `2` without cameras and name tag, `3` without the model too. `2` and `3` occur for a kart that left and is kept for the replay, and in a saved replay once the recording has nothing more of that kart (`0x154c70`). `0x8f2d0` does not set it, so it stays `0` for a spectator who joined the race |
-| `0x0198` | 33,016 bytes | graphics model; `0x0A0C` in it is the handle of the driver's model (filled by `0x64380`, posed by `0x7c8a0`, shown and hidden by `0x735e0` and `0x73570`) |
-| `0x8290` | `int` | model reload waiting: `1` paint, `2` everything; done when the local kart is off the track |
-| `0x8294` | 756 bytes | sounds of the kart (loaded by `0x74730`, updated by `0x75ba0`), see [game-sound.md](game-sound.md#where-a-kart-keeps-its-sounds) |
+| `0x0194` | `int` | what is loaded: `1` everything, `2` without cameras and name tag, `3` without the model too. `2` and `3` occur for a kart that left and is kept for the replay, and in a saved replay once the recording has nothing more of that kart (`0x154c70`). `0x8f2d0` does not set it, so it stays `0` for a spectator who joined the race. It also decides what the end of the session frees, see [Life of a slot](#life-of-a-slot) |
+| `0x0198` | 33,016 bytes | graphics model, with the kart's sounds in it (filled by `0x64380`, posed by `0x7c8a0`, shown and hidden by `0x735e0` and `0x73570`). Handles, as offsets from the start of the slot: chassis `0x0198`, driver `0x0A08`, helmet `0x0A0C` (observed). The chassis handle is still `0` at `RaceEvent` and `EventInit`, and set at `RaceAddEntry` (observed in a test session). The inside: [kart-models.md](kart-models.md#the-model-block), [game-sound.md](game-sound.md#where-a-kart-keeps-its-sounds) |
+| `0x8290` | `int` | model reload waiting: `1` paint (`0x72DE0`), `2` everything (`0x64380`); done when the local kart is off the track, then `0` again. **Don't set it for the local kart**: `2` does not free the old models, which stay on the track, and loads no cockpit models; `1` changed nothing (both observed). A clean reload: [live-swaps.md](live-swaps.md#the-whole-look-0x737f0-and-0x64380) |
+| `0x8294` | 756 bytes | particle sources of the kart: tyre smoke, dust, exhaust (loaded by `0x74730`, updated by `0x75ba0`, freed by `0x74c70`), see [spawning-karts.md](spawning-karts.md#particles) |
 | `0x8588` | `int` | [camera set](camera.md#camera-sets) (engine call 394), used with 396 and 397 |
 | `0x858C` | `int` | `1` for another client's kart, `0` for the local one. How such karts work: [network.md](network.md#karts-of-other-players) |
 | `0x8590` | `int` | `1` while the driver is connected, `0` after leaving and in a saved replay |
@@ -95,7 +95,7 @@ A slot index is not a race number, a position or a network id, and it can go to 
 | `0x9EBC` | `int` | handle of the kart in the second vehicle pool, which holds parts and geometry but no physics (engine calls 524–528). Every kart has one, see [vehicle.md](vehicle.md#vehicle-pools) |
 | `0x9EC0` | `int` | `1` if the kart has a gearbox (observed: `0` for `c_kf1`, `1` for `b_kz1`) |
 | `0x9EC4` | two `int` | the stand the kart rests on in the pit: model handle, and `1` while hidden (observed: `0` in the pit, `1` on the track) |
-| `0x9ECC` | `int` | stand reload waiting, like `0x8290` |
+| `0x9ECC` | `int` | stand reload waiting, like `0x8290`: `1` repaints it (`0x731F0`), `2` loads it (`0x64A50`) |
 | `0x9ED0` | `int` | index of the driver in the recorder's table, see [Names](#names) |
 | `0x9ED4` | `int` | id of the recorder's entry for the lap in progress, `0` for none (observed: `0` before the first lap, `3` after it). `0x85c80` and `0x85db0` open a new entry at the start of a lap (`0x159310`, engine call 913); `0x159360` (914) completes it with lap number and time |
 
@@ -144,7 +144,9 @@ The 5,716 bytes from `0x85A4` have exactly the layout of the 512 struct: **slot 
 
 The six values `RaceVehicleData` takes after race number and active flag are, in its order: `0x8648` × 60 as `int` (RPM), `0x865C` (gear), `0x8614` (speed), `0x85FC` (steer), `0x8630` (throttle), `0x8634` (brake). Observed by overriding the controls: each value arrived in its own field.
 
-**How fresh it is.** `0x28ef0(index)` refreshes all slots. The client tick calls it with index `0` every 30 ms. The pit (`0xb8840`), the two track screens' HUD (`0x121100`, `0x125380`) and the replay screen, when it shows the live session, call it with `1` every frame. At engine call 868, where a script switches screens, a slot still holds the frame before (observed: 2.6 cm behind at 4.3 m/s).
+**How fresh it is.** `0x28ef0(index)` refreshes all slots. The client tick calls it with index `0` every 30 ms. The pit (`0xb8840`), the two track screens' HUD (`0x121100`, `0x125380`) and the replay screen, when it shows the live session, call it with `1` every frame. The track screens do it between engine calls 164 and 730 (observed).
+
+So at engine call 868, where a script switches screens, a slot is usually behind the vehicle (observed: 2.6 cm at 4.3 m/s). It holds the last drawn frame or, if the client tick (game event 25) ran in this frame, a state from the middle of this frame's physics steps. Details: [frame-order.md](frame-order.md#what-each-point-sees).
 
 **Remote karts and replays** get the block from a packet instead of a simulated vehicle: remote karts in `0x27910`, replays in `0x1538d0`, which also refills the local kart's slot while a replay of the running session is open. For a remote kart, the pose, the velocity, the speed and the contact with the ground then come from the body at `0x8598`, which follows the packets. What neither gives is `0`:
 
@@ -175,7 +177,16 @@ The index picks one of three sets of running values (`0x1de3e0`): the averages a
 
 - A driver who leaves the server (game event 33, `0x846f0`) loses `0x8590`, `0x8594` and the body at `0x8598`, but the slot stays in use for the replay. The client tick (`0x93290`) then unloads it step by step (`0x0194` = `2`, `3`) as the recording moves on, and clears the slot when no part of the recording needs it.
 - Going back to the pit keeps the slot and its handles; only the live block becomes zero (observed).
-- Leaving the session (game event 44, `0x962f0`) destroys the vehicles and clears all 50 slots. Leaving a saved replay does the same through `0xf0dd0`.
+- Leaving the session (game event 44, `0x962f0`) goes through the used slots, frees what they hold and clears all 50. What it frees depends on `0x0194`:
+
+  | `0x0194` | Freed |
+  | -------- | ----- |
+  | `1` | the vehicle (480), or the body of a remote kart that is still connected (532), and with it the particle sources |
+  | up to `2` | camera set (395) and name tag (207) |
+  | up to `3` | kart in the second pool (528), stand and graphics model |
+
+  So `0` frees everything but the vehicle and the particle sources. That matters for a slot filled by a script, see [spawning-karts.md](spawning-karts.md#cleaning-up).
+- Leaving a saved replay clears the slots through `0xf0dd0`.
 
 So a slot in use may be a driver who is gone: check `0x8590` in a live session.
 
@@ -274,7 +285,7 @@ They return `0` for success. Observed, called from engine call 868 after one lap
 
 Engine call 834 `(1)` pauses and `(0)` resumes; 835 returns the state (`0x663BDC`). It works only if the game is its own server and that server takes a single client (`0x309a20`), so not online.
 
-While paused, the frame function skips the whole client and server tick (`0x2fb2b0`): physics worlds 1 and 2, game events 24 and 25 and the session time stop; frames, `Draw` and world 3 go on. The pause panel uses it, and the key for the instant replay (`0x123cd0`).
+While paused, the frame function skips the whole client and server tick (`0x2fb2b0`): physics worlds 1 and 2, game events 24 and 25 and the session time stop; frames, `Draw` and world 3 go on. The pause panel uses it, and the key for the instant replay (`0x123cd0`). For slow motion, or a smooth stop without the pause panel, see [live-conditions.md](live-conditions.md#slow-motion-and-pause).
 
 Observed: position, speed, engine speed and session time of a moving kart stood still for 2.3 s and went on from the same values.
 
@@ -363,7 +374,6 @@ Not covered: remote karts, spectating, a server, saved replays, drivers who leav
 
 ## Unknowns
 
-- The inside of the model block (`0x0198`), except the driver's model.
 - Which fields a remote kart fills in practice; the table above comes from the decoder.
 - What a server with the changing track surface turned off looks like at `0x67BA2C` (not run).
 - Whether each control in `0x6F7AA0` reaches its value range with a real wheel and pedals (needs a person).
