@@ -354,9 +354,10 @@ Driving out of the pit sends 482 (observed), so each run starts with a fresh, wa
 
 | Id | Function | Effect |
 | -- | -------- | ------ |
-| 489 | `0x1db790` | `(handle, out)`: **reads** the settings of the vehicle into an `int` array (`0x1db580`; observed). The kart slot keeps a copy at `+0x9BF8`, made anew every frame (`0x28ef0`; observed) |
+| 489 | `0x1db790` | `(handle, out)`: **reads** the settings of the vehicle into an `int` array (`0x1db580`; observed). The kart slot keeps a copy at `+0x9BF8` (observed), refreshed together with its [telemetry struct](#telemetry-struct-512) |
 | 487 | `0x1dc2e0` | `(handle, in)`: **writes** such an array to the vehicle (`0x1dc0b0`; observed for the fuel setting) |
-| 488 | `0x1dc3d0` | the same, and applies fuel, tyres and some settings of the front wheels at once (observed for fuel: setting `3` gave `4`) |
+| 488 | `0x1dc3d0` | the same, and applies fuel, tyres, toe, camber and caster at once (observed for fuel: setting `3` gave `4`) |
+| 490 | `0x1dd600` | `(handle, setup or 0, out)`: fills the 7,520-byte **description of the kart**: what can be chosen, not what is chosen (`0x1dc8a0`) |
 
 | Index | Setting |
 | ----- | ------- |
@@ -366,30 +367,13 @@ Driving out of the pit sends 482 (observed), so each run starts with a fresh, wa
 | 24, 25 | front and rear sprocket |
 | 47, 48, 49 | idle, carburettor, radiator |
 
-The array has 51 entries. Idle, carburettor, radiator, sprockets and ratios take effect with the next 481 or 482 (observed for idle and carburettor by writing the vehicle's setting).
+The array has 51 entries, all listed in [setup.md](setup.md#setup-record). Idle, carburettor, radiator, sprockets and ratios take effect with the next 481 or 482 (observed for idle and carburettor by writing the vehicle's setting).
 
-Engine call 490, `(handle, 0, out)`, copies what can be set. Fields on this topic, checked against the KZ1's files at runtime:
-
-| Offset | Content |
-| ------ | ------- |
-| `0x0`, `0x4` | electric; battery capacity |
-| `0x8` | fuel range: minimum, step, count, default |
-| `0x8D4`, `0x8E4`, `0x8F4` | idle, carburettor, radiator range, in the same form |
-| `0x16AC`, `0x16B0` … | number of ratios, pairs of teeth |
-| `0x19D0`, `0x19D4` … | front sprockets: count, teeth |
-| `0x1B64`, `0x1B68` … | rear sprockets: count, teeth |
-| `0x1D10` | number of gears |
-| `0x1D14` | drive: `2` gearbox, `1` clutch only, `0` direct |
-| `0x1D18` | idle speed (this and all speeds below in rps) |
-| `0x1D1C`, `0x1D20`, `0x1D24` | number of limiters, limiters |
-| `0x1D28`, `0x1D2C` | `MaxRPM`, `ShiftRPM` |
-| `0x1D30` | has water cooling |
-| `0x1D34`, `0x1D38`, `0x1D3C` | `OptTemperature`, alarm minimum and maximum |
-| `0x1D40` | `1 / ratio` |
+The description from 490 is laid out in [setup.md](setup.md#kart-description). On this topic it has the ranges of fuel, idle, carburettor and radiator cover, the teeth of all ratios and sprockets, the number of gears, the kind of drive, the limiters, and the speeds and temperatures sent to plugins. These fields matched the KZ1's files at runtime. Speeds in it are in rps.
 
 ## Telemetry struct (512)
 
-`(handle, out, reader)`, `0x1de480`. The kart slot keeps a copy of the whole struct at `+0x85A4` (`0x28ef0`). Fields on this topic; the others are in [engine-calls.md](engine-calls.md#the-512-struct). The game's own debug display (`0x121100`) names the damage and temperature fields.
+`(handle, out, reader)`, `0x1de480`. The kart slot keeps a copy of the whole struct at `+0x85A4`. `0x28ef0` refreshes it every 30 ms in the client tick, and also every frame while the pit, a track screen or the replay screen is shown (see [game-state.md](game-state.md#live-block)). Fields on this topic; the others are in [vehicle.md](vehicle.md#the-512-struct). The game's own debug display (`0x121100`) names the damage and temperature fields.
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
@@ -414,7 +398,7 @@ Engine call 490, `(handle, 0, out)`, copies what can be set. Fields on this topi
 | `0x14BC`, `0x14C0`, `0x14C4` | `int`, `float` | gears taken out: count, smallest and largest load |
 | `0x14C8`, `0x14CC`, `0x14D0` | `int`, `float` | gears put in: count, smallest and largest speed difference |
 
-**Reader.** Readers `0`, `1` and `2` each have their own averages and shift result, cleared when that reader calls. The game uses them (`0`/`1` for the kart slots, `2` for telemetry), so a script that calls with one of them takes values away from the game. With `3`, nothing is cleared; `0x00`, `0x60` and `0xBC` then stay `0`.
+**Reader.** Readers `0`, `1` and `2` each have their own averages and shift result, cleared when that reader calls. The game uses them (`0` for the kart slots in the client tick and for the setup screen, `1` for the slots in the other screens, `2` for telemetry), so a script that calls with one of them takes values away from the game. With `3`, nothing is cleared; `0x00`, `0x60` and `0xBC` then stay `0`.
 
 ## Runtime check (2026-12-22, `release14`)
 
