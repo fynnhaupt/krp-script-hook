@@ -373,7 +373,7 @@ The description from 490 is laid out in [setup.md](setup.md#kart-description). O
 
 ## Telemetry struct (512)
 
-`(handle, out, reader)`, `0x1de480`. The kart slot keeps a copy of the whole struct at `+0x85A4`. `0x28ef0` refreshes it every 30 ms in the client tick, and also every frame while the pit, a track screen or the replay screen is shown (see [game-state.md](game-state.md#live-block)). Fields on this topic; the others are in [vehicle.md](vehicle.md#the-512-struct). The game's own debug display (`0x121100`) names the damage and temperature fields.
+`(handle, out, reader)`, `0x1de480`. The kart slot keeps a copy of the whole struct at `+0x85A4`. `0x28ef0` refreshes it every 30 ms in the client tick, and also every frame while the pit or a track screen is shown, or the replay screen with the live session (see [game-state.md](game-state.md#live-block)). Fields on this topic; the others are in [vehicle.md](vehicle.md#the-512-struct). The game's own debug display (`0x121100`) names the damage and temperature fields.
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
