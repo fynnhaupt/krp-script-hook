@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use krp_script_hook_host::log;
+use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
+use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
 use krp_server_hook::host;
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
@@ -149,4 +151,115 @@ fn says_why_a_script_does_not_start() {
     // Not the hook, which is another product
     assert!(hook_logged("ERROR futuristic was built for version 0.9999"));
     assert!(hook_logged("update krp-server"));
+}
+
+fn player() -> Player {
+    Player {
+        id: PlayerId(11),
+        name: "Zoë".into(),
+        guid: "AB12".into(),
+        number: 7,
+        ..Player::default()
+    }
+}
+
+#[test]
+fn every_event_reaches_every_script_in_the_next_frame() {
+    let server = Server::new("events");
+    server.install("listener", "test_server_script");
+    server.install("witness", "test_server_script");
+    host::start_all();
+    let events = [
+        Event::PlayerJoined(player()),
+        Event::PlayerLeft {
+            player: player(),
+            reason: LeaveReason::KICKED,
+        },
+        Event::EventStarted,
+        Event::SessionStarted {
+            kind: SessionKind::FINAL,
+            group: 0,
+        },
+        Event::SessionState(SessionState::LIGHTS),
+        Event::Lap(Lap {
+            number: 7,
+            ..Lap::default()
+        }),
+        Event::Split {
+            number: 7,
+            lap: 1,
+            split: 0,
+            time: 13864,
+        },
+        Event::Out {
+            number: 7,
+            state: DriverState::DISQUALIFIED,
+            reason: Disqualification::RACE_DIRECTOR,
+        },
+        Event::Penalty {
+            number: 7,
+            lap: 1,
+            offence: Offence::CUTTING,
+            time: 5000,
+        },
+        Event::Chat(ChatMessage {
+            player: player(),
+            text: "/best".into(),
+        }),
+    ];
+    for event in events {
+        host::event_later(event);
+    }
+    assert!(logged("listener").is_empty());
+    host::frame(0.5);
+    let expected = events.map(|event| format!("{event:?}"));
+    assert_eq!(logged("listener"), expected);
+    assert_eq!(logged("witness"), expected);
+    host::frame(0.5);
+    assert_eq!(logged("listener").len(), events.len());
+}
+
+#[test]
+fn a_crash_in_an_event_switches_off_only_that_script() {
+    let server = Server::new("event-crash");
+    for name in ["calm", "jumpy", "steady"] {
+        server.install(name, "test_server_script");
+    }
+    server.write("jumpy", "event.txt", "fault");
+    host::start_all();
+    host::event_later(Event::EventStarted);
+    host::frame(0.5);
+    host::event_later(Event::EventStarted);
+    host::frame(0.5);
+    assert_eq!(host::running(), ["calm", "steady"]);
+    assert_eq!(logged("jumpy"), ["EventStarted"]);
+    assert_eq!(logged("steady"), ["EventStarted", "EventStarted"]);
+}
+
+#[test]
+fn without_a_server_there_is_nothing_and_every_action_says_why() {
+    let server = Server::new("nowhere");
+    server.install("lost", "test_server_script");
+    host::start_all();
+    server.command("lost", "read");
+    assert_eq!(logged("lost"), ["session None", "track None", "0 tracks"]);
+    for (command, reason) in [
+        ("say hello", "no server"),
+        ("tell 11 hello", "no server"),
+        ("say ", "nothing to send"),
+        ("say two\tparts", "line breaks"),
+        ("kick 11", "no player with the number 11"),
+        ("disqualify 7", "no server"),
+        ("start FINAL", "no server"),
+        ("start HEAT", "HEAT can't be started"),
+        ("restart essay rain", "no server"),
+    ] {
+        server.command("lost", command);
+        let answer = logged("lost").pop().unwrap();
+        assert!(answer.contains(&format!("{command}: Err(")), "{answer}");
+        assert!(answer.contains(reason), "{answer}");
+    }
+    server.command("lost", &format!("say {}", "x".repeat(100)));
+    let answer = logged("lost").pop().unwrap();
+    assert!(answer.contains("longer than 99 characters"), "{answer}");
 }

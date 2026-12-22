@@ -121,17 +121,7 @@ fn as_own<R>(write: impl FnOnce() -> R) -> R {
 
 /// A text for one of the game's fields.
 fn encode(text: &str, size: usize) -> Result<CString, Refusal> {
-    if text.chars().any(char::is_control) {
-        return Err("a line of the chat can't have line breaks".into());
-    }
-    let encoded = ansi::encode(text);
-    if encoded.as_bytes_with_nul().len() > size {
-        return Err(Refusal::Failed(format!(
-            "{text:?} is longer than {} characters",
-            size - 1
-        )));
-    }
-    Ok(encoded)
+    ansi::line(text, size - 1).map_err(Refusal::Failed)
 }
 
 fn check_open() -> Result<(), Refusal> {

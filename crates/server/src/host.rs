@@ -2,17 +2,38 @@
 
 use std::path::Path;
 
-use krp_script_hook_host::scripts::{self, Kind, api_folder, api_log, api_name};
-use krp_script_hook_sdk::abi::ENTRY as PLAYER_ENTRY;
-use krp_script_hook_sdk::server::abi::{self, Api};
+use krp_script_hook_host::scripts::{
+    self, Kind, answer, api_folder, api_last_error, api_log, api_name, ask, give, give_list,
+};
+use krp_script_hook_sdk::abi::{ENTRY as PLAYER_ENTRY, FAILED};
+use krp_script_hook_sdk::server::abi::{self, Api, ScriptId, Status, Str};
+use krp_script_hook_sdk::server::{Driver, EventWeather, Kart, Player, PlayerId, Track};
+use krp_script_hook_sdk::{Lap, Session, SessionKind, Standing, TrackInfo};
 
-pub use krp_script_hook_host::scripts::{frame, running, start_all, stop_all};
+use crate::{chat, event, players, sessions};
+
+pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
 
 static API: Api = Api {
     version: abi::VERSION,
     log: api_log,
     name: api_name,
     folder: api_folder,
+    last_error: api_last_error,
+    players: api_players,
+    karts: api_karts,
+    session: api_session,
+    standings: api_standings,
+    drivers: api_drivers,
+    laps: api_laps,
+    track: api_track,
+    tracks: api_tracks,
+    send_chat: api_send_chat,
+    send_chat_to: api_send_chat_to,
+    kick: api_kick,
+    disqualify: api_disqualify,
+    start_session: api_start_session,
+    restart_event: api_restart_event,
 };
 
 static KIND: Kind = Kind {
@@ -24,11 +45,91 @@ static KIND: Kind = Kind {
         PLAYER_ENTRY,
         "a script for players: it belongs into the scripts folder of a player's game",
     ),
-    // A server script owns nothing in the server yet
+    // A server script owns nothing in the server
     forget: |_| {},
 };
 
 /// Sets where the scripts are.
 pub fn init(scripts_folder: &Path) {
     scripts::init(scripts_folder, &KIND);
+}
+
+unsafe extern "C" fn api_players(_id: ScriptId, out: *mut Player, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, players::all) }
+}
+
+unsafe extern "C" fn api_karts(_id: ScriptId, out: *mut Kart, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, players::karts) }
+}
+
+unsafe extern "C" fn api_session(_id: ScriptId, out: *mut Session) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, sessions::session) }
+}
+
+unsafe extern "C" fn api_standings(_id: ScriptId, out: *mut Standing, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, sessions::standings) }
+}
+
+unsafe extern "C" fn api_drivers(_id: ScriptId, out: *mut Driver, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, sessions::drivers) }
+}
+
+unsafe extern "C" fn api_laps(_id: ScriptId, number: i32, out: *mut Lap, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, || sessions::laps(number)) }
+}
+
+unsafe extern "C" fn api_track(_id: ScriptId, out: *mut TrackInfo) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, event::track) }
+}
+
+unsafe extern "C" fn api_tracks(_id: ScriptId, out: *mut Track, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, event::tracks) }
+}
+
+/// Does something for a script. The game tells the hook at once what that causes, and may crash,
+/// so the state of the scripts must not be borrowed meanwhile.
+fn attempt(id: ScriptId, action: impl FnOnce() -> Result<(), String>) -> Status {
+    let result = ask(Err("the hook failed".to_owned()), action);
+    answer(id, |_| result.map_err(|error| (FAILED, error)))
+}
+
+unsafe extern "C" fn api_send_chat(id: ScriptId, text: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || chat::send(None, &unsafe { text.read() }))
+}
+
+unsafe extern "C" fn api_send_chat_to(id: ScriptId, player: PlayerId, text: Str) -> Status {
+    // SAFETY: as above.
+    attempt(id, || chat::send(Some(player), &unsafe { text.read() }))
+}
+
+unsafe extern "C" fn api_kick(id: ScriptId, player: PlayerId) -> Status {
+    attempt(id, || players::kick(player))
+}
+
+unsafe extern "C" fn api_disqualify(id: ScriptId, number: i32) -> Status {
+    attempt(id, || sessions::disqualify(number))
+}
+
+unsafe extern "C" fn api_start_session(id: ScriptId, kind: SessionKind) -> Status {
+    attempt(id, || sessions::start(kind))
+}
+
+unsafe extern "C" fn api_restart_event(
+    id: ScriptId,
+    track: *const Track,
+    weather: *const EventWeather,
+) -> Status {
+    // SAFETY: the script passes null or what the call wants.
+    attempt(id, || unsafe {
+        event::restart(track.as_ref(), weather.as_ref())
+    })
 }

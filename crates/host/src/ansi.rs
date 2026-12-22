@@ -51,6 +51,18 @@ pub fn encode(text: &str) -> CString {
     CString::new(bytes).unwrap_or_default()
 }
 
+/// A line of text for the game that must fit into this many bytes, without the zero at its end.
+pub fn line(text: &str, most: usize) -> Result<CString, String> {
+    if text.chars().any(char::is_control) {
+        return Err("a line of the chat can't have line breaks".into());
+    }
+    let line = encode(text);
+    if line.as_bytes().len() > most {
+        return Err(format!("{text:?} is longer than {most} characters"));
+    }
+    Ok(line)
+}
+
 /// A path for the game, which finds only files whose names its code page has. Windows may know
 /// another one by a short name.
 pub fn path(path: &Path) -> Option<CString> {
@@ -108,6 +120,13 @@ mod tests {
             assert!(plain.is_ascii() && Path::new(&plain).exists(), "{plain}");
         }
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_line_must_fit() {
+        assert_eq!(line(&"x".repeat(99), 99).unwrap().as_bytes().len(), 99);
+        assert!(line(&"x".repeat(100), 99).is_err());
+        assert!(line("two\nlines", 99).is_err());
     }
 
     #[test]
