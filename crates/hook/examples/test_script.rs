@@ -1,9 +1,9 @@
 //! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
-//! say, which a test puts into its folder: misbehaving too. Words in quotes stay together.
+//! say, which a test puts into its folder: misbehaving too. Words in quotes stay together. A message with the name `do` is such a line.
 
 use krp_script_hook_sdk::{
-    Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, Image, KartControls, KartLook, KartValue, Key, Light, Playback,
+    Aid, Align, Camera, Color, Conditions, Context, Control, Error, Event, Focus, Font, GameSound,
+    Ghost, GhostPose, Hotkey, Image, KartControls, KartLook, KartValue, Key, Light, Playback,
     PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem, Sound,
     SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, Weather, WorldObject, WorldValue, script,
 };
@@ -16,6 +16,42 @@ struct TestScript {
     has_input: bool,
     world: World,
     sounds: Sounds,
+    stream: Option<Stream>,
+    /// How many messages of the server's stream have come
+    received: u32,
+}
+
+/// The name of the messages of a stream: as long as a name may be.
+fn stream_name() -> String {
+    format!("{:x<64}", "stream")
+}
+
+/// The largest data that a message can have, different for each number.
+fn stream_data(index: u32) -> Vec<u8> {
+    let rest = (4..800).map(|place| (index * 31 + place * 7) as u8);
+    index.to_le_bytes().into_iter().chain(rest).collect()
+}
+
+/// Many large messages, sent as fast as the hook allows.
+struct Stream {
+    next: u32,
+    count: u32,
+    /// How often it had to wait
+    refusals: u32,
+}
+
+/// Checks what comes from the other side's stream. Returns the number of whole messages at its end.
+fn check_stream(received: &mut u32, data: &[u8]) -> Result<u32> {
+    if data.starts_with(&[0; 4]) {
+        *received = 0;
+    }
+    if data != stream_data(*received) {
+        return Err(Error::new(format!(
+            "message {received} of the stream is wrong"
+        )));
+    }
+    *received += 1;
+    Ok(*received)
 }
 
 /// What the test has put into the world.
@@ -664,16 +700,56 @@ impl TestScript {
             return;
         }
         for line in lines.lines() {
-            let mut words = words(line).into_iter();
-            if let Some(name) = words.next() {
-                self.command(context, &name, &words.collect::<Vec<_>>());
-            }
+            self.run_line(context, line);
         }
+    }
+
+    fn run_line(&mut self, context: &mut Context, line: &str) {
+        let mut words = words(line).into_iter();
+        if let Some(name) = words.next() {
+            self.command(context, &name, &words.collect::<Vec<_>>());
+        }
+    }
+
+    fn send_stream(&mut self, context: &mut Context) {
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        while stream.next < stream.count {
+            let data = stream_data(stream.next);
+            if let Err(error) = context.send_message(&stream_name(), &data) {
+                stream.refusals += 1;
+                if stream.refusals == 1 {
+                    context.log().info(format!("stream waits: {error}"));
+                }
+                return;
+            }
+            stream.next += 1;
+        }
+        context
+            .log()
+            .info(format!("stream of {} sent", stream.count));
+        self.stream = None;
     }
 
     fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
         let log = context.log();
         match name {
+            "send" => {
+                let [name, text] = arguments else {
+                    return log.error("wrong arguments");
+                };
+                let result = context.send_message(name, text.as_bytes());
+                log.info(format!("send {name}: {result:?}"));
+            }
+            "stream" => {
+                let count = arguments.first().and_then(|count| count.parse().ok());
+                self.stream = Some(Stream {
+                    next: 0,
+                    count: count.unwrap_or(100),
+                    refusals: 0,
+                });
+            }
             "say" => log.info(arguments.join("|")),
             "name" => log.info(context.name()),
             "frames" => log.info(format!("{} frames", self.frames)),
@@ -765,11 +841,14 @@ impl Script for TestScript {
             has_input: false,
             world: World::default(),
             sounds: Sounds::default(),
+            stream: None,
+            received: 0,
         })
     }
 
     fn frame(&mut self, context: &mut Context) {
         self.run_commands(context);
+        self.send_stream(context);
         self.frames += 1;
         if let Some(picture) = &self.picture {
             draw(context, picture);
@@ -808,6 +887,23 @@ impl Script for TestScript {
 
     fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {
         context.log().info(format!("{:.2} s", telemetry.time));
+    }
+
+    fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) {
+        let log = context.log();
+        if name == stream_name() {
+            match check_stream(&mut self.received, data) {
+                Ok(count) if count % 100 == 0 => log.info(format!("{count} of a stream")),
+                Ok(_) => {}
+                Err(error) => log.error(error.to_string()),
+            }
+            return;
+        }
+        let text = String::from_utf8_lossy(data);
+        log.info(format!("{name}: {text}"));
+        if name == "do" {
+            self.run_line(context, &text);
+        }
     }
 
     fn unload(&mut self, context: &mut Context) {

@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
-use super::abi::{self, Api, Call, Descriptor, Frame, ScriptId, Status};
+use super::abi::{self, Api, Call, Descriptor, Frame, Message, ScriptId, Status};
 use super::{Context, Event, Script};
 use crate::abi::{FAILED, OK};
 use crate::runtime::{guard, log_panics};
@@ -73,6 +73,13 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
             if let Some(event) = event {
                 script.event(&mut context, event);
             }
+        } else if kind == Call::Message as u32 {
+            // SAFETY: this kind comes with a message, whose parts are valid during the call.
+            let (message, name, data) = unsafe {
+                let message = &*data.cast::<Message>();
+                (message, message.name.read(), message.data.read())
+            };
+            script.message(&mut context, &message.player, &name, &data);
         }
         OK
     })

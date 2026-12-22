@@ -7,7 +7,7 @@ use krp_script_hook_host::scripts::{
     self, Host, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, copy,
     give, give_list, with,
 };
-use krp_script_hook_sdk::abi::{self, Api, Call, Level, ScriptId, Status, Str};
+use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
     Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
     GhostPose, Ground, Hotkey, ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key,
@@ -18,8 +18,8 @@ use krp_script_hook_sdk::{
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, input, karts, log, looks, objects, race, replay, scene, screen, setup, sounds,
-    state, time, weather,
+    camera, chat, input, karts, log, looks, messages, objects, race, replay, scene, screen, setup,
+    sounds, state, time, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -137,6 +137,7 @@ static API: Api = Api {
     release_look: api_release_look,
     hold_paints: api_hold_paints,
     release_paints: api_release_paints,
+    send_message: api_send_message,
 };
 
 static KIND: Kind = Kind {
@@ -181,6 +182,11 @@ pub fn event(event: Event) {
 /// A hotkey of a script was pressed.
 pub fn hotkey(script: ScriptId, hotkey: Hotkey) {
     scripts::call(script, Call::Hotkey, &hotkey);
+}
+
+/// Tells a script in the next frame of a message from the server.
+pub fn message_later(script: &str, name: &str, data: &[u8]) {
+    messages::tell_later(script.to_owned(), name.to_owned(), data.to_vec());
 }
 
 pub fn telemetry(telemetry: &Telemetry) {
@@ -660,6 +666,13 @@ unsafe extern "C" fn api_show_chat(id: ScriptId, name: Str, text: Str, color: Co
 unsafe extern "C" fn api_send_chat(id: ScriptId, text: Str) -> Status {
     // SAFETY: the script passes a valid text.
     attempt(id, || chat::send(&unsafe { text.read() }))
+}
+
+unsafe extern "C" fn api_send_message(id: ScriptId, name: Str, data: Bytes) -> Status {
+    // SAFETY: the script passes a valid text and valid bytes.
+    attempt(id, || unsafe {
+        messages::send(id, name.read(), data.read())
+    })
 }
 
 unsafe extern "C" fn api_save_replay(id: ScriptId, path: Str, part: *const TimeSpan) -> Status {

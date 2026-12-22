@@ -15,6 +15,8 @@ mod chat;
 mod event;
 mod events;
 pub mod host;
+mod messages;
+mod packets;
 mod players;
 mod sessions;
 pub mod start;
@@ -50,6 +52,8 @@ const SERVER_END: c_int = 48;
 /// A player starts to load, for the first time or as the event has started again. From then on the
 /// server's messages reach him. The first argument is the client.
 const PLAYER_LOADS: c_int = 11;
+/// A client has sent data. The first argument is the client.
+const DATA: c_int = 20;
 
 /// The engine call that makes the server announce itself to the master server from then on
 const ANNOUNCE: u32 = 811;
@@ -82,6 +86,11 @@ thread_local! {
 
 fn is_private() -> bool {
     SETTINGS.get().is_some_and(|settings| settings.is_private)
+}
+
+fn allows_player_scripts() -> bool {
+    let settings = SETTINGS.get();
+    settings.is_some_and(|settings| settings.player_scripts == Permission::Allowed)
 }
 
 /// Tells the launcher how the start went. Only the first report counts.
@@ -219,13 +228,15 @@ fn hook_game_events() -> bool {
     if !game::is_known() {
         return go_without_scripts(&unknown_version());
     }
-    // SAFETY: the version is known, so the function is there, and this is the main thread.
+    // SAFETY: the version is known, so the functions are there, and this is the main thread.
     let original = unsafe {
-        game::detour(
-            game::base() + GAME_EVENT,
-            &GAME_EVENT_START,
-            on_game_event as *const () as usize,
-        )
+        packets::hook().and_then(|()| {
+            game::detour(
+                game::base() + GAME_EVENT,
+                &GAME_EVENT_START,
+                on_game_event as *const () as usize,
+            )
+        })
     };
     match original {
         Ok(original) => {
@@ -237,6 +248,7 @@ fn hook_game_events() -> bool {
 }
 
 unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
+    let mut is_done = false;
     match id {
         SERVER_START => protect("watching the engine calls", || {
             // SAFETY: the version is known, and the game module has just got the dispatcher.
@@ -246,7 +258,11 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
         SERVER_END => protect("the end of the scripts", || {
             host::stop_all();
         }),
+        DATA => protect("data of a client", || is_done = messages::receive(a)),
         _ => protect("an event", || events::before(id, a, b)),
+    }
+    if is_done {
+        return 0;
     }
     // SAFETY: the detour stored the original before this could be called.
     let result = unsafe {
@@ -295,23 +311,29 @@ fn tell_permission(client: c_int) {
         return;
     };
     let data = settings.player_scripts.encode();
-    // SAFETY: the server handles an event on its main thread, so it is hooked, and it copies this
-    // many bytes from the data.
+    if !send_data(client, Permission::NUMBER, &data) {
+        log::error(format!(
+            "the player with the number {client} can't be told whether scripts are allowed"
+        ));
+    }
+}
+
+/// Sends a packet to a player's hook. Returns whether the game took it.
+fn send_data(client: c_int, number: i32, content: &[u8]) -> bool {
+    // SAFETY: this runs on the main thread of a hooked server: in an event, in a frame, or for a
+    // script that knows a player. The server copies this many bytes from the content, which are
+    // far fewer than fit into a packet.
     let result = unsafe {
         game::engine()(
             MESSAGE_TO_ONE,
             client,
             channel::KIND,
-            Permission::SUB,
-            data.as_ptr(),
-            data.len() as c_int,
+            number,
+            content.as_ptr(),
+            content.len() as c_int,
         )
     };
-    if result != 0 {
-        log::error(format!(
-            "the player with the number {client} can't be told whether scripts are allowed"
-        ));
-    }
+    result == 0
 }
 
 /// Makes sure of it: a private server that would announce itself ends. The first announcement
@@ -335,6 +357,7 @@ fn frame() {
             0.0
         }
     };
+    messages::frame();
     host::frame(elapsed);
 }
 

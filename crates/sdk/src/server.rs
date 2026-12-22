@@ -52,6 +52,54 @@
 //! }
 //! ```
 //!
+//! # Messages
+//!
+//! A server script and the script of the same name in a player's game are counterparts, and can send
+//! each other messages: a name, and bytes that mean what the two agree on. Both get them in their
+//! `message` function. Scripts with other names never see them.
+//!
+//! The name of a script is that of its folder, so put both DLLs into a folder of the same name, one
+//! in the server's `scripts` folder and one in the game's. Upper and lower case count.
+//!
+//! The server script goes first: [`Event::CounterpartStarted`] tells it that a player runs the
+//! counterpart, and [`Context::runs_counterpart`] asks for it. This one shows a text to everybody who
+//! joins with it, and hears when it was read:
+//!
+//! ```
+//! # use krp_script_hook_sdk::Result;
+//! use krp_script_hook_sdk::server::{Context, Event, Player, Script};
+//! # struct Notices;
+//!
+//! impl Script for Notices {
+//! #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self) }
+//!     fn event(&mut self, context: &mut Context, event: &Event) {
+//!         if let Event::CounterpartStarted(player) = event
+//!             && let Err(error) = context.send_message_to(player.id, "show", b"Drive fair!")
+//!         {
+//!             context.log().warning(error.to_string());
+//!         }
+//!     }
+//!
+//!     fn message(&mut self, context: &mut Context, player: &Player, name: &str, _data: &[u8]) {
+//!         if name == "read" {
+//!             context.log().info(format!("{} has read it", player.name));
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! - Messages arrive complete, once each, and in the order they were sent, also on a bad
+//!   connection. They wait for the next frame on the other side.
+//! - A name has at most 64 bytes and the data 800. Turning values into bytes is up to the scripts.
+//!   The name of the scripts themselves may have at most 100 bytes.
+//! - All scripts together can send 16 KiB at once to each player, and then 16 KiB per second,
+//!   because the connection is shared with laps and session states. A message counts with its data,
+//!   both names and about 40 bytes more. A player's scripts have the same to the server.
+//! - What can't be sent gives an error, and nothing of it is sent.
+//! - Don't trust what comes from a player: the player's hook or script can be a changed one. Only
+//!   whom it is from is certain.
+//! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
+//!
 //! What the crate says about [the C runtime](crate), [threads](crate#threads) and
 //! [crashes](crate#crashes) holds here as well: while a callback runs, the server stands still for
 //! everybody on it.
@@ -66,7 +114,7 @@ use std::path::PathBuf;
 
 use crate::context::{ask, check, fill, text};
 use crate::{Lap, Log, Result, Session, SessionKind, Standing, TrackInfo};
-use abi::{Api, ScriptId, Status, Str};
+use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use data::*;
 
@@ -91,6 +139,14 @@ pub trait Script: Sized + 'static {
     /// [`Event::EventStarted`] does.
     fn event(&mut self, context: &mut Context, event: &Event) {
         let _ = (context, event);
+    }
+
+    /// The [counterpart](self#messages) of this script in a player's game has sent a message. Runs
+    /// before the next [`frame`](Self::frame), in order with the [events](Self::event).
+    ///
+    /// The data can be anything, as a player's hook can be changed: check it.
+    fn message(&mut self, context: &mut Context, player: &Player, name: &str, data: &[u8]) {
+        let _ = (context, player, name, data);
     }
 
     /// The script ends, as the server closes. Isn't called after a crash.
@@ -190,6 +246,43 @@ impl Context {
     pub fn kick(&mut self, player: PlayerId) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.kick)(self.script, player) })
+    }
+}
+
+/// # Messages
+///
+/// To the script of the same name in a player's game; see [Messages](self#messages).
+impl Context {
+    /// Whether this player runs the counterpart of this script, so that messages reach it.
+    pub fn runs_counterpart(&self, player: PlayerId) -> bool {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.runs_counterpart)(self.script, player) }
+    }
+
+    /// Sends a message to everybody who runs the counterpart.
+    ///
+    /// # Errors
+    ///
+    /// Then nobody gets it: if nobody runs the counterpart, if the name or the data is too long, or
+    /// if the scripts have sent too much to one of them in a short time.
+    pub fn send_message(&mut self, name: &str, data: &[u8]) -> Result<()> {
+        // SAFETY: on the main thread, and name and data live until the call returns.
+        self.check(unsafe {
+            (self.api.send_message)(self.script, Str::new(name), Bytes::new(data))
+        })
+    }
+
+    /// Sends a message to one player.
+    ///
+    /// # Errors
+    ///
+    /// If the player isn't there or doesn't run the counterpart, if the name or the data is too long,
+    /// or if the scripts have sent too much to this player in a short time.
+    pub fn send_message_to(&mut self, player: PlayerId, name: &str, data: &[u8]) -> Result<()> {
+        // SAFETY: as above.
+        self.check(unsafe {
+            (self.api.send_message_to)(self.script, player, Str::new(name), Bytes::new(data))
+        })
     }
 }
 

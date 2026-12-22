@@ -8,6 +8,7 @@ pub mod host;
 mod input;
 mod karts;
 mod looks;
+mod messages;
 mod objects;
 mod overlay;
 mod paint;
@@ -37,6 +38,7 @@ use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use game::EngineCall;
+use krp_script_hook_host::channel::{self, Permission};
 use krp_script_hook_host::{ansi, game, protect};
 use paint::Painter;
 
@@ -48,6 +50,14 @@ const FRAME: u32 = 868;
 const WORLD: u32 = 66;
 /// Reads a session message, once for each that comes.
 const READ_MESSAGE: u32 = 853;
+
+/// The session message that the game has just got: kind, sub kind and data, and the size of all.
+const MESSAGE: usize = 0x12393D8;
+const MESSAGE_SIZE: usize = 0x1239950;
+const HEAD: usize = 8;
+/// A packet has no room for more.
+const MOST_BYTES: usize = 1400;
+
 const NOTICE_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -75,7 +85,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     match call.id() {
         FRAME => protect("the frame", frame),
-        READ_MESSAGE => protect("a session message", permission::receive),
+        READ_MESSAGE => protect("a session message", session_message),
         WORLD => {
             protect("the karts", karts::pose);
             IS_WORLD_DRAWN.set(true);
@@ -91,6 +101,30 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     // SAFETY: the call is on its way to the engine.
     unsafe { input::answer(call) }
+}
+
+/// The game is about to read a session message. Takes those of the server hook.
+fn session_message() {
+    // SAFETY: static data, and the main thread is in the event that the message came with.
+    let (kind, sub, size) = unsafe {
+        (
+            game::read::<i32>(MESSAGE),
+            game::read::<i32>(MESSAGE + 4),
+            game::read::<i32>(MESSAGE_SIZE),
+        )
+    };
+    if kind != channel::KIND {
+        return;
+    }
+    // SAFETY: as above; the place has room for the largest packet.
+    let message = unsafe { game::read::<[u8; MOST_BYTES]>(MESSAGE) };
+    let size = usize::try_from(size).unwrap_or(0).clamp(HEAD, MOST_BYTES);
+    let content = &message[HEAD..size];
+    if sub == Permission::NUMBER {
+        permission::receive(content);
+    } else {
+        messages::receive(sub, content);
+    }
 }
 
 /// The engine is back from drawing the world, and the game hasn't drawn anything over it yet.
@@ -115,7 +149,8 @@ fn frame() {
     // Nothing was shown since the last frame if the window is minimized
     screen::clear();
     scene::clear();
-    decide_about_scripts();
+    let are_running = decide_about_scripts();
+    messages::frame(are_running);
     for (script, hotkey) in input::frame() {
         host::hotkey(script, hotkey);
     }
@@ -133,14 +168,15 @@ fn frame() {
 }
 
 /// Before anything else of a frame, so that scripts are gone before the game has a kart for the
-/// player.
-fn decide_about_scripts() {
+/// player. Returns whether they run.
+fn decide_about_scripts() -> bool {
     let (are_running, reason) = permission::frame();
     if let Some(reason) = reason {
         notify(reason.to_owned());
     } else if are_running {
         NOTICE.set(None);
     }
+    are_running
 }
 
 fn notify(text: String) {

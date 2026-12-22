@@ -3,18 +3,11 @@
 
 use std::cell::{Cell, RefCell};
 
-use krp_script_hook_host::channel::{self, Permission};
+use krp_script_hook_host::channel::Permission;
 use krp_script_hook_host::scripts;
 
 use crate::state::{self, Connection};
-use crate::{events, game, host, log};
-
-/// The session message that the game has just got: kind, sub kind and data, and the size of all.
-const MESSAGE: usize = 0x12393D8;
-const MESSAGE_SIZE: usize = 0x1239950;
-const HEAD: usize = 8;
-/// A packet has no room for more.
-const MOST_BYTES: usize = 1400;
+use crate::{events, host, log};
 
 /// Why scripts are off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,23 +88,9 @@ pub fn start() {
     host::start_all();
 }
 
-/// The game is about to read a session message.
-pub fn receive() {
-    // SAFETY: static data, and the main thread is in the event that the message came with.
-    let (kind, sub, size) = unsafe {
-        (
-            game::read::<i32>(MESSAGE),
-            game::read::<i32>(MESSAGE + 4),
-            game::read::<i32>(MESSAGE_SIZE),
-        )
-    };
-    if kind != channel::KIND || sub != Permission::SUB {
-        return;
-    }
-    // SAFETY: as above; the place has room for the largest packet.
-    let message = unsafe { game::read::<[u8; MOST_BYTES]>(MESSAGE) };
-    let size = usize::try_from(size).unwrap_or(0).clamp(HEAD, MOST_BYTES);
-    if let Some(permission) = Permission::decode(&message[HEAD..size]) {
+/// The server hook has said whether scripts may run.
+pub fn receive(content: &[u8]) {
+    if let Some(permission) = Permission::decode(content) {
         GATE.with_borrow_mut(|gate| gate.permission = Some(permission));
     }
 }

@@ -56,7 +56,7 @@ pub struct Host {
     crashed: BTreeSet<String>,
     /// How many calls into scripts are on the stack
     calls: u32,
-    /// Tell all scripts what happened while one was called
+    /// Tell scripts what happened where they couldn't be called
     events: Vec<Box<dyn FnOnce()>>,
 }
 
@@ -111,6 +111,23 @@ pub fn running() -> Vec<String> {
             .map(|script| script.name.clone())
             .collect()
     })
+}
+
+/// The number of the script with this name, if it runs.
+fn find(name: &str) -> Option<ScriptId> {
+    with(|host| {
+        let mut scripts = host.scripts.iter();
+        scripts.find_map(|(id, script)| (script.name == name).then_some(*id))
+    })
+}
+
+pub fn is_running(name: &str) -> bool {
+    find(name).is_some()
+}
+
+/// The name of a script that runs.
+pub fn name(id: ScriptId) -> String {
+    with(|host| host.script(id).map(|script| script.name.clone())).unwrap_or_default()
 }
 
 /// Starts all scripts but those that have crashed, also again after [`stop_all`].
@@ -340,10 +357,21 @@ pub fn event<E: 'static>(event: E) {
 /// Tells every script in the next frame, before its [`Call::Frame`]: for what happens where
 /// scripts must not run.
 pub fn event_later<E: 'static>(event: E) {
-    with(|host| {
-        host.events
-            .push(Box::new(move || call_all(Call::Event, &event)));
+    later(move || call_all(Call::Event, &event));
+}
+
+/// Tells the script with this name in the next frame, after what waits already: calls `tell` with
+/// its number if it still runs then.
+pub fn tell_later(name: String, tell: impl FnOnce(ScriptId) + 'static) {
+    later(move || {
+        if let Some(id) = find(&name) {
+            tell(id);
+        }
     });
+}
+
+fn later(tell: impl FnOnce() + 'static) {
+    with(|host| host.events.push(Box::new(tell)));
 }
 
 /// Whether a script is being called right now.

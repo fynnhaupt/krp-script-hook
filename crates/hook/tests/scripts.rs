@@ -220,6 +220,66 @@ fn a_crash_switches_off_only_that_script() {
 }
 
 #[test]
+fn a_message_reaches_only_its_script_in_the_next_frame() {
+    let game = Game::new("messages");
+    game.install("radio", &built("test_script"));
+    game.install("horn", &built("test_script"));
+    host::start_all();
+    host::message_later("radio", "show", b"one");
+    host::message_later("nobody", "show", b"lost");
+    // It answers while it gets the message
+    host::message_later("radio", "do", b"send seen it");
+    host::message_later("radio", "show", "zwei \u{fc}".as_bytes());
+    assert!(logged("radio").is_empty());
+    host::frame(0.01);
+    assert_eq!(
+        logged("radio"),
+        [
+            "show: one",
+            "do: send seen it",
+            "send seen: Err(Failed(\"the player is not on a server\"))",
+            "show: zwei \u{fc}"
+        ]
+    );
+    assert!(logged("horn").is_empty());
+}
+
+#[test]
+fn a_crash_in_a_message_switches_off_only_that_script() {
+    let game = Game::new("message-crash");
+    for name in ["message-panic", "message-fault", "message-calm"] {
+        game.install(name, &built("test_script"));
+    }
+    host::start_all();
+    host::message_later("message-panic", "do", b"panic");
+    host::message_later("message-fault", "do", b"fault");
+    // Comes too late
+    host::message_later("message-fault", "show", b"more");
+    host::message_later("message-calm", "show", b"fine");
+    host::frame(0.01);
+    assert_eq!(host::running(), ["message-calm"]);
+    assert_eq!(logged("message-calm"), ["show: fine"]);
+    assert_eq!(logged("message-fault"), ["do: fault"]);
+}
+
+#[test]
+fn a_message_that_is_too_long_is_refused() {
+    let game = Game::new("message-size");
+    game.install("chatty", &built("test_script"));
+    host::start_all();
+    for (name, size, reason) in [
+        (65, 1, "the message's name has 65 bytes, more than 64"),
+        (1, 801, "the message has 801 bytes, more than 800"),
+        (64, 800, "the player is not on a server"),
+    ] {
+        let line = format!("send {} {}", "n".repeat(name), "x".repeat(size));
+        game.command("chatty", &line);
+        let answer = logged("chatty").pop().unwrap();
+        assert!(answer.contains(reason), "{answer}");
+    }
+}
+
+#[test]
 fn a_hotkey_belongs_to_the_first_script_until_that_is_gone() {
     let game = Game::new("conflict");
     game.install("early", &built("test_script"));

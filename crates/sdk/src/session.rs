@@ -308,6 +308,24 @@ impl Context {
     }
 }
 
+/// # Messages
+impl Context {
+    /// Sends a message to the [server script of the same name](crate#messages-to-and-from-the-server).
+    /// Others don't see it.
+    ///
+    /// # Errors
+    ///
+    /// If the server doesn't run such a script, or hasn't said so yet, if the name has more than 64
+    /// bytes or the data more than 800, or if the scripts have sent [too much](crate::server#messages) in a
+    /// short time. Nothing is sent then.
+    pub fn send_message(&mut self, name: &str, data: &[u8]) -> Result<()> {
+        // SAFETY: on the main thread, and name and data live until the call returns.
+        self.check(unsafe {
+            (self.api.send_message)(self.script, abi::Str::new(name), abi::Bytes::new(data))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
