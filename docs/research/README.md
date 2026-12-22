@@ -78,7 +78,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [Exporting video](replays.md#what-a-script-can-do), and [replacing shaders](rendering.md#what-a-script-can-do) with files (both read).
 - 3D with OpenGL [when HDR is on](rendering.md#after-call-66) has no depth. In [VR](rendering.md#vr) it lands on the interface's panel, unless a script [binds the eyes' picture](rendering.md#own-opengl-in-both-eyes) (observed with a simulated headset). Strips and objects are the way there.
 
-**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two and three drivers](two-drivers.md); open are [a real network](two-drivers.md#unknowns) and more karts. One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
+**Needs a second licensed player:** the server refuses [the same license twice](two-clients.md#one-license-one-driver). Remote karts, chat and collisions [were checked with two and three drivers](two-drivers.md); a slow and lossy network was [simulated](connection-quality.md); open are [a real one and more karts](two-drivers.md#unknowns). One game is enough for trying a script with [simulated drivers](two-clients.md#simulating-other-drivers), and one PC for [joining, chat with the server and remote timing](two-clients.md#what-a-script-author-can-do-with-it).
 
 **Needs a person:** how [changed sounds](game-sound.md#unknowns), [slow motion](live-conditions.md#unknowns), [force feedback](input.md#unknowns), [changed physics](physics.md#unknowns) and [panels while driving](script-camera-and-panels.md#unknowns) sound, look or feel. [VR](camera.md#unknowns) needs a person with a headset.
 
@@ -120,6 +120,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
 - [dedicated-server.md](dedicated-server.md): what runs there, no plugins, commands, what it announces
 - [two-drivers.md](two-drivers.md): another player's kart, contact, chat, and what others see
+- [connection-quality.md](connection-quality.md): delay, lost packets and outages: how wrong another kart's pose gets
 - [content-files.md](content-files.md): how files are found, content lists, mods
 - [track-files.md](track-files.md): track formats, and asking the running game
 - [profile-and-config.md](profile-and-config.md): every setting, its global, and whether it acts live

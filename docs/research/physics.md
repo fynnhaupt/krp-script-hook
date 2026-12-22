@@ -421,5 +421,5 @@ Not covered: driving at the limit, online sessions, `soft` objects, changing tra
 
 ## Unknowns
 
-- Whether changed physics is noticed or rejected in an online session.
+- Whether a server rejects impossible speeds. Changed grip [was not noticed](connection-quality.md#does-the-server-check-a-changed-kart) by the own host, and no check was found in the code.
 - How the forces of a changed kart feel to a driver: only a person can tell.

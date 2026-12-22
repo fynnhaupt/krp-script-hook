@@ -69,7 +69,7 @@ Both games ran on one PC, so their poses could be compared with one clock.
 - The network times of the two games differed by 3 to 4 ms.
 - The other kart is shown 6 mm too low.
 - **The pose doesn't change in every frame.** The network time moves about 33 times per second, and at 128 to 147 frames per second 6 to 7 % of the frames showed no movement.
-- This was measured without a real network in between. With a longer way the extrapolation has more to bridge, so expect larger errors (inferred).
+- This was measured without a real network in between. Over a simulated slow network the extrapolation stayed nearly as good, but the two clocks can be a tick apart: [what to expect](connection-quality.md#what-a-script-author-can-expect).
 
 ## What the pictures show
 
@@ -260,5 +260,5 @@ Not covered: a real network; four or more drivers; a contact of three karts at o
 
 ## Unknowns
 
-- How large the error of the shown pose is over a real network, and whether the movement looks smooth there.
+- How a real internet connection behaves. Delay, jitter and loss were [simulated](connection-quality.md); whether the movement looks smooth to a player only a person can judge.
 - How a contact feels at the wheel. Only a person can judge that.

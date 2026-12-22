@@ -252,7 +252,7 @@ Drawn position minus true position, along the driving direction; a kart at 15 m/
 | 60 ms delay, `0x664244` set to `1` | −0.095 m | |
 | 150 ms delay, `0x664244` set to `1` | −0.127 m | |
 
-So steady driving is shown to within a few centimetres whatever the delay, and errors come from changes of speed that the client can't know yet. The slot's pose is that of the physics body, which follows the network pose within about 3 cm; when a kart jumped from rest to 4 m/s, the body was up to 0.28 m behind for 0.3 s.
+So steady driving is shown to within a few centimetres whatever the delay, and errors come from changes of speed that the client can't know yet. The slot's pose is that of the physics body, which follows the network pose within about 3 cm; when a kart jumped from rest to 4 m/s, the body was up to 0.28 m behind for 0.3 s. The same with two games and a relay that delays and drops packets: [connection-quality.md](connection-quality.md).
 
 ### Contacts
 

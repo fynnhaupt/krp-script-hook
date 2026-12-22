@@ -304,6 +304,6 @@ Not covered: with others on track; VR; other karts, tracks and resolutions; a re
 
 - How a panel with the mouse feels while someone drives. A person has to try it.
 - How natural a moved listener seems together with the picture. Only level and side were measured.
-- What other players' karts look like through an own camera in the cockpit view, and whether the server's order of karts (see [camera.md](camera.md#the-driving-camera)) leaves distant ones too old for a camera far from the own kart. The server does [follow a point](two-drivers.md#what-the-server-knows-about-the-watched-point) that a script sets (observed).
+- What other players' karts look like through an own camera in the cockpit view, and whether the server's order of karts (see [camera.md](camera.md#the-driving-camera)) leaves distant ones too old for a camera far from the own kart. Delay and loss alone [cost little](connection-quality.md#how-the-pose-is-worked-out) (observed with two karts). The server does [follow a point](two-drivers.md#what-the-server-knows-about-the-watched-point) that a script sets (observed).
 - The keys in `mtrackm` were read in the code, not tried.
 - How a replaced 177 feels in a real headset. Both eyes [follow it](camera.md#vr), and the head no longer moves the picture (observed with a simulated headset).
