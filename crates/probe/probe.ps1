@@ -31,6 +31,8 @@ start   Builds and installs the probe, starts a test session and waits for the p
         effect then. A second game on one PC needs a port of its own:
         -Join '127.0.0.1:54410 -clientport 54511'.
         -Timeout is how many seconds the game may take to the pit.
+        -Scripts builds and installs the hook too, with these scripts: examples of the crates hook
+        and sdk, by name, such as -Scripts hello,test_script. The last stop removes them again.
 send    Sends commands (see src\command.rs) and prints what the probe logged since the last call.
 stop    Closes the game, and removes the probe with the last one.
 track   Builds the test track with Blender and installs it into the game's mods folder, as three
@@ -51,6 +53,7 @@ param(
     [switch]$Minimized,
     [string[]]$Settings = @(),
     [string]$Join = '',
+    [string[]]$Scripts = @(),
     [int]$Timeout = 90,
     [int]$Seconds = 75,
     [int]$Speed = 11
@@ -75,6 +78,8 @@ $folder = "$userData\krpprobe$suffix"
 $log = "$folder\log.txt"
 $position = "$folder\position.txt"
 $processFile = "$folder\process.txt"
+$hook = "$game\plugins\krp_script_hook.dlo"
+$installed = "$userData\krpprobe-installed.txt"
 
 # The running game that `start` noted in this file. Windows reuses process ids, hence the start time
 function Get-Game([string]$File = $processFile) {
@@ -118,6 +123,36 @@ function Install-Probe([string]$Dll) {
     if ((Test-Path $plugin) -and (Get-FileHash $plugin).Hash -eq (Get-FileHash $Dll).Hash) { return }
     if (Test-AnyGame) { throw 'The probe has changed. Stop the other games first.' }
     Copy-Item $Dll $plugin
+}
+
+# The hook and its scripts, noted in a file so that the last stop removes only what this put there
+function Install-Hook([string]$Root) {
+    $built = "$Root\target\release"
+    cargo build --release --quiet --manifest-path "$Root\Cargo.toml" -p krp-script-hook -p krp-script-hook-sdk --lib --examples
+    if ($LASTEXITCODE) { throw 'The build of the hook failed.' }
+    $mine = if (Test-Path $installed) { @(Get-Content $installed) } else { @() }
+    $files = [ordered]@{ $hook = "$built\krp_script_hook.dll" }
+    foreach ($script in $Scripts) { $files["$game\scripts\$script\$script.dll"] = "$built\examples\$script.dll" }
+    foreach ($target in $files.Keys) {
+        if ((Test-Path $target) -and $target -notin $mine) { throw "$target is not from the probe. Move it away first." }
+        New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+        if ($target -notin $mine) { Add-Content $installed $target }
+        if ((Test-Path $target) -and (Get-FileHash $target).Hash -eq (Get-FileHash $files[$target]).Hash) { continue }
+        # A running game keeps the hook's file open, but not the scripts'
+        if ($target -eq $hook -and (Test-Path $target) -and (Test-AnyGame)) { throw 'The hook has changed. Stop the other games first.' }
+        Copy-Item $files[$target] $target -Force
+    }
+}
+
+function Remove-Hook {
+    if (-not (Test-Path $installed)) { return }
+    foreach ($target in Get-Content $installed) {
+        Remove-Item $target -ErrorAction SilentlyContinue
+        foreach ($empty in (Split-Path $target), "$game\scripts") {
+            if ($empty -like "$game\scripts*" -and (Test-Path $empty) -and -not (Get-ChildItem $empty)) { Remove-Item $empty }
+        }
+    }
+    Remove-Item $installed
 }
 
 # The game reads the first section of a name only, so keys are gathered by section
@@ -166,7 +201,10 @@ function New-TestProfile {
 
 function Remove-Probe {
     Remove-Item $parameters, $processFile -ErrorAction SilentlyContinue
-    if (-not (Test-AnyGame)) { Remove-Item $plugin -ErrorAction SilentlyContinue }
+    if (-not (Test-AnyGame)) {
+        Remove-Item $plugin -ErrorAction SilentlyContinue
+        Remove-Hook
+    }
 }
 
 # Two starts at once would both build and install the probe, and a stop could remove it in between
@@ -187,6 +225,7 @@ try {
             New-Item -ItemType Directory -Force $folder | Out-Null
             Remove-Item $log, $position, "$folder\commands.txt" -ErrorAction SilentlyContinue
             Install-Probe "$root\target\release\krp_script_hook_probe.dll"
+            if ($Scripts) { Install-Hook $root }
             Set-Content $parameters (Get-Parameters) -Encoding Ascii
             Start-Steam
             Start-Game

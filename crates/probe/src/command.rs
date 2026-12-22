@@ -25,6 +25,14 @@ pub enum Command {
     Quit,
     /// Save a screenshot into a folder. Refused if the game started minimized.
     Shot(String),
+    /// Save the picture as last shown, with what plugins drew over it, as a BMP file in the
+    /// probe's folder: `picture <file>`.
+    Picture(String),
+    /// Press and release a key in the game's window, by its virtual-key code: `key 0x77` for F8.
+    /// Only the window's messages get it, not DirectInput.
+    Key(u16),
+    /// Type text into the game's window: `type some text`.
+    Type(String),
     /// Log the state once.
     State,
     /// Log the state every so many milliseconds; `0` stops.
@@ -167,6 +175,7 @@ impl Command {
             ("quit", "") => Some(Self::Quit),
             ("state", "") => Some(Self::State),
             ("shot", folder) if !folder.is_empty() => Some(Self::Shot(folder.to_owned())),
+            ("type", text) if !text.is_empty() => Some(Self::Type(text.to_owned())),
             ("watch", ms) => ms.parse().ok().map(Self::Watch),
             _ => Self::parse_words(line),
         }
@@ -193,6 +202,8 @@ impl Command {
             ["dump", address, bytes, file] if !file.contains(['/', '\\', ':']) => {
                 Self::Dump(address.to_owned(), size(bytes)?, file.to_owned())
             }
+            ["picture", file] if !file.contains(['/', '\\', ':']) => Self::Picture(file.to_owned()),
+            ["key", code] => Self::Key(u8::try_from(number(code)?).ok()?.into()),
             ["sample", "off"] => Self::Sample(None),
             ["sample", ms, address, kind, ref rest @ ..] => Self::Sample(Some((
                 ms.parse().ok()?,
@@ -297,6 +308,10 @@ mod tests {
             "peek 0x10 u128",
             "peek 0x10 i32 0",
             r"dump 0x10 4 ..\file",
+            r"picture ..\file",
+            "key F8",
+            "key 0x100",
+            "type",
             "engine x",
             "engine 5 x:1",
             "engine 5 floats:1,x",

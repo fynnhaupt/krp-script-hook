@@ -326,6 +326,15 @@ impl Probe {
                     Ok(folder) => return game::screenshot(&folder),
                     Err(_) => return false,
                 },
+                Some(Command::Picture(file)) => {
+                    let Some(session) = SESSION.get() else {
+                        return false;
+                    };
+                    return game::picture()
+                        .is_some_and(|bmp| fs::write(session.folder.join(file), bmp).is_ok());
+                }
+                Some(Command::Key(code)) => return game::press_key(code),
+                Some(Command::Type(text)) => return game::type_text(&text),
                 Some(Command::State) => log_state(),
                 Some(Command::Watch(ms)) => self.watch = Duration::from_millis(ms),
                 Some(Command::Control(index, value)) => {
@@ -634,9 +643,7 @@ pub unsafe extern "C" fn Startup(user_data_folder: *const c_char) -> c_int {
             NO_ERROR
         }
         Err(found) => {
-            log(&format!(
-                "UNKNOWN GAME VERSION: engine dispatcher at {found:#x}"
-            ));
+            log(&format!("UNKNOWN GAME VERSION: time stamp {found:#x}"));
             UNLOAD
         }
     }

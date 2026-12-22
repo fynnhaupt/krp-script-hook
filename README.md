@@ -10,7 +10,36 @@
 
 A script hook for [Kart Racing Pro](https://www.kartracing-pro.com): it loads into the game and runs scripts that other people write against its SDK, in the spirit of Script Hook V for GTA V.
 
-The project is at its start: the crates exist, but hold no code yet.
+## Install
+
+1. Download `krp_script_hook.dlo` from the [releases](https://github.com/fynnhaupt/krp-script-hook/releases) and put it into the `plugins` folder of Kart Racing Pro.
+2. Put each script into a folder of its own, named with one word: `scripts\<name>\<name>.dll` in the game's folder. Only use scripts you trust: a script can do anything a program can.
+3. Start the game. **F8** opens the console. `help` lists its commands; `start`, `stop` and `restart` control the scripts.
+
+The log and the settings, such as the console's key, are in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
+
+## Write a script
+
+```rust
+use krp_script_hook_sdk::{Context, Result, Script, script};
+
+struct Hello;
+
+impl Script for Hello {
+    fn load(context: &mut Context) -> Result<Self> {
+        context.register_command("hello", "Says hello")?;
+        Ok(Self)
+    }
+
+    fn command(&mut self, context: &mut Context, _name: &str, _arguments: &[String]) {
+        context.log().info("Hello!");
+    }
+}
+
+script!(Hello);
+```
+
+Make a library crate with `crate-type = ["cdylib"]` that depends on `krp-script-hook-sdk`. If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
 
 ## Crates
 

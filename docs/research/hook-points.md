@@ -8,6 +8,8 @@ Places where the hook can get control or watch the game. Terms and addresses as 
 
 In short: a `.dlo` plugin that replaces the engine dispatcher pointer can see and change every engine call without patching code. That was enough for all of this, each tried in the running game: a virtual controller, own camera, own 3D and 2D drawing, own panels, own sounds, chat, hotkeys, weather, moving the kart, and pausing. [Candidates](#candidates) has the entry points, [Without a hook](#without-a-hook) what a script can do with plain calls and writes.
 
+**Which version runs**, without an address of the game's own: the time stamp in the PE header of `kart.exe` is `0x68E27CCB` for `release14`, the same in the unpacked executable. It can be read in memory at the image base.
+
 ## Main loop
 
 `WinMain` (`0x1ab6e0`):
