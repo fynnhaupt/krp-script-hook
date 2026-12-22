@@ -21,9 +21,9 @@ Statements are read from the code unless marked. "Observed" means seen in the ru
 | Move the picture of a track object | Engine call 90 with the handle from `[0x8F28D0]` | matrix change observed, picture not seen |
 | Know what each kart touches | Read the contact list at world `+0x60`. Not engine call 417: it takes contacts away from the game (see [Current contacts](#current-contacts)) | observed |
 | Know about collisions after the fact | Read the hit records at world `+0x6158` | observed |
-| Set the wetness of the whole track | Engine call 337 | observed alone on the track |
+| Set the wetness of the whole track | Engine call 337 in world 2 | observed alone on the track |
 | Change gravity | Write the three floats at `[world + 0x40] + 0x38` | observed |
-| Slow motion | Scale the step's length (see [Time](#time)) | observed at half speed |
+| Slow and fast motion | Scale the milliseconds of the network tick (see [Time](#time)) | observed, factor 0 to 2 |
 | Fast forward | Call `0x1e8a30(world, ms)` | observed |
 | Pause a local session | Engine calls 834 and 835 | observed |
 | Drive through walls and objects | Clear collide bits of the kart, or switch the wall space off (see [Collision bits](#collision-bits)) | observed |
@@ -207,7 +207,7 @@ Groove (rubber on the line), marbles, wetness and deformation. Line 0 has a grid
 - Their functions lie between `0x1e5880` and `0x1e6180`, in no strict order; the game module has a small wrapper for each.
 - 337 `0x1e5c10` `(world, 0–1)` sets the wetness of the whole track: the base value and line 0's grid.
 - Deformation exists only on height field tracks.
-- World 2 is the master. The client's world 1 gets the changed blocks from the server through `0x85410`. A change to world 1 alone is therefore local and may be overwritten (derived).
+- World 2 is the master. The client's world 1 gets the changed blocks from the server through `0x85410`. A change to world 1 alone is therefore local and is overwritten: a wetness set in world 1 alone was gone 20 s later, see [physics.md](physics.md#track-state) (observed).
 - The game sets the three speeds (326, 345, 357) of world 1 every frame from `0x123cd0` (observed), so a script's own value does not last there.
 - Every 10 s of simulated time, a world that computes its surface state changes the wetness: with an air temperature T above 0.1 °C it dries by `10 / (3600 * (100 / T - 1))`, and 1.5 times as fast with weather `0`. At 20 °C that is 4 hours, or 2 h 40 min. Rain (weather `2`) adds 1/108 while the drying goes on, so at 20 °C a dry track is fully wet after 19 to 20 minutes.
 
@@ -257,9 +257,10 @@ Engine call 371 takes `count` boxes of 28 bytes:
 
 - The group starts switched off; 372 switches it on.
 - **Never pass more than 50 boxes:** the function doesn't check, and would write over the fields behind it.
-- Call it once per loaded track. A second call puts new boxes in place of the old ones in the world's fields, but leaves the old ones in the collision space (derived).
+- Call it once per loaded track. A second call puts new boxes in place of the old ones in the world's fields, but the old ones stay solid, with no way left to switch them off (observed).
 - To add or move boxes later, create all 50 at once, park the unused ones far away, and move each through its geom at world `+0x5190 + 40 * i`. To resize one, write its geom's size, then set its position again (observed).
-- After the track was unloaded, world `+0x5940` still points to the freed space. Call 371 before 372 on every new track (derived).
+- Both calls work from the plugin callback `RaceEvent` on (observed).
+- After the track was unloaded, the count at world `+0x516C` and the pointer at `+0x5940` keep their old values, but the space is freed. The old boxes are not solid in the next event (observed). Call 371 before 372 on every new track, never 372 alone. More in [lifetimes.md](lifetimes.md#what-goes-stale).
 - The boxes are invisible, and contacts with them use default values (friction limit 300) and are neither in engine call 417 nor in the hit records.
 
 ### Geoms
@@ -439,6 +440,8 @@ A record, 36 bytes, from `[world + 0x6158]`:
 
 Kinds: `1` wall or object, `4` and `5` other vehicle types, `6` a kart simulated here (id is the handle of engine call 479), `7` another player's kart (handle of engine call 529). A record is closed 1 s after the last touch. The closed ones come first in the array and keep their place; the open ones follow. The array grows, so read the pointer every time.
 
+Two karts simulated in world 1, the player's and [one that a script spawned](spawning-karts.md#collisions), collide too. The record then has kind `6` on both sides, each with the handle of its vehicle (observed).
+
 | Id | Function | Arguments | Meaning |
 | -- | -------- | --------- | ------- |
 | 419 | `0x1e6f80` | `(world, mode)` | Set the mode. Works only while it is `0` |
@@ -453,9 +456,10 @@ The game reads world 1's records with 421 and marks them with 422 in every clien
 `0x1e8a30(world, ms)` makes `ms / step` steps and returns what is left of `ms`. The step size is the `int` at `0x622D18`, `2` ms. Each step has the length `step * 0.001` s. When no vehicle is active in a world, it skips collision and motion.
 
 - **The step size is precision, not speed.** At `1` the kart moves as fast as at `2`. At `4` it soon starts to hop (observed). Leave it at `2`.
-- **Slow motion, simple way:** make each step shorter. The factor `0.001` is loaded at `0x1e8a8c` from the constant `0x383CAC`. The 4 bytes at `0x1e8a90` are the distance from `0x1e8a94` to the constant (normally `0x19B218`); point them to a `float` of your own, e.g. `0.0005` for half speed. It must lie within 2 GB of the code; the first 12 bytes of the material table at `0x622D20` are free. It acts on all three worlds. The world time at `+0x6144` keeps running at normal speed, and so do lap times: a split at half speed was timed in real time (observed).
+- **Slow and fast motion, best way:** scale the milliseconds that the network tick `0x2fb2b0` passes on to the server and the client. Worlds 1 and 2, the session clock, lap times and particles then stay consistent (observed). The recipe and a comparison of all three ways are in [live-conditions.md](live-conditions.md#slow-motion-and-pause).
+- **Only the player's world:** the client tick `0x302450` steps world 1 through the callback pointer at `0x12393D0`. Scaling the milliseconds there works too (observed), but world 2 and the session clock go on in real time, so a split at half speed shows twice the time. The [recipe](live-conditions.md#recipe-scale-only-the-players-physics) says what the hook must return.
+- **Slow motion without a hook:** make each step shorter. The factor `0.001` is loaded at `0x1e8a8c` from the constant `0x383CAC`. The 4 bytes at `0x1e8a90` are the distance from `0x1e8a94` to the constant (normally `0x19B218`); point them to a `float` of your own, e.g. `0.0005` for half speed. It must lie within 2 GB of the code; the first 12 bytes of the material table at `0x622D20` are free. It acts on all three worlds. The world time at `+0x6144` keeps running at normal speed, and so do lap times: a split at half speed was timed in real time (observed).
 - **Never go above `0.001` this way:** at `0.002` the kart was thrown into the air and spun (observed). To go faster, make more steps instead.
-- **Slow and fast motion with whole steps (derived):** the client tick `0x302450` steps world 1 through the callback pointer at `0x12393D0`, called as `(20, ms, time)` and `(21, ms, 0)`; both return the ms left over. A hook there can pass on scaled ms, and must return a remainder that fits the original ms.
 - **Fast forward:** a script can call `0x1e8a30(1, ms)` itself, from the frame. The world stays ahead by that time.
 - **Pause:** engine call 834 `(0 or 1)` `0x300ac0` stops the network tick `0x2fb2b0`, and with it worlds 1 and 2 (flag at `0x663BDC`). Frames go on. World 3 goes on. It returns `1` and does nothing where pausing isn't allowed (inferred: anything but a local session with one player). Engine call 835 `0x300af0` returns the flag. The game itself sets it in `0x11fcd0` and `0x123cd0`.
 
@@ -500,11 +504,12 @@ Alone in a test session, on the test track (`krptest`) and on `hoddesdon`, with 
 | 360 with `create` for a missing file, then 361–367 | 1,177 points on 588.5 m, offset `0`, points and segments as built. The left curves had a negative radius |
 | 346–348 on the test track | 6 segments as built, edges -4 and 4 m, 29 × 327 cells, 172 rows per block; no deformation grid |
 
+Scaled time, boxes across events and collisions with a spawned kart were checked in [live-conditions.md](live-conditions.md#time), [lifetimes.md](lifetimes.md#runtime-check-2026-12-22-release14) and [spawning-karts.md](spawning-karts.md#collisions).
+
 Not covered: sessions with more than one player, height field tracks, other vehicle types, and whether a moved model looks right.
 
 ## Unknowns
 
-- Whether scaled milliseconds in the client tick's callback (`0x12393D0`) give usable slow and fast motion.
-- Whether world 2 must be changed too (wetness, objects) when the local server checks something against it. Alone on the track, changes to world 1's solid things worked without it.
+- Whether solid things must be changed in world 2 too when the local server checks something against it. Alone on the track, changes to world 1's solid things worked without it.
 - How switching off kart-to-kart collisions behaves with a second player, and what the other players see.
 - The last float of a `.trp` material.
