@@ -1,8 +1,6 @@
 //! The event as a whole: its track and weather, and starting it again; see
 //! `docs/research/server-scripting.md`.
 
-use std::path::PathBuf;
-
 use krp_script_hook_host::bytes::{float, text};
 use krp_script_hook_host::results::SERVER;
 use krp_script_hook_host::{ansi, game, log};
@@ -14,6 +12,9 @@ use crate::{players, sessions};
 /// Engine calls: starts the event again with other settings, and reads them
 const RESTART: i32 = 772;
 const SETTINGS: i32 = 775;
+/// Engine calls: open a file wherever the game finds it, and close it
+const OPEN: i32 = 44;
+const CLOSE: i32 = 48;
 
 const SETTINGS_SIZE: usize = 536;
 const TRACK: usize = 0x64;
@@ -45,8 +46,8 @@ struct Installed {
     /// As the game writes them
     id: Name,
     layout: Name,
-    /// The licence of a paid track
-    key: PathBuf,
+    /// The folder with the files that all layouts share, for the game
+    folder: String,
     track: Track,
 }
 
@@ -62,13 +63,28 @@ impl Installed {
         Self {
             id,
             layout,
-            key: format!(r"{root}tracks\{group}{folder}\{folder}.key").into(),
+            folder: format!(r"{root}tracks\{group}{folder}"),
             track: Track {
                 id: text(&id),
                 layout: text(&layout),
                 name: text(&record[32..96]),
             },
         }
+    }
+}
+
+/// Whether the game finds this file of a track, in its folder or in an archive.
+fn has(track: &Installed, file: &str) -> bool {
+    let path = ansi::encode(&format!(r"{}\{file}", track.folder));
+    let mut handle = 0_i32;
+    // SAFETY: a track is there only in a hooked game. The path ends with a zero, and a file that
+    // was opened is closed.
+    unsafe {
+        let is_there = game::engine()(OPEN, &raw mut handle, path.as_ptr()) == 0;
+        if is_there {
+            game::engine()(CLOSE, handle);
+        }
+        is_there
     }
 }
 
@@ -197,6 +213,36 @@ fn change(settings: &mut Settings, track: Option<&Installed>, weather: Option<&E
     }
 }
 
+/// Refuses a new track that would end the server or crash the players' games, which the game itself
+/// doesn't do. `has` tells whether a track has a file.
+fn check_change(
+    now: Option<&Installed>,
+    next: &Installed,
+    is_anybody_connected: bool,
+    has: impl Fn(&Installed, &str) -> bool,
+) -> Result<(), String> {
+    /// The picture for the lines at the start
+    const LINE: &str = "line.tga";
+    let id = &next.track.id;
+    if now.is_some_and(|now| is_same(&now.track.id, id)) {
+        return Ok(());
+    }
+    // A licence that doesn't fit ends the server
+    if has(next, &format!("{id}.key")) {
+        return Err(format!(
+            "the track {id:?} has a licence, which may not fit this server"
+        ));
+    }
+    // Without the new picture, a player's game goes on with the one that it has freed
+    if is_anybody_connected && !has(next, LINE) && now.is_none_or(|now| has(now, LINE)) {
+        return Err(format!(
+            "the track {id:?} has no {LINE} and the current one has: this would crash the game of \
+             everybody who is connected"
+        ));
+    }
+    Ok(())
+}
+
 pub fn restart(track: Option<&Track>, weather: Option<&EventWeather>) -> Result<(), String> {
     if let Some(weather) = weather {
         check_weather(weather)?;
@@ -210,18 +256,13 @@ pub fn restart(track: Option<&Track>, weather: Option<&EventWeather>) -> Result<
     unsafe { game::engine()(SETTINGS, settings.as_mut_ptr()) };
     let track = track.map(|wanted| find(&list, wanted)).transpose()?;
     if let Some(track) = track {
-        // The game checks the licence only when it's too late, and then ends the server
         let now: Text<96> = text(&settings[TRACK..TRACK + NAME_SIZE]);
-        if !is_same(&now, &track.track.id) && track.key.exists() {
-            return Err(format!(
-                "the track {:?} has a licence, which may not fit this server",
-                track.track.id
-            ));
-        }
+        let now = list.iter().find(|found| is_same(&found.track.id, &now));
+        check_change(now, track, players::is_anybody_connected(), has)?;
     }
-    players::check_track_is_empty()?;
+    players::check_restart()?;
     change(&mut settings, track, weather);
-    // SAFETY: as above, with a track that the server has, and nobody is on the track.
+    // SAFETY: as above, with a track that the server has.
     if unsafe { game::engine()(RESTART, settings.as_ptr(), SETTINGS_SIZE as i32) } != 0 {
         let text = "the event could not start again, and the game has stopped the server";
         log::error(text);
@@ -261,10 +302,7 @@ mod tests {
         let found = record("essay", "short");
         assert_eq!((&*found.track.id, &*found.track.layout), ("essay", "short"));
         assert_eq!(found.track.name, "Name");
-        assert_eq!(
-            found.key.to_str(),
-            Some(r"C:\mods\tracks\new\essay\essay.key")
-        );
+        assert_eq!(found.folder, r"C:\mods\tracks\new\essay");
     }
 
     #[test]
@@ -277,6 +315,26 @@ mod tests {
         assert!(error(wanted("nowhere", "")).contains(r#"no track "nowhere""#));
         assert!(error(wanted("", "")).contains("no track"));
         assert!(error(wanted("essay", "long")).ends_with(r#"only "", "short""#));
+    }
+
+    #[test]
+    fn refuses_a_track_that_would_crash_somebody() {
+        let [essay, ring, paid] = ["essay", "ring", "paid"].map(|id| record(id, ""));
+        let has = |track: &Installed, file: &str| match &*track.track.id {
+            "essay" => file == "line.tga",
+            "paid" => file == "line.tga" || file == "paid.key",
+            _ => false,
+        };
+        let check = |now, next, is_anybody_connected| {
+            check_change(Some(now), next, is_anybody_connected, has)
+        };
+        assert!(check(&essay, &ring, true).unwrap_err().contains("line.tga"));
+        assert!(check(&essay, &ring, false).is_ok());
+        assert!(check(&ring, &essay, true).is_ok());
+        assert!(check(&ring, &ring, true).is_ok());
+        assert!(check(&ring, &paid, false).unwrap_err().contains("licence"));
+        // It runs already, so it fits
+        assert!(check(&paid, &paid, true).is_ok());
     }
 
     #[test]

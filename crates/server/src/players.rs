@@ -6,13 +6,29 @@ use std::collections::BTreeMap;
 
 use krp_script_hook_host::bytes::{float, int, pose, text, vector};
 use krp_script_hook_host::game;
-use krp_script_hook_sdk::Text;
 use krp_script_hook_sdk::server::{Kart, Player, PlayerId};
+use krp_script_hook_sdk::{Text, Vec3};
+
+use crate::sessions::{self, Stall};
 
 const ENTRIES: usize = 0x4104C0;
 const ENTRY_SIZE: usize = 13_872;
 const ENTRY_COUNT: usize = 100;
 pub const GUID_SIZE: usize = 9;
+
+/// The connections: whom the server sends what
+const CLIENTS: usize = 0x9A26A0;
+const CLIENT_SIZE: usize = 4568;
+const CLIENT_COUNT: usize = 0x9A22A0;
+/// The states of a connection; before the first it is about to be dropped
+const CONNECTED: i32 = 2;
+const IN_SESSION: i32 = 4;
+
+/// Where the game's pit screen looks from, seen from the middle of the player's own stall: ahead
+/// and to the left, in metres. It is the same on every track.
+const PIT_VIEW: (f32, f32) = (4.5, -1.2);
+/// Karts differ a bit in where their wheels are
+const PIT_VIEW_TOLERANCE: f32 = 1.5;
 
 /// Engine call: removes a client, and bans it if wanted
 const REMOVE: i32 = 808;
@@ -20,6 +36,60 @@ const REMOVE: i32 = 808;
 thread_local! {
     /// Who has finished loading, as last seen: whom the scripts know
     static JOINED: RefCell<BTreeMap<PlayerId, Player>> = RefCell::default();
+}
+
+/// A connection as it lies in the server's memory.
+struct Client<'a>(&'a [u8]);
+
+impl Client<'_> {
+    fn id(&self) -> PlayerId {
+        PlayerId(int(self.0, 0x0))
+    }
+
+    fn state(&self) -> i32 {
+        int(self.0, 0x30)
+    }
+
+    /// Where the player looks from. The client sends it all the time, but only the pit screen,
+    /// the track and the live replay change it.
+    fn camera(&self) -> Vec3 {
+        vector(self.0, 0xB2C)
+    }
+
+    /// Whether the player may be in the live replay, which no field tells.
+    fn may_watch(&self, player: &Player, stall: Option<&Stall>) -> bool {
+        if self.state() != IN_SESSION || player.on_track {
+            return false;
+        }
+        // The pit screen of a spectator shows the same as the replay does while nobody drives
+        if player.is_spectator {
+            return true;
+        }
+        stall.is_none_or(|stall| {
+            let (ahead, side) = stall.seen_from(self.camera());
+            (ahead - PIT_VIEW.0).hypot(side - PIT_VIEW.1) > PIT_VIEW_TOLERANCE
+        })
+    }
+}
+
+fn clients() -> impl Iterator<Item = Client<'static>> {
+    let count = if game::is_hooked() {
+        // SAFETY: static data.
+        unsafe { game::read::<i32>(CLIENT_COUNT) }.max(0) as usize
+    } else {
+        0
+    };
+    (0..count).map(|index| {
+        let place = game::base() + CLIENTS + CLIENT_SIZE * index;
+        // SAFETY: static data, with as many as the number says, which changes only while the game
+        // runs and not while a script or the hook does.
+        Client(unsafe { std::slice::from_raw_parts(place as *const u8, CLIENT_SIZE) })
+    })
+}
+
+/// Whether somebody is connected, also while loading or while choosing a kart after a restart.
+pub fn is_anybody_connected() -> bool {
+    clients().any(|client| client.state() >= CONNECTED)
 }
 
 /// An entry as it lies in the server's memory.
@@ -40,6 +110,7 @@ impl Entry<'_> {
             number: int(self.0, 0x208),
             is_spectator: int(self.0, 0xC) != 0,
             on_track,
+            may_watch: false,
         }
     }
 
@@ -68,7 +139,7 @@ pub fn guid(bytes: &[u8]) -> Text<32> {
 }
 
 /// The entries of those who are connected, also of those who still load.
-fn connected() -> impl Iterator<Item = Entry<'static>> {
+fn entries() -> impl Iterator<Item = Entry<'static>> {
     let count = if game::is_hooked() { ENTRY_COUNT } else { 0 };
     (0..count)
         .map(|index| {
@@ -80,24 +151,36 @@ fn connected() -> impl Iterator<Item = Entry<'static>> {
         .filter(Entry::is_connected)
 }
 
+/// Those who are connected, also those who still load.
+fn connected() -> impl Iterator<Item = Player> {
+    entries().map(|entry| {
+        let player = entry.player();
+        let client = clients().find(|client| client.id() == player.id && client.state() != 0);
+        let may_watch = client.is_some_and(|client| {
+            client.may_watch(&player, sessions::stall(player.number).as_ref())
+        });
+        Player {
+            may_watch,
+            ..player
+        }
+    })
+}
+
 fn find(id: PlayerId) -> Option<Player> {
-    connected()
-        .map(|entry| entry.player())
-        .find(|player| player.id == id)
+    connected().find(|player| player.id == id)
 }
 
 /// Whom the scripts know, as they are now.
 pub fn all() -> Vec<Player> {
     JOINED.with_borrow(|joined| {
         connected()
-            .map(|entry| entry.player())
             .filter(|player| joined.contains_key(&player.id))
             .collect()
     })
 }
 
 pub fn karts() -> Vec<Kart> {
-    connected().filter_map(|entry| entry.kart()).collect()
+    entries().filter_map(|entry| entry.kart()).collect()
 }
 
 /// Notes that a player has finished loading.
@@ -140,26 +223,34 @@ pub fn kick(id: PlayerId) -> Result<(), String> {
     Ok(())
 }
 
-/// Fails while anybody has a kart on the track, also somebody whom the scripts don't know.
-pub fn check_track_is_empty() -> Result<(), String> {
-    let drivers = connected()
-        .map(|entry| entry.player())
-        .filter(|player| player.on_track);
-    refuse_on_track(&drivers.collect::<Vec<_>>())
+/// Fails while a restart would crash somebody's game, also that of somebody whom the scripts don't
+/// know: on the track and in the live replay.
+pub fn check_restart() -> Result<(), String> {
+    refuse_restart(&connected().collect::<Vec<_>>())
 }
 
-fn refuse_on_track(drivers: &[Player]) -> Result<(), String> {
-    if drivers.is_empty() {
+fn refuse_restart(players: &[Player]) -> Result<(), String> {
+    let reasons: Vec<_> = players
+        .iter()
+        .filter_map(|player| {
+            let name = &player.name;
+            if player.on_track {
+                Some(format!("{name} (#{}) is on the track", player.number))
+            } else if player.may_watch && player.is_spectator {
+                Some(format!("{name} is a spectator and may be watching live"))
+            } else if player.may_watch {
+                Some(format!("{name} (#{}) may be watching live", player.number))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if reasons.is_empty() {
         return Ok(());
     }
-    let names: Vec<_> = drivers
-        .iter()
-        .map(|player| format!("{} (#{})", player.name, player.number))
-        .collect();
-    let are = if names.len() == 1 { "is" } else { "are" };
     Err(format!(
-        "{} {are} on the track, and a restart would crash the game there",
-        names.join(", ")
+        "{}: a restart would crash the game there",
+        reasons.join(", ")
     ))
 }
 
@@ -230,12 +321,73 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_is_refused_with_the_names_of_who_drives() {
-        assert!(refuse_on_track(&[]).is_ok());
+    fn a_restart_is_refused_with_the_names_of_who_would_crash() {
         let max = Entry(&entry()).player();
-        let error = refuse_on_track(&[max]).unwrap_err();
-        assert!(error.starts_with("Max (#7) is on the track"), "{error}");
-        let error = refuse_on_track(&[max, max]).unwrap_err();
-        assert!(error.starts_with("Max (#7), Max (#7) are on"), "{error}");
+        let in_pit = Player {
+            on_track: false,
+            ..max
+        };
+        assert!(refuse_restart(&[]).is_ok() && refuse_restart(&[in_pit]).is_ok());
+        let watching = Player {
+            may_watch: true,
+            ..in_pit
+        };
+        let spectator = Player {
+            is_spectator: true,
+            ..watching
+        };
+        assert_eq!(
+            refuse_restart(&[max, in_pit, watching, spectator]).unwrap_err(),
+            "Max (#7) is on the track, Max (#7) may be watching live, Max is a spectator and may \
+             be watching live: a restart would crash the game there"
+        );
+    }
+
+    /// A stall from the runtime check, on `genk`: turned by about 41°.
+    fn stall() -> Stall {
+        Stall {
+            middle: Vec3::new(-174.679, 0.03, 45.013),
+            ahead: Vec3::new(0.657, 0.0, 0.754),
+        }
+    }
+
+    fn client(state: i32, camera: [f32; 3]) -> Vec<u8> {
+        let mut client = vec![0; CLIENT_SIZE];
+        client[0x30..0x34].copy_from_slice(&state.to_le_bytes());
+        for (index, value) in camera.iter().enumerate() {
+            let offset = 0xB2C + 4 * index;
+            client[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        client
+    }
+
+    #[test]
+    fn who_looks_from_elsewhere_than_the_pit_screen_may_watch() {
+        let driver = Player {
+            on_track: false,
+            ..Entry(&entry()).player()
+        };
+        let may_watch = |state, camera, player: &Player| {
+            Client(&client(state, camera)).may_watch(player, Some(&stall()))
+        };
+        let pit = [-172.634, 1.428, 49.203];
+        let trackside = [104.25, 4.29, -129.93];
+        assert!(!may_watch(IN_SESSION, pit, &driver));
+        assert!(may_watch(IN_SESSION, trackside, &driver));
+        // Not known yet, right after joining
+        assert!(may_watch(IN_SESSION, [0.0; 3], &driver));
+        // Still loading, and on the track, which counts by itself
+        assert!(!may_watch(3, [0.0; 3], &driver));
+        let driving = Player {
+            on_track: true,
+            ..driver
+        };
+        assert!(!may_watch(IN_SESSION, trackside, &driving));
+        let spectator = Player {
+            is_spectator: true,
+            ..driver
+        };
+        assert!(may_watch(IN_SESSION, pit, &spectator));
+        assert!(Client(&client(IN_SESSION, pit)).may_watch(&driver, None));
     }
 }

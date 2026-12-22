@@ -54,11 +54,11 @@ pub fn encode(text: &str) -> CString {
 /// A line of text for the game that must fit into this many bytes, without the zero at its end.
 pub fn line(text: &str, most: usize) -> Result<CString, String> {
     if text.chars().any(char::is_control) {
-        return Err("a line of the chat can't have line breaks".into());
+        return Err("a line can't have line breaks".into());
     }
     let line = encode(text);
     if line.as_bytes().len() > most {
-        return Err(format!("{text:?} is longer than {most} characters"));
+        return Err(format!("{text:?} takes more than {most} bytes"));
     }
     Ok(line)
 }

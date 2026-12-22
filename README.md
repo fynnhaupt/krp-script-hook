@@ -76,7 +76,7 @@ A script for a dedicated server uses the SDK's module `server` and the macro `se
 
 - [`server_hello`](crates/sdk/examples/server_hello.rs): the smallest one
 - [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers `/best` with their best lap
-- [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final
+- [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final, once nobody drives or watches
 
 ## Crates
 

@@ -86,7 +86,9 @@ pub trait Script: Sized + 'static {
     }
 
     /// Something happened on the server. Runs before the next [`frame`](Self::frame), also for what
-    /// this script has done itself.
+    /// this script has done itself in a frame. What a script does in here is told one frame later:
+    /// after a [`Context::restart_event`] in here, a frame comes with the new event before
+    /// [`Event::EventStarted`] does.
     fn event(&mut self, context: &mut Context, event: &Event) {
         let _ = (context, event);
     }
@@ -170,7 +172,9 @@ impl Context {
         self.list(self.api.karts)
     }
 
-    /// Writes to everybody, as the server. A text has at most 99 characters and no line breaks.
+    /// Writes to everybody, as the server. A text has no line breaks and at most 99 bytes in the
+    /// code page of the server's Windows: one per character in most languages, two in Japanese,
+    /// Chinese and Korean. A character that the code page doesn't have arrives as a question mark.
     pub fn send_chat(&mut self, text: &str) -> Result<()> {
         // SAFETY: on the main thread, and the text lives until the call returns.
         self.check(unsafe { (self.api.send_chat)(self.script, Str::new(text)) })
@@ -220,7 +224,8 @@ impl Context {
         self.ask(self.api.track)
     }
 
-    /// The tracks that the server has, each layout for itself.
+    /// The tracks that the server has, each layout for itself. Not every change to one of them is
+    /// possible, see [`restart_event`](Self::restart_event).
     pub fn tracks(&self) -> Vec<Track> {
         self.list(self.api.tracks)
     }
@@ -236,7 +241,8 @@ impl Context {
     /// Ends the session that runs, and starts this one 5 seconds later: practice, qualifying,
     /// warmup, prefinal or final. Its length is that of the server's settings.
     ///
-    /// Needs a race event, not a testing day, and at least one driver. Drivers on the track are
+    /// Needs a race event, not a testing day, and at least one driver. With `pause_session` in the
+    /// server's settings, later sessions than that can't be started. Drivers on the track are
     /// back in the pit at once, and have to drive out again. If this is called again before the new
     /// session has begun, the last call counts.
     pub fn start_session(&mut self, kind: SessionKind) -> Result<()> {
@@ -248,14 +254,30 @@ impl Context {
     /// results are gone, and all players choose their kart again and have to press "Start"; see
     /// [`LeaveReason::RESTART`]. What the plan changes stays for later restarts.
     ///
-    /// The game of everybody on the track would crash. So this is refused while
-    /// [somebody is](Player::on_track), and the error says who. Who drives out in the very same
-    /// moment isn't known to the server yet: announce the restart, and don't do it as soon as the
-    /// track is empty. To clear the track outside a race, call
-    /// [`start_session`](Self::start_session) and restart about 2 seconds later, before the new
-    /// session begins.
-    ///
     /// The server stands still for up to 0.4 seconds.
+    ///
+    /// # Errors
+    ///
+    /// A restart can crash the games of the players, so it is refused in these cases, and the error
+    /// says why:
+    ///
+    /// - Somebody is [on the track](Player::on_track) or [may be watching](Player::may_watch).
+    ///   Announce the restart and wait. [`start_session`](Self::start_session) brings the drivers
+    ///   into the pit, except on a testing day; then restart about 2 seconds later, before the new
+    ///   session begins. In a race, [`disqualify`](Self::disqualify) does that for one driver. Who
+    ///   watches can only be asked or [kicked](Self::kick), and a spectator always counts as
+    ///   watching.
+    /// - The new track has no file `line.tga`, the current one has, and somebody is connected. Of
+    ///   the game's own tracks, only `ring_kartbahn` has none. This never passes while players are
+    ///   there, so choose another track.
+    ///
+    /// Also refused are a track that the server doesn't have, and one with a licence (a file
+    /// `<id>.key`), unless it is the current one: with a licence for another server, the server
+    /// would end.
+    ///
+    /// Some things the server can't know. Who drives out or begins to watch in the very same moment
+    /// still crashes, so don't restart as soon as nobody does. So does a driver who watches with
+    /// the free camera right where the pit screen looks from.
     pub fn restart_event(&mut self, plan: &EventPlan) -> Result<()> {
         fn pointer<T>(part: &Option<T>) -> *const T {
             part.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)

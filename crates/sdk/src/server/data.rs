@@ -24,10 +24,18 @@ pub struct Player {
     pub guid: Text<32>,
     /// The race number, `0` for a spectator.
     pub number: i32,
-    /// Watches and doesn't drive.
+    /// Watches and doesn't drive. Who joins during a race is a spectator at first, and can become
+    /// a driver later, which gives a [`number`](Self::number). No event tells of that.
     pub is_spectator: bool,
     /// The kart is on the track and not in the pit.
     pub on_track: bool,
+    /// May be watching the track live, with the pit's button "Replay". Like for a kart on the
+    /// track, [`Context::restart_event`](super::Context::restart_event) would crash that game.
+    ///
+    /// The server only knows where a player looks from. A driver who isn't on the track either
+    /// looks at the own kart in the pit, or watches. A spectator sees the same in both cases, so
+    /// this is always `true` for one, as it is for everybody in the first moment after joining.
+    pub may_watch: bool,
 }
 
 /// A driver in the results. Those who left stay there while they have a lap.

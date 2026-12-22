@@ -20,7 +20,7 @@ Everything here was done on the main thread, from the detour of the network tick
 | Disqualify a driver | `0x131790(race number)` | [only in a race](#disqualifying) |
 | Give a time penalty | `0x12fb40(0x572410, race number, offence, float seconds)` | only in a race; rounded up |
 | Start a session | `0x139000(session, 0, server time)` | [only in a race event](#starting-a-session) |
-| Change track or weather | engine calls 775 and 772 | **[crashes the game of everyone who is on track](#starting-the-event-again)**; an unknown track crashes the server |
+| Change track or weather | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
 
 ## Players
 
@@ -44,7 +44,7 @@ Everything here was done on the main thread, from the detour of the network tick
 - **Test `+0x0`, `+0x4` and `+0x224` together.** After a driver had left a testing day, his entry was still in use, with "on track" at `1`; only the pose was no longer valid. After going off track, the last pose stays in place with "valid" at `0`.
 - When the driver has no lap, the race number is set to `0` in game event 10. So read what you need before the game's own handler.
 - **The pose is fresh**: at 14 m/s, positions read in the tick lay on the line between the live feed's `TRACKPOSITION` before and after. Read within 60 ms of a feed message, x was 76.12 against 75.70 m, the way of one 30 ms tick.
-- The client's record is in `0x9A26A0` (4,568 bytes each, count at `0x9A22A0`): `+0x0` client id, `+0x30` state: `1` being dropped, `2` connected, `3` loading, `4` in the session. After a kick it stays in state `1` for 2 s.
+- The client's record is in `0x9A26A0` (4,568 bytes each, count at `0x9A22A0`): `+0x0` client id, `+0x30` state: `1` being dropped, `2` connected, `3` loading, `4` in the session. `0` is a free place between others. After a kick it stays in state `1` for 2 s. `+0xB28` and `+0xB2C` tell [what the player looks at](#who-watches-live).
 
 **The entries of the timing** are a second list, at `0x572410 + 0x2878` (576 bytes each, count at `0x574C84`): `+0x0` name, `+0x28` kart, `+0xA8` GUID, `+0xC4` race number, `+0xC8` left, `+0xD0` in the pit. It holds drivers only, no spectators, and keeps those who left with a lap. The race number links both lists.
 
@@ -173,9 +173,11 @@ A penalty with `0x12fb40` was also refused with `1` on a testing day; it works o
 `0x139000(session, 0, [0x562F80])`, with the numbers `1` practice, `2` qualify, `3` warmup, `6` prefinal, `7` final. `!start <name>` does the same.
 
 - `0`: accepted. The running session ends in the same call (state `32`, or `1024` in a race; the latter read), the new one starts 5 s later. From session `0` it starts at once (read). There the return value is `0` even when the start was refused (read).
-- `1`: refused. On a testing day always (tried), and for a session whose length is `0` (read). The numbers `4` and `5` also need enough drivers (read).
+- `1`: refused. On a testing day always (tried), and for a session whose length is `0` (read).
+- **`pause_session` is a trap.** For a session after it, `0x139000` returns `0` all the same, but `0x1338b0` refuses the session (read). The last session allowed is at `0x572410 + 0x320`, `0` for all; compare it first.
+- The sessions `4` and `5` also need enough drivers (read).
 - It worked from practice to qualify, practice to final and qualify to final.
-- **Drivers on the track are back in the pit at once.** Their game goes to the pit screen as soon as the session is over; six times out of six, driving and standing, from practice to qualify and final, and from qualify to practice. An earlier version of this page said that karts stay on the track, which these runs did not show.
+- **Drivers on the track are back in the pit at once.** Their game goes to the pit screen as soon as the session is over; six times out of six, driving and standing, from practice to qualify and final, and from qualify to practice.
 - In a race a kart that is not in its grid stall [is disqualified after 5 s](sessions.md#race-step-by-step), and so was a guest whose kart crept 15 cm out of its stall with the brake off.
 - A second start within the 5 s replaces the first: qualify and then final gave the final.
 - Without any driver, the new session ends and the server waits again, see [dedicated-server.md](dedicated-server.md#console-remote-admin-and-log).
@@ -194,15 +196,31 @@ Tried with the guest in the pit, one after the other in one server: rain and 12 
 - **The temperature at `+0x1A4` is a whole number**, not a `float`. A `float` there gave 1,094,713,344 °C, without an error.
 - Weather, track and the other settings stay for later restarts, not only for one event.
 
-**A driver who is on track loses his game.** It crashed three times out of three (`0xC0000005` at `0x2a2a2a`), on two tracks, with a change of the weather and with a change of the track. In the pit nothing happened, also for a guest who had driven before. It is a bug of the game: client event 39 (`0x84230`) first frees the session with the racing line's strip set (`0x962f0` → `0x196e0`, which keeps the old handle), then leaves the track's screen, which hides that freed set (`0x125380`, event 4 → `0x1b7c0` → engine call 202; read). `!restart` takes the same way (derived), and so does the next event after `restart_delay`. So:
+**A driver who is on track loses his game.** It crashed three times out of three (`0xC0000005` at `0x2a2a2a`), on two tracks, with a change of the weather and with a change of the track. From the pit screen nothing happened, also for a guest who had driven before. It is a bug of the game: client event 39 (`0x84230`) first frees the session with the racing line's strip set (`0x962f0` → `0x196e0`, which keeps the old handle), then leaves the track's screen, which hides that freed set (`0x125380`, event 4 → `0x1b7c0` → engine call 202; read). `!restart` takes the same way (derived), and so does the next event after `restart_delay`. So:
 
-- Tell the drivers first, and call 772 only when no connected entry has "on track" at `1`.
+- Tell the drivers first, and call 772 only when no connected entry has "on track" at `1` and nobody [watches live](#who-watches-live).
 - In a race, disqualifying brings them off the track (derived from the above). In other sessions starting a session does: 772 was called 1.7 s after `0x139000` had ended the practice of a driving guest, and his game lived on.
 - Ending the server while the guest was on track did not crash him.
 
 **An unknown track crashes the server.** Event 5 looks the track up with `0x13aa0` and does not test the result, so it goes on with a random index (read). 772 with `nosuchtrack` caused an access violation, after event 14; a handler caught it, but the event was gone, and the process ended with `0xC0000005` right after. At the start of a server the same mistake [gives the first track](dedicated-server.md#what-stops-the-start-and-what-doesnt). So compare the name with the list first, without regard to case as the game does: count at `0x8F1554`, pointer at `0x950158`, 1,204 bytes each, `+0` id, `+816` layout, `+32` display name. A track with several layouts has one record for each.
 
-A track that has a `.key` file which doesn't fit the server ends the server: event 5 returns `1`, and 772 then stops it (read). The check is `0x96950`: the file is `<id>.key` in the track's folder, and an empty or missing one is fine.
+A track that has a `.key` file which doesn't fit the server ends the server: event 5 returns `1`, and 772 then stops it (read). The check is `0x96950`: the file is `<id>.key` in the track's folder, and an empty or missing one is fine. The folder is `<root>tracks\<group><id>\`, with root and group from the [track's record](track-files.md#track-list). The file can also be inside a `.pkz`, so don't look for it on the disk: engine call 44 `(out handle, path)` finds both and returns `0`; close the handle with 48.
+
+### Who watches live
+
+**A player who watches live in the pit loses his game too**, driver or spectator (`0xC0000005` at `0x148332`). The cause is the same event 39: it first clears the client's event (`0x5BC1A0`), then leaves the replay screen, which asks for a driver of that event and doesn't test for null (`0xfe110` → `0x1482f0` → `0x149300`; read). No message from the server takes a player off that screen, only a kick, which is safe while he watches (observed for a driver and a spectator).
+
+No field tells the server that somebody watches, but his camera does. Each client sends 837 in every tick, with the entity he looks at and the camera, and the server keeps them in his record: `+0xB28` entity id, `+0xB2C` position (3 `float`), `+0xB38` direction. Only the pit screen (`0xb8300`), the track's screens and the live replay (`0xf7390`) write them (read).
+
+- **On the pit screen the camera stands 4.50 m ahead and 1.20 m to the left of the middle of the driver's own stall**, 1.40 m up, on every track tried, also in the settings and the garage, and after coming back from the track. While he watched it was about 100 m away.
+- The stalls are at `0x572410 + 0x47C`, 72 bytes each, count at `+0x478`: four corners from `+0xC`, direction at `+0x3C`. `+0xCC` of the timing's entry is the driver's stall.
+- **A spectator can't be told apart**: his pit screen and the replay gave the same camera while nobody drove. So the hook takes every spectator for a watcher.
+- The camera is `(0, 0, 0)` until the first report, right after event 9.
+- The report is a moment old, so a player who opens the replay just before the restart can still crash.
+
+### A track without `line.tga`
+
+**A change from a track with `line.tga` to one without crashes the game of everybody who is connected**, once he comes back to the pit of the new track (`0xC0000005` at `0x2a253c`). `0x16d30` frees the strip set of the start lines but keeps its handle at `0x8F1684`; `0x16700` makes the new one only if the picture is there, so the game draws the freed one (read). Seen from `essay` to `ring_kartbahn` and to the test track. The other way is harmless, and so is a change with nobody connected. Of the game's own tracks only `ring_kartbahn` lacks the file.
 
 ## Simulated drivers
 
@@ -238,6 +256,18 @@ Not covered: two real players (one license allows one guest), so all statements 
 - Letters like ä sent with 802 in Windows-1252 arrive as the same bytes.
 - Restarts worked from the tick and right after a chat message, on a testing day too, and always with the same client id.
 - A disqualified driver keeps his place in the order in which `0x13b500` gives it, here the first of three, two of them simulated and not started.
+
+### Watching, and pairs of tracks (2026-12-22)
+
+More starts under the same conditions, while the hook's restart was reviewed and corrected. The review brought the two crashes above. Then the camera of a guest was read on `krptest`, `essay`, `genk`, `lonato`, `zuera`, `wackersdorf`, `valvibrata` and `hoddesdon`, with stalls 0 and 3, and the corrected hook was run with one guest:
+
+- It refused to restart while he drove, watched live, or was a spectator, and to go from `essay` to the test track or `ring_kartbahn`, also while he chose his kart after a restart. His game lived on each time. Back in the pit the restart worked, and so did it 2 s after a start of a session.
+- With nobody connected, `essay` to `ring_kartbahn` worked.
+- With `pause_session=qualify` it refused the final, and the session went on.
+- A track in a `.pkz` with a `.key` was refused; the same one without it started.
+- The example `server_track_rotation` went through four finals: it waited for a driver who had finished to come to the pit, left out `ring_kartbahn`, found its way in a list that has `essay` twice, and after 40 s kicked a player who watched, then changed the track. His game lived on.
+
+Not covered: karts other than the guest's in the pit view, stalls that a mod places in another way, and several guests.
 
 ## Unknowns
 

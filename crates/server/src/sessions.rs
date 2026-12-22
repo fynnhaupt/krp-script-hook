@@ -3,11 +3,11 @@
 
 use std::ffi::c_int;
 
-use krp_script_hook_host::bytes::{int, text};
+use krp_script_hook_host::bytes::{int, text, vector};
 use krp_script_hook_host::game;
 use krp_script_hook_host::results::{self, Current, MOST_KARTS, SERVER};
 use krp_script_hook_sdk::server::Driver;
-use krp_script_hook_sdk::{DriverState, EventKind, Lap, Session, SessionKind, Standing};
+use krp_script_hook_sdk::{DriverState, EventKind, Lap, Session, SessionKind, Standing, Vec3};
 
 use crate::players::{self, GUID_SIZE};
 
@@ -19,6 +19,12 @@ const SERVER_TIME: usize = 0x562F80;
 const ENTRY_COUNT: usize = 0x2874;
 const ENTRIES: usize = 0x2878;
 const ENTRY_SIZE: usize = 576;
+/// In the event: the pit stalls
+const STALLS: usize = 0x47C;
+const STALL_SIZE: usize = 72;
+const MOST_STALLS: i32 = 50;
+/// In the event: the last session that the server's settings let it run (`pause_session`), or 0
+const LAST_SESSION: usize = 0x320;
 
 /// The game's number for the time before the first session, which knows no karts: getters that
 /// ask for them crash.
@@ -64,19 +70,58 @@ fn driver(entry: &[u8]) -> Driver {
     }
 }
 
+fn entries() -> impl Iterator<Item = [u8; ENTRY_SIZE]> {
+    let count = if event_kind() == EventKind::NONE {
+        0
+    } else {
+        // SAFETY: static data.
+        unsafe { game::read::<i32>(SERVER.event + ENTRY_COUNT) }.clamp(0, MOST_KARTS)
+    };
+    (0..count as usize).map(|index| {
+        let place = SERVER.event + ENTRIES + ENTRY_SIZE * index;
+        // SAFETY: static data, with room for the most karts.
+        unsafe { game::read(place) }
+    })
+}
+
 pub fn drivers() -> Vec<Driver> {
-    if event_kind() == EventKind::NONE {
-        return vec![];
+    entries().map(|entry| driver(&entry)).collect()
+}
+
+/// A place in the pit.
+pub struct Stall {
+    pub middle: Vec3,
+    /// Where its kart looks
+    pub ahead: Vec3,
+}
+
+impl Stall {
+    fn decode(stall: &[u8]) -> Self {
+        let corner = |index: usize| vector(stall, 0xC + 0xC * index);
+        let sum = (1..4).fold(corner(0), |sum, index| sum + corner(index));
+        Self {
+            middle: sum * 0.25,
+            ahead: vector(stall, 0x3C),
+        }
     }
-    // SAFETY: static data.
-    let count = unsafe { game::read::<i32>(SERVER.event + ENTRY_COUNT) }.clamp(0, MOST_KARTS);
-    (0..count as usize)
-        .map(|index| {
-            let place = SERVER.event + ENTRIES + ENTRY_SIZE * index;
-            // SAFETY: static data, with room for the most karts.
-            driver(&unsafe { game::read::<[u8; ENTRY_SIZE]>(place) })
-        })
-        .collect()
+
+    /// How far ahead and to the side a point is, in metres and regardless of its height.
+    pub fn seen_from(&self, point: Vec3) -> (f32, f32) {
+        let (x, z) = (point.x - self.middle.x, point.z - self.middle.z);
+        let Vec3 { x: dx, z: dz, .. } = self.ahead;
+        (x * dx + z * dz, x * dz - z * dx)
+    }
+}
+
+/// The pit stall of a driver, by race number.
+pub fn stall(number: i32) -> Option<Stall> {
+    let entry = entries().find(|entry| int(entry, 0xC4) == number)?;
+    let index = int(&entry, 0xCC);
+    (0..MOST_STALLS).contains(&index).then(|| {
+        let place = SERVER.event + STALLS + STALL_SIZE * index as usize;
+        // SAFETY: static data, with room for the most stalls.
+        Stall::decode(&unsafe { game::read::<[u8; STALL_SIZE]>(place) })
+    })
 }
 
 pub fn laps(number: i32) -> Vec<Lap> {
@@ -132,6 +177,7 @@ fn check_start(
     event: EventKind,
     kind: SessionKind,
     length: i32,
+    is_allowed: bool,
     has_drivers: bool,
 ) -> Result<(), String> {
     if event != EventKind::RACE {
@@ -139,6 +185,11 @@ fn check_start(
     } else if length == 0 {
         Err(format!(
             "the event has no {kind:?}: its length in server.ini is 0"
+        ))
+    } else if !is_allowed {
+        // The game would end the session that runs and then not start this one
+        Err(format!(
+            "{kind:?} comes after the last session that pause_session in server.ini allows"
         ))
     } else if !has_drivers {
         Err("there is no driver, and without one a session ends at once".into())
@@ -157,9 +208,15 @@ pub fn start(kind: SessionKind) -> Result<(), String> {
         return Err("there is no server".into());
     };
     // SAFETY: static data.
-    let length = unsafe { game::read(SERVER.event + length) };
+    let (length, last): (i32, i32) = unsafe {
+        (
+            game::read(SERVER.event + length),
+            game::read(SERVER.event + LAST_SESSION),
+        )
+    };
+    let is_allowed = last == 0 || session <= last;
     let has_drivers = drivers().iter().any(|driver| driver.is_connected);
-    check_start(event_kind(), kind, length, has_drivers)?;
+    check_start(event_kind(), kind, length, is_allowed, has_drivers)?;
     // SAFETY: the function has this signature and refuses what the event doesn't have.
     let failed = unsafe {
         let start: unsafe extern "C" fn(c_int, c_int, c_int) -> c_int =
@@ -191,6 +248,18 @@ mod tests {
         assert_eq!((&*driver.name, &*driver.kart), ("Eva", "KZ2"));
         assert_eq!((driver.number, &*driver.guid), (12, "AB"));
         assert!(!driver.is_connected);
+    }
+
+    /// Stall 0 of the test track.
+    #[test]
+    fn a_point_is_seen_from_the_middle_of_a_stall() {
+        let numbers: [f32; 18] = [
+            5.0, 0.0, 0.0, -95.0, 0.0, -29.0, -95.0, 0.0, -31.0, -101.0, 0.0, -31.0, -101.0, 0.0,
+            -29.0, 1.0, 0.0, 0.0,
+        ];
+        let stall = Stall::decode(&numbers.map(f32::to_le_bytes).concat());
+        let (ahead, side) = stall.seen_from(Vec3::new(-93.5, 1.4, -28.8));
+        assert!((ahead - 4.5).abs() < 1e-3 && (side + 1.2).abs() < 1e-3);
     }
 
     #[test]
@@ -228,13 +297,15 @@ mod tests {
     #[test]
     fn starts_only_what_the_event_has() {
         let check = |event, length, has_drivers| {
-            check_start(event, SessionKind::WARMUP, length, has_drivers)
+            check_start(event, SessionKind::WARMUP, length, true, has_drivers)
         };
         assert!(check(EventKind::RACE, 5, true).is_ok());
         let error = |result: Result<(), String>| result.unwrap_err();
         assert!(error(check(EventKind::TESTING, 5, true)).contains("testing day"));
         assert!(error(check(EventKind::RACE, 0, true)).contains("no WARMUP"));
         assert!(error(check(EventKind::RACE, 5, false)).contains("no driver"));
+        let late = check_start(EventKind::RACE, SessionKind::FINAL, 5, false, true);
+        assert!(error(late).contains("pause_session"));
         assert!(error(start(SessionKind::HEAT)).contains("HEAT can't be started"));
     }
 }

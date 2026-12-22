@@ -261,5 +261,5 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     }
     server.command("lost", &format!("say {}", "x".repeat(100)));
     let answer = logged("lost").pop().unwrap();
-    assert!(answer.contains("longer than 99 characters"), "{answer}");
+    assert!(answer.contains("takes more than 99 bytes"), "{answer}");
 }
