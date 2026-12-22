@@ -54,7 +54,7 @@ The engine's frame calls `0x2fb2b0(ms)`, which runs the master server connection
 - The client and the server work in ticks of 30 ms, about 33 per second (observed: 33 to 34).
 - `0xE07010` counts the client's ticks. `0xE0700C` is the network time in ms, `0xE07008` the client's clock.
 
-Engine call ids by part. This replaces the split by strings in [engine-calls.md](engine-calls.md):
+Engine call ids by part:
 
 | Ids | Part |
 | --- | ---- |
@@ -216,11 +216,12 @@ Every kart, local or remote, has a kart slot (`0x6F8540 + i * 0x9ED8`, see [game
 | `0x858C` | `int` | `1` for a remote kart (observed: `0` for the local one) |
 | `0x8590` | `int` | the kart's client is connected |
 | `0x8594` | `int` | entity id: what the network calls the kart |
-| `0x8598` | `int` | vehicle that stands for the kart in world 1 (engine calls 524–528) |
+| `0x8598` | `int` | handle of the body that stands for a remote kart in world 1 (engine calls 529–534, see [vehicle.md](vehicle.md#vehicle-pools)) |
 | `0x85A0` | `int` | the kart is on track (observed: `1` on track, `0` in the pit) |
 | `0x85A4` | 5,716 bytes | the kart's state in the layout of [the 512 struct](engine-calls.md#the-512-struct) |
 | `0x85B8` | `int` | the state above is valid; part of it, at `0x14` |
 | `0x9BF8` | | the kart's static data (setup part) |
+| `0x9EBC` | `int` | handle of the vehicle description used to draw a remote or replayed kart (engine calls 524–528) |
 
 So the fields at `0x85BC`, `0x85FC` and so on that [game-state.md](game-state.md#kart-slots) lists are fields `0x18`, `0x58`, … of the struct at `0x85A4`. For the local kart the engine fills the struct (call 512). For a remote kart `0x27910` fills it from three sources:
 
@@ -303,7 +304,7 @@ The login data (843) is 464 bytes: name at `0`, then 32 bytes each for kart (`32
 
 ## Session messages
 
-The server decides everything about the session: state, laps, splits, penalties and results. It sends them as messages, which game event 43 (`0x91430`) turns into plugin callbacks. Read one with call 853.
+The server decides everything about the session: state, laps, splits, penalties and results ([sessions.md](sessions.md)). It sends them as messages, which game event 43 (`0x91430`) turns into plugin callbacks. Read one with call 853.
 
 | Kind | Sub | Size | Content | Callback |
 | ---- | --- | ---- | ------- | -------- |
@@ -484,10 +485,11 @@ A script that changes what the player sees or does should respect `0x67BA34`, `0
 
 So that a hook does not get a player dropped, it has to leave these alone:
 
-- **Game data, when a client enters.** Checksums of the track, of the client's own kart and bodywork, and of every kart and bodywork the event allows. A difference drops the client; the `data_mismatch` screen lists what differs: track, kart, bodywork, chassis, engine, tyres, driver, bumpers or side pods.
+- **Game data, when a client enters.** Checksums of the track and of every kart and bodywork the event allows. The client compares them first, with the server's records (`0x87260`). On a difference it leaves by itself with engine call 870, which gives reason 7. Only then does the server compare the totals in game event 9 (`0xa39d0`). The `data_mismatch` screen lists what differs. For a **missing** kart or bodywork that the client found itself, the list can name the wrong item. What counts, and the codes: [content-files.md](content-files.md#matching-between-players).
 - **Who may enter.** License, whitelist and blacklist, rating, category, race already started.
 - **Rights.** Each command needs its privilege level on the server, whatever the client shows.
 - **Ping and silence**, see [Packets](#packets).
+- **Input.** After 300 s without input the client reports the player as away (call 837), and the server notes it in the session's entry at `0x154`. Before a race (session state `256`, `0x134830`), an away player's kart in the pit does not hold up the start. But it can be disqualified for a jump start there, even in the pit (observed). See [sessions.md](sessions.md#race-step-by-step). The time comes from the engine's input update (`0x663618`, read with call 714), so controls that a hook sets through the engine dispatcher do not count as input (inferred).
 
 What was **not** found in the server's tick (game events 6 and 7): a comparison of the reported pose with its own physics, or a correction sent back. The server puts the kart's collision body where the client says it is and times it there. What a hook does to its own kart is therefore seen by all others and counts in the results.
 
