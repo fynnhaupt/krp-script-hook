@@ -16,13 +16,13 @@ How to start the game, get on track, and close it again without a player. Terms 
 | `-directconnect <address>` | Start mode `2`: join the server at this address, without the master server. See [Joining a server](#joining-a-server) |
 | `-connect <url>` | Start mode `3`: join through a `krp://` URL |
 | `-connect2 <url>` | Start mode `4`: the same for a challenge server |
-| `-dedicated <port>` | Dedicated server on this port (`0x66B9D0`); `0` means the default, 54410 |
+| `-dedicated <port>` | [Dedicated server](network.md#dedicated-server) on this port (`0x66B9D0`); `0` means the default, 54410. It always announces itself to the master server (`0x37dd0` ends with engine call 811) |
 | `-clientport <port>` | The client's own UDP port (`0x66B9FC`, used by engine call 823); `0` means 54410 |
 | `-set <name> <value>` | Sets a named value, up to five; read with engine call 3 |
 | `-vr` | Looks for an Oculus headset (`Oculus.dll`, `0x2bca90`), then for one through SteamVR (`OpenVR.dll`, `0x2bc4d0`) |
 | `-vro`, `-vrs` | Only Oculus, only SteamVR. Without a headset, all three go on in 2D |
 | `-mod <name>` | No effect: the name goes to `0x621F90` and on to `0x197f00`, which does not use it |
-| `-restrictlog <file>` | No effect: a developer's option for writing down the checksums of `.pkz` files. The engine call that would use it (762, `0x1bdc20`) has no caller in the game module |
+| `-restrictlog <file>` | No effect: the file (`0x6229C0`) is where engine call 762 (`0x1bdc20`) would write its list of archives and their checksums, but the game module never makes that call |
 
 The parser does not check lengths: `-set` has 100 bytes each for name and value.
 
@@ -80,7 +80,13 @@ There are no achievements, statistics, Workshop, cloud saves or rich presence: t
 
 Without an option, game event 0 (`0x11d400`) loads the profile and opens the group `ui` with the screen `splash`, or `home/main_menu` when the profile has `[misc] skip_intro=1`. The splash screen opens the main menu after 3 s, or earlier on a key (`0x10f150`; the key is inferred). Only after such a start does the end of the game write `lastprofile` to `global.ini`.
 
-The start itself was not tried at runtime, but its screens were: `0x11ad70("ui", "splash", 0)` from the pit of a test session opened the splash screen, and the main menu followed 3.5 s later. From there, `0x11a5d0("home/settings", 0)` opened the options (observed). So a script can bring up the menu over a session; how to get back cleanly was not tried.
+The start itself was not tried at runtime, but its screens were: `0x11ad70("ui", "splash", 0)` from the pit of a test session opened the splash screen, and the main menu followed 3.5 s later. From there, `0x11a5d0("home/settings", 0)` opened the options (observed).
+
+A menu opened this way lies over the session, which stays alive beneath it and goes on recording (observed). To get from the pit to the menu **without** the session, make these calls in one frame (observed; see [replays.md](replays.md#opening-a-file)):
+
+1. `0x11aa10()` leaves the session. `0x112790(0, 7, 0, null)` does the same and saves a new best lap to `records.ini` first (read).
+2. Write `0` to `0x5722E0`. Otherwise the game closes, see [Closing](#closing).
+3. `0x11ad70("ui", "home/main_menu", 0)`.
 
 ## Failed starts
 
@@ -113,11 +119,20 @@ In start mode `1`, game event 0 reads the parameter file, starts a local server 
 | ------- | ---- |
 | `[kart]` | `kart_id` (required), `bodywork`, `paint`, `intake`, `intake_paint`, `helmet`, `helmet_paint`, `suit_paint`, `suit_font`, `dash`, `dash_paint` |
 | `[track]` | `track_id` (required), `track_layout` (empty if missing) |
-| `[settings]` | `damage` (`0`), `weather_realistic` (`1`), `weather_conditions` (`0`), `temperature` (`20`), `wind_direction` (`0`), `wind_speed` (`0`), `track_conditions` (`0`, a `float`); defaults in brackets, ranges in [profile-and-config.md](profile-and-config.md#ui-and-guide) |
-| `[dynamicsurface]` | `disable` (`0`) |
+| `[settings]` | `damage` (`0`), `weather_realistic` (`1`), `weather_conditions` (`0`), `temperature` (`20`), `wind_direction` (`0`), `wind_speed` (`0`), `track_conditions` (`0`, a `float`); defaults in brackets, meaning below |
+| `[dynamicsurface]` | `disable` (`0`): `1` leaves out the grids for rubber, marbles, water and deformation. The track as a whole still gets wet and dries |
+
+The weather keys (`0x96cf0`; more in [effects-and-weather.md](effects-and-weather.md#how-the-server-makes-the-weather)):
+
+- **With `weather_realistic=1`, the default, all the others have no effect.** The game then rolls the weather from the track's own `.ini`, and the track starts wet in rain, else dry.
+- `weather_conditions`: `0` clear, `1` cloudy, `2` rainy.
+- `temperature` in °C, `wind_speed` in m/s, `wind_direction` in steps of 45° (`2` is 90°).
+- `track_conditions`: how wet the track is at the start, from `0` to `1`.
+
+Conditions `2`, temperature `30`, wind direction `2` and speed `5` arrived in the session's weather as `2`, 30, 90° and 5 (observed).
 
 - An unknown `kart_id` (`0x15220`) or track (`0x13aa0`) makes game event 0 return `1`, so the game closes at once. Observed for an unknown kart: gone after about 2 s, exit code `0`, no message, and no `Shutdown` call for the plugin. An unknown track closed it too, without `Shutdown` (observed).
-- Ids are the folder names in `karts.pkz` and `tracks.pkz`; tried with `c_kf1` on `essay` and `b_kz1` on `lonato`. A track of one's own in `mods\tracks\<id>\` of the user data folder works the same way; see [track-files.md](track-files.md).
+- Ids are the folder names in `karts.pkz` and `tracks.pkz`; tried with `c_kf1` on `essay` and `b_kz1` on `lonato`. Karts and tracks in the mods folder work the same way (observed for both); see [content-files.md](content-files.md#adding-content) and [track-files.md](track-files.md).
 
 Ids are at most 31 characters long.
 
@@ -131,13 +146,15 @@ kart_id=c_kf1
 track_id=essay
 ```
 
+Once it runs, a script can turn a test session into a timed session, a race or a challenge (observed): see [sessions.md](sessions.md#trying-a-race-alone).
+
 ## From the start to the track
 
 1. The `connection` screen's callback `0xc5700` waits until the client's state (engine call 828) is `4`, then opens `pit/time_trial`. If the connection fails, it shows a message and stays.
 2. The pit panel `testing_pit` has the callback `0x111bc0`. Its button `ID_START` calls `0x11a5d0("mtrack", 1)`.
 3. Entering `mtrack` (`0x1243d0`) places the kart and sends `RunInit` and `RunStart`.
 
-UI callbacks take `(panel, event, value, widget name)`. Event `9` is a button (inferred from the `ID_…` names compared there). A plugin can call them itself, on the main thread:
+UI callbacks take `(panel, event, value, widget name)`. Event `9` is a click on a button, event `7` the accept key (Enter); all events are in [ui.md](ui.md#events). A plugin can call them itself, on the main thread:
 
 | Step | Call | Screen it needs |
 | ---- | ---- | --------------- |
@@ -145,7 +162,7 @@ UI callbacks take `(panel, event, value, widget name)`. Event `9` is a button (i
 | Back to the pit | `0x11fcd0(0, 7, 0, null)`, the path of the button `ID_TOPIT` | `mtrack` |
 | Leave the session | `0x112790(0, 7, 0, null)`, the path of `ID_YES` in the exit dialog | `time_trial` |
 
-None of these paths uses the panel argument. Leaving the session this way also writes a new best lap to `records.ini` in the profile folder (`0x112550`, observed), so test runs should use a profile of their own (`-set profile`).
+None of these paths uses the panel argument. Leaving the session this way also writes a new best lap to the profile folder: the time to `records.ini` (`0x112550`, observed), and the lap itself as a [trainer](replays.md#trainers) to `trainers\<track>_<kart>.trn` (`0x36810`, observed). So test runs should use a profile of their own (`-set profile`).
 
 ### Current screen
 
@@ -156,16 +173,23 @@ The open screens are a stack at `0x66E300`, 596 bytes per entry; `0x5722D8` hold
 | `0x00` | group (1-based; table at `0x3e9ea0`): `1` `ui`, `2` `race`, `3` `spectate` |
 | `0x04` | number of screens in the path |
 | `0x08` | up to four screen numbers; the last one is the screen itself, e.g. `4`, `13` for `pit/time_trial` |
+| `0x18` | level of the last screen, from the [screen table](ui.md#screens) |
 | `0x1C` | argument the screen was entered with |
-| `0x20` | number of paths to go back to, which follow from `0x24` |
+| `0x20` | number of paths to go back to, at most 20 |
+| `0x24` | those paths, 28 bytes each: number of screens, four screen numbers, level, argument |
 
 Screen functions:
 
 | Function | Does |
 | -------- | ---- |
-| `0x11a5d0(path, arg)` | Opens another path in the current group and remembers the old one |
-| `0x11ad70(group, path, arg)` | Pushes a new group with its own path |
-| `0x11aa10()` | Goes back one path; leaves the group when there is none |
+| `0x11a5d0(path, arg)` | Opens another path in the current group and remembers the old one, unless its level is negative |
+| `0x11ad70(group, path, arg)` | Pushes a new group with its own path. The group is given by name: `"ui"`, `"race"` or `"spectate"` |
+| `0x11aa10()` | Goes back to the latest remembered path whose level is not below the current one; leaves the group when there is none |
+
+Two traps on the track (`mtrack`):
+
+- **Don't leave it with `0x11aa10()` alone.** The button's callback `0x11fcd0` first releases the force feedback, sends `RunDeinit` and releases the kart's resources (engine calls 727, 754, 928 and 484). Without that the pit opened while the kart was still on the track (observed). Use the call in the table above.
+- **Opening another path and coming back enters `mtrack` anew.** After `0x11a5d0("replay", 0)` and back, the kart stood at its start again, with a new `RunInit` and `RunStart` (observed). While the game is paused, `mtrack` skips that part (`0x1243d0`), so the pause panel's own replay button does not reset the kart (read).
 
 ### Where to call from
 
@@ -192,14 +216,14 @@ Runtime check (2026-12-22, `release14`): two games ran at once in test sessions.
 - While one game runs, `steam.exe -applaunch` does not start another, and neither does `kart.exe` alone, which hands itself back to Steam. `kart.exe` with `SteamAppId` set does start a second one.
 - `kart.exe` imports nothing commonly used to keep a second instance out: no mutex, no window search.
 - Both drove at the same time on different tracks, each with its own profile and parameter file, and gained speed alike. Closing one left the other running.
-- Only the first game held a UDP port (54410). The second ran its test session without one; whether two games can meet on one server was not tried.
+- Only the first game held UDP port 54410. The test session's own server opens it (`0x302a60`), but its client reaches that server through memory (`0x2fe4c0`), so the second game ran its session without the port. See [network.md](network.md#ports). Whether two games can meet on one server was not tried.
 
 `probe.ps1 -Name` runs games this way.
 
 ## Screenshots
 
-- F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1a7610`, inferred), as `screenNNN.jpg` in the window's size. Any folder works. While the window is minimized, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
-- F10 sends engine call 30 with `hrsshots`: a TGA in the size from `[hrs]` in `core.ini`, rendered at once.
+- F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1aac80`, `0x1a7610`), as `screenNNN.jpg` in the window's size. Any folder works. While the window is minimized, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
+- F10 (`0x44`) sends engine call 30 (`0x1a7860`) with `hrsshots`: a TGA in the size from `[hrs]` in `core.ini`, rendered at once.
 
 ## Runtime check
 
@@ -222,11 +246,11 @@ Observed:
 
 The plugin is now [`crates/probe`](../../crates/probe/src/lib.rs). That version, with its script `probe.ps1`, passed the same round once: start, pit, track, driving, screenshot, pit, close.
 
-A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens.
+A later check (same day) covered `-set`, the URL parser, an unknown track, the exit codes and `records.ini`, all with the probe. Another one covered the menu's screens. The later checks marked "observed" above, on the weather keys, the ways out of the track and the pit, trainers and mods, come from the research on the topics linked there.
 
-Not covered: replays, sessions with other players, a normal start, and starting with `-directconnect`, `-connect`, `-connect2`, `-dedicated` or the VR options.
+Not covered: sessions with other players, a normal start, and starting with `-directconnect`, `-connect`, `-connect2`, `-dedicated` or the VR options.
 
 ## Unknowns
 
-- Whether two clients on the same PC can join one server, and whether a dedicated server can run next to the game. `-clientport` and `-dedicated <port>` give each its own port.
+- Whether two clients on the same PC can join one server, and whether a dedicated server can run next to the game. `-clientport` and `-dedicated <port>` give each its own port, but a dedicated server is always announced to the master server.
 - What the password in the menu's dialog does with `-connect2`: the code that starts the challenge passes on the URL's password part instead (derived).

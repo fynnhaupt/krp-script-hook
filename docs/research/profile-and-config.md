@@ -44,13 +44,14 @@ The name others see online is the nickname, else the Steam name, else the profil
 | `profile.ini.bak` | `profiles\<profile>` | when `profile.ini` has no `name` | on every load of a good `profile.ini` |
 | `controls.txt`, `calib.txt` | `profiles\<profile>` | at the start and on a profile change | options screen |
 | `records.ini` | `profiles\<profile>` | best laps screen `0xb94e0` | leaving a test session |
+| `trainers\<track>_<kart>.trn` | `profiles\<profile>` | at the start of a test session | leaving a test session with a new best lap (`0x36810`), see [replays.md](replays.md#trainers) |
 | `cockpit\<kart>.ini` | `profiles\<profile>` | entering the track, `0x250c0` | leaving the track, `0x26050`: `[<dash>] screen`, the page the dash shows |
 | `setups\<…>\<…>\default.ini` | `profiles\<profile>` | loading setups | `0xccba0`: `[setup]` with `testing`, `qualify`, `race`, `wet_testing`, `wet_qualify`, `wet_race` |
 | `usage.ini` | cache | at the start | at the end, see [usage.ini](#usageini) |
 | `exports\*.csv` | user data | never | at the end of a race weekend's sessions, with `[export] auto` |
 | `server.ini` | game | dedicated server only | never |
 
-There is no file with driving statistics or career progress. The best laps in `records.ini` are all that is kept.
+There is no file with driving statistics or career progress. Only the best laps are kept, in `records.ini` and as trainers.
 
 ## Ini files
 
@@ -182,7 +183,7 @@ The engine calls take the volume as a `double`. On the local kart the game keeps
 
 | Section, key | Default | Global | Live | Meaning |
 | ------------ | ------- | ------ | ---- | ------- |
-| `[misc] units` | `0` | `0x66DE64` | yes (observed) | `0` metric, `1` US, `2` UK |
+| `[misc] units` | `0` | `0x66DE64` | yes (observed) | `0` metric; `1` US: mph, psi, °F, inches, gallons, pounds; `2` UK: mph, psi and bhp, the rest metric |
 | `[misc] date` | `0` | `0x66DE68` | yes | one of three date formats (`0xb94e0`) |
 | `[misc] skip_intro` | `0` | `0x66DE6C` | no | start in the main menu instead of the splash screen |
 | `[misc] start_help` | `2` | `0x66DE70` | yes | help at the race start: `0` off, `1` minimal, `2` on; race only |
@@ -240,7 +241,7 @@ Live: yes. The camera function `0x1c300` reads them every frame, the HUD callbac
 | `[testing] deformation_multiplier` | float | `1.0` | `0x66E09C` | yes | to engine call 357 |
 | `[export] auto` | int | `0` | `0x66E0A0` | yes | writes each finished session's results |
 
-- The three multipliers are file only and limited to 0–20 on load. A write reaches the engine in the next frame, at `0x95B360`, `0x95B364` and `0x95B580` (observed). By their names they speed up how the track's groove, water and deformation change; the effect was not tried.
+- The three multipliers are file only and limited to 0–20 on load. A write reaches the engine in the next frame, at `0x95B360`, `0x95B364` and `0x95B580` (observed). They scale how much the tyres change the track: rubber and marbles, water pushed away, and deformation (read, not tried); see [effects-and-weather.md](effects-and-weather.md#engine-calls).
 - `[export] auto` is file only. `0x857d0` writes `exports\<YYYYMMDD-HHMMSS>-<track>-<session>.csv` in the user data folder when a practice, qualify, warmup, heat, second chance, prefinal or final ends. A test session writes none (observed).
 
 ### `[ui]` and `[guide]`
@@ -413,6 +414,5 @@ Not covered: how changed volumes sound (nobody listened), how the aids and input
 ## Unknowns
 
 - What each volume and aid does while driving; a person has to hear or feel it.
-- What the `[testing]` multipliers do at values other than `1`.
 - What `[display] setup` in `core.ini` accepts.
 - Whether a changed `[info]` part (kart, helmet, paint) can be shown without starting a new session.
