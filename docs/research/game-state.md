@@ -307,7 +307,7 @@ The `replay` screen (`0xf6d40`, `0xf7390`) serves saved replays, the instant rep
 
 **When the instant replay ends.** It closes when its position reaches the end of the recording (`0xf7390`). Whether it gets there at normal speed depends on the [pause](#pause):
 
-- The player's key (`SYST_INSTANTREPLAY`, `0x123cd0`) pauses the game first. The recording then stands still, and the replay closes after its 10 s (inferred from the code).
+- The player's key (`SYST_INSTANTREPLAY`, `0x123cd0`) pauses the game first. The recording then stands still, and the replay closes after its 10 s (observed with the same two calls, 834 and `0x11a5d0("replay", 5)`, made by the probe; not with the key itself).
 - Opened by a script without a pause, the recording grows as fast as the replay runs. It stays 10 s behind and never closes by itself; at eight times the speed it caught up and closed (observed, see [replays.md](replays.md#playback)).
 
 In our own check it ran at real time and closed itself at the end (observed; whether the game was paused was not noted). The replay with argument `0` stays open at the end, with speed `0`. Opening it from the track and going back places the kart at its start again, with `RunInit` and `RunStart`, because `mtrack` is entered anew.
@@ -376,4 +376,4 @@ Not covered: remote karts, spectating, a server, saved replays, drivers who leav
 
 - Which fields a remote kart fills in practice; the table above comes from the decoder.
 - Whether each control in `0x6F7AA0` reaches its value range with a real wheel and pedals (needs a person).
-- Whether the instant replay opened with the player's key closes after 10 s, as the code says.
+- Whether the instant replay opened with the player's key closes after 10 s; the two calls behind the key do that.

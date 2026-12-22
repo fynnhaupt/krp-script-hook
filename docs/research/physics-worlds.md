@@ -163,7 +163,7 @@ The target can be one geom or a whole space: world `+0x32E0` for everything stat
 
 ## Engine calls 309–375
 
-`world` is `1`–`3`. Floats are passed as `double`. All return `0` when it worked and `1` when not, such as for a wrong world index. **Handles are not checked for being in use:** engine call 361 with an unused handle crashed the game (observed).
+`world` is `1`–`3`. Floats are passed as `double`. All return `0` when it worked and `1` when not, such as for a wrong world index. **Handles are not checked for being in use:** engine calls 361 and 365–367 with an unused handle, and 366 with no track loaded, crash the game (observed, see [lifetimes.md](lifetimes.md#what-goes-stale)).
 
 ### Track and lines
 
