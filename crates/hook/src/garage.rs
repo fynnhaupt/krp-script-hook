@@ -6,12 +6,12 @@ use std::fs;
 use std::path::Path;
 
 use krp_script_hook_host::bytes::float;
-use krp_script_hook_sdk::{EventRules, SavedSetup, SetupChange, SetupItem, Text, TyreSet};
+use krp_script_hook_sdk::{SavedSetup, SetupChange, SetupItem, Text, TyreSet};
 
 use crate::setup::{self, Description, FIRST_GEAR, MOST_GEARS, Record};
 use crate::setup_files::{self, Folder, check_name, failed};
 use crate::vehicle::{self, Refusal, Vehicle};
-use crate::{ansi, game, settings, state};
+use crate::{ansi, game, state};
 
 /// The game's own way to use a setup: it reads the file, applies the server's rules, changes the
 /// kart, and tells the server.
@@ -289,11 +289,6 @@ fn check_set(description: &Description, set: i32) -> Result<(), String> {
     Ok(())
 }
 
-/// In the garage the player can always take another set of the same type.
-fn may_change_type(rules: &EventRules) -> bool {
-    !rules.has_fixed_setup || rules.can_change_tyres
-}
-
 pub fn fit(set: i32) -> Result<(), Refusal> {
     let player = player()?;
     in_pit()?;
@@ -304,9 +299,6 @@ pub fn fit(set: i32) -> Result<(), Refusal> {
     let tyre_type = description.type_of_set(set);
     let mut changes = vec![change(SetupItem::TYRE_SET, set)];
     if tyre_type != record[SetupItem::TYRE_TYPE.0 as usize] {
-        if !settings::rules().is_some_and(|rules| may_change_type(&rules)) {
-            return Err("the event has a fixed setup with another tyre type".into());
-        }
         record[SetupItem::TYRE_TYPE.0 as usize] = tyre_type;
         changes.push(change(SetupItem::TYRE_TYPE, tyre_type));
         // The garage does the same, as every type has pressures of its own
@@ -336,18 +328,6 @@ pub fn renew(set: i32) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_fixed_setup_keeps_its_tyre_type() {
-        let rules = |has_fixed_setup, can_change_tyres| EventRules {
-            has_fixed_setup,
-            can_change_tyres,
-            ..EventRules::default()
-        };
-        assert!(may_change_type(&rules(false, false)));
-        assert!(may_change_type(&rules(true, true)));
-        assert!(!may_change_type(&rules(true, false)));
-    }
 
     #[test]
     fn the_garage_and_the_hook_keep_out_of_each_others_way() {
