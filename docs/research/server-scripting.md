@@ -74,7 +74,7 @@ Compared with the guest's own struct while he drove, with `c_kf1` and `b_kz1` (o
 | wheel: radius | without load: 0.134 m in front and 0.14 m in the rear, where the player had 0.11 to 0.142 |
 | acceleration, fuel, temperatures, engine damage, distance, time, wheel load, wear | `0` |
 
-"Tucked" is in the packet as well (read), but the guest never tucked in these runs.
+"Tucked" is in the packet as well (read), but was not observed: holding tuck with the probe never made the guest tuck, so it was `0` in his own struct too.
 
 ### Setups
 
@@ -89,7 +89,8 @@ All 51 numbers were the same as the guest's own at `0x66C8A0`: after joining, an
 World 2 answers engine calls 312 to 315 and 346 and `0x1e54f0` on a dedicated server just as world 1 does in the guest's game: 1,120 places on `krptest` gave the same text to the last digit, and 2,296 on `essay` too but for the wetness, which had not reached the guest when he was asked. No event, `NaN`, infinite and far places gave no answer and no crash (observed).
 
 - **The world points of a checkpoint have height `0`**, also on `essay`, where the track lies 2 to 10 m higher. Those of stalls have the ground's height (observed).
-- A pit stall is 6 m long, and its distance along the track is its front end. A guest's kart stood with its front axle 0.1 m behind that (observed on `krptest`).
+- Checkpoints, their penalties, stalls and grid agree with the `.rdf` of both tracks: distance, sides and angle (observed).
+- A pit stall is 6 m long and a grid stall 2 m, and the distance along the track in the `.rdf` is the front end. A guest's kart stood with its front axle 0.1 m behind that (observed on `krptest`).
 
 ## Laps and standings
 
@@ -345,13 +346,13 @@ Not covered: a second real driver, penalties after a race that was driven to its
 
 ### Track and state of a kart (2026-12-23, `release14`)
 
-Three starts of a dedicated server with `--private` and one guest, whose hook wrote down his own kart in every frame while a server script did the same with the server's; both on one PC, so with one clock. On `krptest` dry with `c_kf1` and `b_kz1`, and on `essay` in rain with both. The numbers are in [the state of a kart](#the-state-of-a-kart).
+Four starts of a dedicated server with `--private` and one guest, whose hook wrote down his own kart in every frame while a server script did the same with the server's; both on one PC, so with one clock. On `krptest` dry with `c_kf1` and `b_kz1`, and on `essay` in rain with both. The numbers are in [the state of a kart](#the-state-of-a-kart).
 
 - One server script asked for everything in every frame, also while the event started again on another track. The answers changed to the new track in the call that started it, and the kart had none until the guest drove again.
 - Without a kart on the track, and for the numbers 0, -1, 1 and 999, there was no state.
 - The example `server_track_limits` told of the guest as he drove onto the grass.
 
-Not covered: two real drivers, and karts that are damaged.
+Not covered: two real drivers, karts that are damaged, and a driver who tucks.
 
 ### Programme and results (2026-12-23, `release14`)
 

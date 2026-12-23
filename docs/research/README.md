@@ -124,7 +124,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [network.md](network.md): client, server, player list, chat, packets
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
 - [dedicated-server.md](dedicated-server.md): what runs there, no plugins, commands, what it announces
-- [server-scripting.md](server-scripting.md): on a dedicated server: players, laps, events, disqualifying, restarting
+- [server-scripting.md](server-scripting.md): on a dedicated server: players, the state of a kart, the track, laps, events, disqualifying, restarting
 - [two-drivers.md](two-drivers.md): another player's kart, contact, chat, and what others see
 - [connection-quality.md](connection-quality.md): delay, lost packets and outages: how wrong another kart's pose gets
 - [content-files.md](content-files.md): how files are found, content lists, mods
