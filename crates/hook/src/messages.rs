@@ -261,6 +261,7 @@ pub fn frame(are_running: bool) {
         Connection::None | Connection::Alone | Connection::Joining
     ) {
         SERVER_CHANNEL.set(channel::FIRST_VERSION);
+        acts::leave();
     }
     // Where scripts are off, the server still has to know whom it can tell the weather, and on whose
     // game it can act
