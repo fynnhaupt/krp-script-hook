@@ -4,10 +4,10 @@
 use krp_script_hook_host::bytes::{float, text};
 use krp_script_hook_host::results::SERVER;
 use krp_script_hook_host::{ansi, game, log};
-use krp_script_hook_sdk::server::{EventWeather, Track};
+use krp_script_hook_sdk::server::{EventPlan, EventSettings, EventWeather, Track};
 use krp_script_hook_sdk::{Conditions, EventKind, Text, TrackInfo};
 
-use crate::{players, sessions};
+use crate::{players, programme, sessions};
 
 /// Engine calls: starts the event again with other settings, and reads them
 const RESTART: i32 = 772;
@@ -16,7 +16,7 @@ const SETTINGS: i32 = 775;
 const OPEN: i32 = 44;
 const CLOSE: i32 = 48;
 
-const SETTINGS_SIZE: usize = 536;
+pub const SETTINGS_SIZE: usize = 536;
 const TRACK: usize = 0x64;
 const LAYOUT: usize = 0x84;
 const TRACK_PAINT: usize = 0xA4;
@@ -38,7 +38,7 @@ const TRACK_COUNT: usize = 0x8F1554;
 const TRACKS: usize = 0x950158;
 const RECORD_SIZE: usize = 1204;
 
-type Settings = [u8; SETTINGS_SIZE];
+pub type Settings = [u8; SETTINGS_SIZE];
 type Name = [u8; NAME_SIZE];
 
 /// A track in the server's list.
@@ -243,17 +243,33 @@ fn check_change(
     Ok(())
 }
 
-pub fn restart(track: Option<&Track>, weather: Option<&EventWeather>) -> Result<(), String> {
-    if let Some(weather) = weather {
-        check_weather(weather)?;
-    }
+/// The settings of the event that runs, as the game has them.
+fn read() -> Option<Settings> {
     if sessions::event_kind() == EventKind::NONE {
-        return Err("there is no server".into());
+        return None;
     }
-    let list = installed();
     let mut settings = [0; SETTINGS_SIZE];
     // SAFETY: the settings have this size.
     unsafe { game::engine()(SETTINGS, settings.as_mut_ptr()) };
+    Some(settings)
+}
+
+pub fn settings() -> Option<EventSettings> {
+    let settings = read()?;
+    // SAFETY: static data.
+    let event = unsafe { game::read(SERVER.event) };
+    Some(programme::decode(&settings, &event))
+}
+
+pub fn restart(plan: &EventPlan) -> Result<(), String> {
+    let weather = plan.weather.as_ref();
+    if let Some(weather) = weather {
+        check_weather(weather)?;
+    }
+    let mut settings = read().ok_or("there is no server")?;
+    programme::change(&mut settings, plan)?;
+    let list = installed();
+    let track = plan.track.as_ref();
     let track = track.map(|wanted| find(&list, wanted)).transpose()?;
     if let Some(track) = track {
         let now: Text<96> = text(&settings[TRACK..TRACK + NAME_SIZE]);

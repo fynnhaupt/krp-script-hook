@@ -78,6 +78,10 @@ crate-type = ["cdylib"]
 name = "server_track_limits"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "server_sprint_cup"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

@@ -9,15 +9,16 @@ use std::ffi::{c_char, c_void};
 use super::data::{
     Checkpoint, Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track,
 };
+use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
-    Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, TrackInfo,
-    TrackPosition, Vec3,
+    Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, Text,
+    TrackInfo, TrackPosition, Vec3,
 };
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 7 };
+pub const VERSION: Version = Version { major: 0, minor: 8 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -51,6 +52,24 @@ pub struct Message {
     pub name: Str,
     /// What was sent with it.
     pub data: Bytes,
+}
+
+/// An [`EventPlan`](super::EventPlan): what is null stays.
+#[expect(missing_docs, reason = "the fields are those of the plan")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Plan {
+    pub track: *const Track,
+    pub weather: *const EventWeather,
+    pub name: *const Text<300>,
+    pub practice: *const i32,
+    pub qualifying: *const i32,
+    pub warmup: *const i32,
+    pub prefinal: *const i32,
+    pub race: *const i32,
+    pub warmup_lap: *const bool,
+    pub start: *const StartKind,
+    pub rules: *const Rules,
 }
 
 /// What the hook offers. All functions but `log` may only be called on the server's main thread,
@@ -93,8 +112,8 @@ pub struct Api {
     pub disqualify: unsafe extern "C" fn(ScriptId, number: i32) -> Status,
     /// See [`Context::start_session`](super::Context::start_session).
     pub start_session: unsafe extern "C" fn(ScriptId, SessionKind) -> Status,
-    /// See [`Context::restart_event`](super::Context::restart_event). What is null stays.
-    pub restart_event: unsafe extern "C" fn(ScriptId, *const Track, *const EventWeather) -> Status,
+    /// See [`Context::restart_event`](super::Context::restart_event).
+    pub restart_event: unsafe extern "C" fn(ScriptId, *const Plan) -> Status,
     /// See [`Context::send_message`](super::Context::send_message).
     pub send_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
     /// See [`Context::send_message_to`](super::Context::send_message_to).
@@ -142,6 +161,32 @@ pub struct Api {
     pub pit_stalls: List<Pose>,
     /// See [`Context::grid`](super::Context::grid).
     pub grid: List<Pose>,
+    /// See [`Context::event_settings`](super::Context::event_settings).
+    pub event_settings: Ask<EventSettings>,
+    /// See [`Context::standings_of`](super::Context::standings_of). Works like a [`List`].
+    pub standings_of: unsafe extern "C" fn(
+        ScriptId,
+        SessionKind,
+        group: i32,
+        out: *mut Standing,
+        room: usize,
+    ) -> usize,
+    /// See [`Context::laps_of`](super::Context::laps_of). Works like a [`List`].
+    pub laps_of: unsafe extern "C" fn(
+        ScriptId,
+        SessionKind,
+        group: i32,
+        number: i32,
+        out: *mut Lap,
+        room: usize,
+    ) -> usize,
+    /// See [`Context::starting_grid`](super::Context::starting_grid).
+    pub starting_grid: List<i32>,
+    /// See [`Context::penalties`](super::Context::penalties). Works like a [`List`].
+    pub penalties:
+        unsafe extern "C" fn(ScriptId, number: i32, out: *mut Penalty, room: usize) -> usize,
+    /// See [`Context::setup`](super::Context::setup).
+    pub setup: unsafe extern "C" fn(ScriptId, number: i32, out: *mut KartSetup) -> Status,
 }
 
 impl std::fmt::Debug for Api {

@@ -163,6 +163,7 @@
 
 pub mod abi;
 mod data;
+mod programme;
 #[doc(hidden)]
 pub mod runtime;
 
@@ -177,6 +178,7 @@ use crate::{
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use data::*;
+pub use programme::*;
 
 /// A script for a dedicated server. Register it with [`server_script!`](crate::server_script).
 ///
@@ -482,6 +484,57 @@ impl Context {
         fill(|out, room| unsafe { (self.api.laps)(self.script, number, out, room) })
     }
 
+    /// As [`standings`](Self::standings), of a session of this event by its kind and group, also of
+    /// one that is over. Most sessions have only the group `0`: practice, qualifying and warmup get
+    /// a second one, `1`, when there are more drivers than `series_maxdrivers` in the server's
+    /// settings, which is 36 if not set.
+    ///
+    /// Empty if the event doesn't have the session or it hasn't begun yet. When a session begins,
+    /// its earlier results are gone, and so are those of all sessions that come after it in the
+    /// event. A restart of the event clears everything. So for the results of a whole evening, keep
+    /// them when a session reaches [`SessionState::OVER`](crate::SessionState::OVER) or
+    /// [`SessionState::COMPLETED`](crate::SessionState::COMPLETED).
+    ///
+    /// [`Standing::in_pit`] is always `false` for a session that doesn't run.
+    pub fn standings_of(&self, kind: SessionKind, group: i32) -> Vec<Standing> {
+        // SAFETY: on the main thread, with room for as many as it says.
+        fill(|out, room| unsafe { (self.api.standings_of)(self.script, kind, group, out, room) })
+    }
+
+    /// As [`laps`](Self::laps), of a session of this event as for
+    /// [`standings_of`](Self::standings_of).
+    pub fn laps_of(&self, kind: SessionKind, group: i32, number: i32) -> Vec<Lap> {
+        // SAFETY: as above.
+        fill(|out, room| unsafe { (self.api.laps_of)(self.script, kind, group, number, out, room) })
+    }
+
+    /// The starting grid of the race that runs, as race numbers: the first one starts from the first
+    /// place. Who had left before the race isn't in it. Empty in other sessions.
+    pub fn starting_grid(&self) -> Vec<i32> {
+        self.list(self.api.starting_grid)
+    }
+
+    /// The penalties that a driver has got in the race that runs, by race number, the oldest first.
+    /// Empty in other sessions.
+    pub fn penalties(&self, number: i32) -> Vec<Penalty> {
+        // SAFETY: as above.
+        fill(|out, room| unsafe { (self.api.penalties)(self.script, number, out, room) })
+    }
+
+    /// The setup of a driver's kart by race number, from
+    /// [`Event::SetupChanged`] on until the driver leaves. It has no notes: those are the
+    /// driver's own.
+    pub fn setup(&self, number: i32) -> Option<KartSetup> {
+        // SAFETY: on the main thread, with a place for the answer.
+        ask(|out| unsafe { (self.api.setup)(self.script, number, out) })
+    }
+
+    /// The name, programme and rules that the event has now. [`restart_event`](Self::restart_event)
+    /// changes them.
+    pub fn event_settings(&self) -> Option<EventSettings> {
+        self.ask(self.api.event_settings)
+    }
+
     /// The track of the event.
     pub fn track(&self) -> Option<TrackInfo> {
         self.ask(self.api.track)
@@ -540,9 +593,12 @@ impl Context {
         self.check(unsafe { (self.api.start_session)(self.script, kind) })
     }
 
-    /// Starts the event again, on another track or in other weather if the plan says so. The
-    /// results are gone, and all players choose their kart again and have to press "Start"; see
-    /// [`LeaveReason::RESTART`]. What the plan changes stays for later restarts.
+    /// Starts the event again: on another track, in other weather, with another name, programme or
+    /// rules, as the plan says. The results are gone, and all players choose their kart again and
+    /// have to press "Start"; see [`LeaveReason::RESTART`]. What the plan changes stays for later restarts.
+    ///
+    /// The practice, qualifying or warmup, whichever is first, starts by itself as soon as a driver
+    /// is there. If the event has only races, it waits for [`start_session`](Self::start_session).
     ///
     /// The server stands still for up to 0.4 seconds.
     ///
@@ -564,7 +620,9 @@ impl Context {
     ///
     /// Also refused are a track that the server doesn't have, and one with a licence (a file
     /// `<id>.key`), unless it is the current one: with a licence for another server, the server
-    /// would end.
+    /// would end. So is what the event can't have: a value outside the range that the
+    /// [plan's function](EventPlan) gives, an event without any session, lengths or a kind of start
+    /// on a testing day, and other sessions than qualifying and final in a quick race.
     ///
     /// Some things the server can't know. Who drives out or begins to watch in the very same moment
     /// still crashes, so don't restart as soon as nobody does. So does a driver who watches with
@@ -575,10 +633,21 @@ impl Context {
         fn pointer<T>(part: &Option<T>) -> *const T {
             part.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)
         }
+        let plan = abi::Plan {
+            track: pointer(&plan.track),
+            weather: pointer(&plan.weather),
+            name: pointer(&plan.name),
+            practice: pointer(&plan.practice),
+            qualifying: pointer(&plan.qualifying),
+            warmup: pointer(&plan.warmup),
+            prefinal: pointer(&plan.prefinal),
+            race: pointer(&plan.race),
+            warmup_lap: pointer(&plan.warmup_lap),
+            start: pointer(&plan.start),
+            rules: pointer(&plan.rules),
+        };
         // SAFETY: on the main thread, and the plan lives until the call returns.
-        self.check(unsafe {
-            (self.api.restart_event)(self.script, pointer(&plan.track), pointer(&plan.weather))
-        })
+        self.check(unsafe { (self.api.restart_event)(self.script, &raw const plan) })
     }
 }
 
