@@ -5,6 +5,14 @@
 //! Each packet has a number that says what it is. To the player it goes as the session message's
 //! sub kind, to the server in front of the content. What the other side sends can be anything, as a
 //! hook can be changed.
+//!
+//! The two hooks can be of different versions. So a packet never changes, only new numbers come, and
+//! each side drops numbers that it doesn't know. Each says the [version](VERSION) of its channel, the
+//! server with the [`Permission`] and the player's hook with [`Packet::Hello`], and nobody sends what
+//! the other side can't know. The first version had only the packets up to [`Packet::Message`], and
+//! a player's hook with it doesn't say so.
+
+use krp_script_hook_sdk::server::HookVersion;
 
 use crate::bytes;
 
@@ -12,9 +20,15 @@ use crate::bytes;
 /// 3 to the server.
 pub const KIND: i32 = 0x4B52;
 
-/// The version of the channel, which goes up when a packet changes. The permission stays as it is
-/// in every version, so that hooks of all versions understand it.
-const VERSION: i32 = 1;
+/// The version of the channel, which goes up when a packet is added.
+pub const VERSION: i32 = 2;
+/// That of a hook that says nothing about it.
+pub const FIRST_VERSION: i32 = 1;
+
+/// Whether the other side takes shared state and what goes in [parts](Packet::Part).
+pub fn takes_parts(version: i32) -> bool {
+    version >= 2
+}
 
 /// Whether the server lets its players run scripts. Sent to each of them before they have loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,14 +63,41 @@ impl Permission {
             Self::Forbidden
         })
     }
+
+    /// The version of the server's channel, from the same packet.
+    pub fn version(data: &[u8]) -> i32 {
+        if data.len() < 4 {
+            return FIRST_VERSION;
+        }
+        bytes::int(data, 0)
+    }
 }
 
-/// The most bytes that a message's name and data may have, and the name of a script that sends or
-/// gets messages. Together with what stands around them they fit the smaller of the two
-/// directions: 1,000 bytes to the server.
+/// The most bytes that a message's name may have, or the key of a value.
 pub const MOST_NAME: usize = 64;
+/// The most bytes of data that go in one packet. Together with what stands around them they fit the
+/// smaller of the two directions: 1,000 bytes to the server.
 pub const MOST_DATA: usize = 800;
+/// The most bytes of data that a message may have.
+pub const MOST_MESSAGE: usize = 256 * 1024;
+/// All parts of something large but the last one have this size.
+pub const PART: usize = 960;
+/// The most that a packet to the server has.
+pub const MOST_PACKET: usize = 1000;
 const MOST_SCRIPT_NAME: usize = 100;
+
+/// What a script gives its counterpart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Message,
+    /// A value of the shared state. Its name is the key
+    State,
+}
+
+impl Kind {
+    const MESSAGE: u8 = 0;
+    const STATE: u8 = 1;
+}
 
 /// What both sides send each other about a script, which goes by its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,12 +112,49 @@ pub enum Packet {
         name: String,
         data: Vec<u8>,
     },
+    /// The first packet of a player's hook: who it is.
+    Hello { channel: i32, hook: HookVersion },
+    /// The script's shared state has this value now. Only from the server.
+    State {
+        script: String,
+        key: String,
+        value: Vec<u8>,
+    },
+    /// The script's shared state doesn't have this key any more. Only from the server.
+    Cleared { script: String, key: String },
+    /// Something is too large for one packet and comes in parts: the next [`Part`](Self::Part)s,
+    /// until there are this many bytes. Only one thing at a time does.
+    Start {
+        kind: Kind,
+        script: String,
+        name: String,
+        size: usize,
+    },
+    /// The next [`PART`] bytes, or what is left.
+    Part { data: Vec<u8> },
 }
 
 impl Packet {
     const RUNS: i32 = 2;
     const STOPPED: i32 = 3;
     const MESSAGE: i32 = 4;
+    const HELLO: i32 = 5;
+    const STATE: i32 = 6;
+    const CLEARED: i32 = 7;
+    const START: i32 = 8;
+    const PART: i32 = 9;
+
+    /// The packet with a small message, or a small value under its key.
+    pub fn small(kind: Kind, script: String, name: String, data: Vec<u8>) -> Self {
+        match kind {
+            Kind::Message => Self::Message { script, name, data },
+            Kind::State => Self::State {
+                script,
+                key: name,
+                value: data,
+            },
+        }
+    }
 
     /// The number and the content. Fails if something is too long.
     pub fn encode(&self) -> Result<(i32, Vec<u8>), String> {
@@ -91,44 +169,102 @@ impl Packet {
                 Self::STOPPED
             }
             Self::Message { script, name, data } => {
-                put_script(&mut content, script)?;
-                if name.len() > MOST_NAME {
-                    return Err(format!(
-                        "the message's name has {} bytes, more than {MOST_NAME}",
-                        name.len()
-                    ));
-                }
-                put_text(&mut content, name);
-                if data.len() > MOST_DATA {
-                    return Err(format!(
-                        "the message has {} bytes, more than {MOST_DATA}",
-                        data.len()
-                    ));
-                }
-                content.extend((data.len() as u16).to_le_bytes());
-                content.extend(data);
+                put_small(&mut content, script, "message's name", name, data)?;
                 Self::MESSAGE
+            }
+            Self::Hello { channel, hook } => {
+                content.extend(channel.to_le_bytes());
+                for number in [hook.major, hook.minor, hook.patch] {
+                    content.extend(number.to_le_bytes());
+                }
+                Self::HELLO
+            }
+            Self::State { script, key, value } => {
+                put_small(&mut content, script, "key", key, value)?;
+                Self::STATE
+            }
+            Self::Cleared { script, key } => {
+                put_script(&mut content, script)?;
+                put_name(&mut content, "key", key)?;
+                Self::CLEARED
+            }
+            Self::Start {
+                kind,
+                script,
+                name,
+                size,
+            } => {
+                content.push(match kind {
+                    Kind::Message => Kind::MESSAGE,
+                    Kind::State => Kind::STATE,
+                });
+                put_script(&mut content, script)?;
+                put_name(&mut content, "message's name", name)?;
+                check_size(*size, MOST_MESSAGE)?;
+                content.extend((*size as u32).to_le_bytes());
+                Self::START
+            }
+            Self::Part { data } => {
+                check_size(data.len(), PART)?;
+                content.extend(data);
+                Self::PART
             }
         };
         Ok((number, content))
     }
 
-    /// `None` if it isn't exactly what [`encode`](Self::encode) makes.
+    /// `None` if it isn't exactly what [`encode`](Self::encode) makes. Only [`Packet::Hello`] may
+    /// be longer: it comes before anybody knows the other's version, so a later one may say more.
     pub fn decode(number: i32, content: &[u8]) -> Option<Self> {
-        let mut rest = content;
-        let script = take_text(&mut rest, MOST_SCRIPT_NAME)?;
+        let rest = &mut &content[..];
         let packet = match number {
-            Self::RUNS => Self::Runs { script },
-            Self::STOPPED => Self::Stopped { script },
-            Self::MESSAGE => {
-                let name = take_text(&mut rest, MOST_NAME)?;
-                let size = u16::from_le_bytes(*rest.split_off(..2)?.as_array()?);
-                let data = rest.split_off(..usize::from(size))?;
-                Self::Message {
-                    script,
-                    name,
-                    data: (data.len() <= MOST_DATA).then(|| data.to_vec())?,
-                }
+            Self::RUNS => Self::Runs {
+                script: take_text(rest, MOST_SCRIPT_NAME)?,
+            },
+            Self::STOPPED => Self::Stopped {
+                script: take_text(rest, MOST_SCRIPT_NAME)?,
+            },
+            Self::MESSAGE => take_small(rest, Kind::Message)?,
+            Self::STATE => take_small(rest, Kind::State)?,
+            Self::HELLO => {
+                let mut number = || Some(u32::from_le_bytes(*rest.split_off(..4)?.as_array()?));
+                return Some(Self::Hello {
+                    channel: number()? as i32,
+                    hook: HookVersion {
+                        major: number()?,
+                        minor: number()?,
+                        patch: number()?,
+                    },
+                });
+            }
+            Self::CLEARED => Self::Cleared {
+                script: take_text(rest, MOST_SCRIPT_NAME)?,
+                key: take_text(rest, MOST_NAME)?,
+            },
+            Self::START => {
+                let kind = match *rest.split_off_first()? {
+                    Kind::MESSAGE => Kind::Message,
+                    Kind::STATE => Kind::State,
+                    _ => return None,
+                };
+                let script = take_text(rest, MOST_SCRIPT_NAME)?;
+                let name = take_text(rest, MOST_NAME)?;
+                let size = u32::from_le_bytes(*rest.split_off(..4)?.as_array()?) as usize;
+                // What fits into one packet never comes in parts
+                (MOST_DATA + 1..=MOST_MESSAGE)
+                    .contains(&size)
+                    .then_some(Self::Start {
+                        kind,
+                        script,
+                        name,
+                        size,
+                    })?
+            }
+            Self::PART => {
+                let data = std::mem::take(rest);
+                (1..=PART)
+                    .contains(&data.len())
+                    .then(|| Self::Part { data: data.into() })?
             }
             _ => return None,
         };
@@ -146,6 +282,65 @@ impl Packet {
         let number = i32::from_le_bytes(*data.split_off(..4)?.as_array()?);
         Self::decode(number, data)
     }
+}
+
+/// Fails if a script can't send this message.
+pub fn check_message(script: &str, name: &str, size: usize) -> Result<(), String> {
+    put_script(&mut vec![], script)?;
+    put_name(&mut vec![], "message's name", name)?;
+    check_size(size, MOST_MESSAGE)
+}
+
+/// Fails if a script can't have a value under this key.
+pub fn check_key(script: &str, key: &str) -> Result<(), String> {
+    // A text of the interface ends at a zero
+    if key.contains('\0') {
+        return Err("the key has a zero in it".into());
+    }
+    put_script(&mut vec![], script)?;
+    put_name(&mut vec![], "key", key)
+}
+
+fn check_size(size: usize, most: usize) -> Result<(), String> {
+    if size > most {
+        return Err(format!("the message has {size} bytes, more than {most}"));
+    }
+    Ok(())
+}
+
+fn put_small(
+    content: &mut Vec<u8>,
+    script: &str,
+    what: &str,
+    name: &str,
+    data: &[u8],
+) -> Result<(), String> {
+    put_script(content, script)?;
+    put_name(content, what, name)?;
+    check_size(data.len(), MOST_DATA)?;
+    content.extend((data.len() as u16).to_le_bytes());
+    content.extend(data);
+    Ok(())
+}
+
+fn take_small(rest: &mut &[u8], kind: Kind) -> Option<Packet> {
+    let script = take_text(rest, MOST_SCRIPT_NAME)?;
+    let name = take_text(rest, MOST_NAME)?;
+    let size = u16::from_le_bytes(*rest.split_off(..2)?.as_array()?);
+    let data = rest.split_off(..usize::from(size))?;
+    (data.len() <= MOST_DATA).then(|| Packet::small(kind, script, name, data.to_vec()))
+}
+
+/// The name of a message or the key of a value; `what` says which.
+fn put_name(content: &mut Vec<u8>, what: &str, name: &str) -> Result<(), String> {
+    if name.len() > MOST_NAME {
+        return Err(format!(
+            "the {what} has {} bytes, more than {MOST_NAME}",
+            name.len()
+        ));
+    }
+    put_text(content, name);
+    Ok(())
 }
 
 /// The name of a script, which is that of its folder and so never empty.
@@ -184,6 +379,47 @@ mod tests {
         }
     }
 
+    fn start(kind: Kind, size: usize) -> Packet {
+        Packet::Start {
+            kind,
+            script: "radio".into(),
+            name: "map".into(),
+            size,
+        }
+    }
+
+    #[test]
+    fn what_newer_hooks_say_has_its_place_in_the_packet() {
+        let hook = HookVersion {
+            major: 1,
+            minor: 20,
+            patch: 3,
+        };
+        let hello = Packet::Hello { channel: 2, hook }.to_server().unwrap();
+        assert_eq!(hello, b"\x05\0\0\0\x02\0\0\0\x01\0\0\0\x14\0\0\0\x03\0\0\0");
+        let large = start(Kind::Message, 1000).to_server().unwrap();
+        assert_eq!(large, b"\x08\0\0\0\0\x05radio\x03map\xe8\x03\0\0");
+        let part = Packet::Part { data: vec![7, 8] }.to_server().unwrap();
+        assert_eq!(part, b"\x09\0\0\0\x07\x08");
+    }
+
+    #[test]
+    fn who_a_newer_hook_is_can_be_read() {
+        let hello = [&[5, 0, 0, 0, 9, 0, 0, 0][..], &[1; 12], b"and more"].concat();
+        let Some(Packet::Hello { channel, .. }) = Packet::from_player(&hello) else {
+            panic!("not understood");
+        };
+        assert_eq!(channel, 9);
+        assert_eq!(Packet::from_player(&hello[..19]), None);
+    }
+
+    #[test]
+    fn the_version_of_the_server_comes_with_the_permission() {
+        assert_eq!(Permission::version(&Permission::Allowed.encode()), 2);
+        assert_eq!(Permission::version(&[1, 0, 0, 0, 1, 0, 0, 0]), 1);
+        assert_eq!(Permission::version(&[9, 0]), 1);
+    }
+
     #[test]
     fn a_message_has_its_place_in_the_packet() {
         let packet = message("hi", &[7, 0, 9]).to_server().unwrap();
@@ -202,6 +438,27 @@ mod tests {
                 script: "ein Skript".into(),
             },
             Packet::Stopped { script: "x".into() },
+            Packet::Hello {
+                channel: 2,
+                hook: HookVersion {
+                    major: 1,
+                    minor: 20,
+                    patch: 3,
+                },
+            },
+            Packet::State {
+                script: "radio".into(),
+                key: "volume".into(),
+                value: vec![0; 800],
+            },
+            Packet::Cleared {
+                script: "radio".into(),
+                key: "volume".into(),
+            },
+            start(Kind::State, 801),
+            start(Kind::Message, 262_144),
+            Packet::Part { data: vec![7; 960] },
+            Packet::Part { data: vec![7] },
         ] {
             let sent = packet.to_server().unwrap();
             assert_eq!(Packet::from_player(&sent), Some(packet));
@@ -216,6 +473,8 @@ mod tests {
             data: vec![1; 800],
         };
         assert!(packet.to_server().unwrap().len() <= 1000);
+        let part = Packet::Part { data: vec![1; 960] };
+        assert!(part.to_server().unwrap().len() <= 1000);
     }
 
     #[test]
@@ -250,8 +509,19 @@ mod tests {
             &too_long_name,
             &too_much_data,
             &too_long_script,
+            // A beginning of an unknown kind, of nothing, of what fits into one packet, of too much,
+            // and one with something behind it
+            &[8, 0, 0, 0, 2, 1, b's', 0, 0, 4, 0, 0],
+            &[8, 0, 0, 0, 0, 1, b's', 0, 0, 0, 0, 0],
+            &[8, 0, 0, 0, 0, 1, b's', 0, 0x20, 3, 0, 0],
+            &[8, 0, 0, 0, 0, 1, b's', 0, 1, 0, 4, 0],
+            &[8, 0, 0, 0, 0, 1, b's', 0, 0xFF, 0xFF, 0xFF, 0xFF],
+            &[8, 0, 0, 0, 0, 1, b's', 0, 0, 4, 0, 0, 0],
+            // Parts with nothing and with too much
+            &[9, 0, 0, 0],
+            &[&[9, 0, 0, 0][..], &[1; 961]].concat(),
             // A number that doesn't exist, one that is negative, and a text that isn't UTF-8
-            &[5, 0, 0, 0, 1, b's'],
+            &[10, 0, 0, 0, 1, b's'],
             &[0xFF, 0xFF, 0xFF, 0xFF, 1, b's'],
             &[2, 0, 0, 0, 2, 0xC3, 0x28],
             &[0xFF; 1000],
@@ -262,8 +532,8 @@ mod tests {
 
     #[test]
     fn a_permission_has_its_place_in_the_packet() {
-        assert_eq!(Permission::Allowed.encode(), [1, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(Permission::Forbidden.encode(), [1, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(Permission::Allowed.encode(), [2, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(Permission::Forbidden.encode(), [2, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

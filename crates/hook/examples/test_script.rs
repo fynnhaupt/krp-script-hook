@@ -693,8 +693,16 @@ impl TestScript {
                 log.info(format!("send {name}: {result:?}"));
             }
             "stream" => {
-                let count = arguments.first().and_then(|count| count.parse().ok());
-                self.stream = Some(Stream::new(count.unwrap_or(100)));
+                let number = |place: usize| arguments.get(place)?.parse().ok();
+                let (count, size) = (number(0).unwrap_or(100), number(1).unwrap_or(800));
+                self.stream = Some(Stream::new(count as u32, size));
+            }
+            "state" => {
+                for key in arguments {
+                    let value = context.state(key);
+                    let value = value.map(|value| String::from_utf8_lossy(&value).into_owned());
+                    log.info(format!("{key} is {value:?}"));
+                }
             }
             "say" => log.info(arguments.join("|")),
             "name" => log.info(context.name()),
@@ -831,6 +839,10 @@ impl Script for TestScript {
 
     fn event(&mut self, context: &mut Context, event: &Event) {
         context.log().info(format!("{event:?}"));
+        if let Event::StateChanged { key } = event {
+            let size = context.state(key).map(|value| value.len());
+            context.log().info(format!("{key} has {size:?} bytes"));
+        }
     }
 
     fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {

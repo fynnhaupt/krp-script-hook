@@ -7,15 +7,18 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_int;
+use std::rc::Rc;
 use std::time::Instant;
 
-use krp_script_hook_host::channel::{self, Packet};
+use krp_script_hook_host::channel::{self, Kind, Packet};
+use krp_script_hook_host::inbox::Inbox;
 use krp_script_hook_host::limit::Limit;
+use krp_script_hook_host::outbox::{Outbox, Sending};
 use krp_script_hook_host::{game, log, scripts};
 use krp_script_hook_sdk::server::abi::{Bytes, Call, Message, ScriptId, Str};
-use krp_script_hook_sdk::server::{Event, Player, PlayerId};
+use krp_script_hook_sdk::server::{Event, HookVersion, Player, PlayerId};
 
-use crate::{packets, players};
+use crate::{packets, players, state};
 
 /// Engine call: reads what a client has sent
 const READ: c_int = 800;
@@ -24,7 +27,11 @@ const READ: c_int = 800;
 struct Guest {
     /// The scripts that run there and here
     runs: BTreeSet<String>,
-    sending: Limit,
+    /// The version of the hook and of its channel, which an older hook doesn't say
+    hook: Option<HookVersion>,
+    channel: i32,
+    outbox: Outbox,
+    inbox: Inbox,
     receiving: Limit,
     /// Has sent too much, which is logged once
     is_flooding: bool,
@@ -34,11 +41,23 @@ impl Default for Guest {
     fn default() -> Self {
         Self {
             runs: BTreeSet::new(),
-            sending: Limit::sending(),
+            hook: None,
+            channel: channel::FIRST_VERSION,
+            outbox: Outbox::default(),
+            inbox: Inbox::default(),
             receiving: Limit::receiving(),
             is_flooding: false,
         }
     }
+}
+
+/// A message of a script, before it is known who gets it.
+struct Outgoing<'a> {
+    script: &'a str,
+    name: &'a str,
+    data: &'a Rc<[u8]>,
+    /// Its packet, if it fits into one
+    packet: Option<(i32, Vec<u8>)>,
 }
 
 /// Whom a message is for. Each stands for himself, or one player could keep a message from all others.
@@ -47,6 +66,10 @@ struct Receivers {
     ready: Vec<PlayerId>,
     /// The scripts have sent too much to them
     full: Vec<PlayerId>,
+    /// Their hooks don't know messages of this size
+    old: Vec<PlayerId>,
+    /// It goes to these later by itself
+    later: Vec<PlayerId>,
 }
 
 impl Receivers {
@@ -60,6 +83,10 @@ impl Receivers {
                 "the scripts have sent too much to them, try again later",
             ),
             (refused, "the game didn't send it"),
+            (
+                self.old,
+                "their version of krp-script-hook is too old for a message of more than 800 bytes",
+            ),
         ]
         .into_iter()
         .filter(|(players, _)| !players.is_empty())
@@ -100,13 +127,42 @@ impl Guests {
                     from.0
                 ));
             }
+            // Something of it may be missing now
+            guest.inbox.clear();
             return None;
         }
-        let packet = Packet::from_player(data)?;
+        let packet = match Packet::from_player(data)? {
+            Packet::Part { data } => guest.inbox.part(now, &data)?,
+            packet => packet,
+        };
         let is_news = match &packet {
             Packet::Runs { script } => is_running(script) && guest.runs.insert(script.clone()),
-            Packet::Stopped { script } => guest.runs.remove(script),
+            Packet::Stopped { script } => {
+                guest.outbox.forget(script);
+                guest.inbox.forget(script);
+                guest.runs.remove(script)
+            }
             Packet::Message { script, .. } => guest.runs.contains(script),
+            Packet::Hello { channel, hook } => {
+                guest.channel = *channel;
+                guest.hook = Some(*hook);
+                false
+            }
+            Packet::Start {
+                kind,
+                script,
+                name,
+                size,
+            } => {
+                guest.inbox.clear();
+                if *kind == Kind::Message && guest.runs.contains(script) {
+                    let (script, name) = (script.clone(), name.clone());
+                    guest.inbox.start(now, *kind, script, name, *size);
+                }
+                false
+            }
+            // Only the server has state
+            Packet::State { .. } | Packet::Cleared { .. } | Packet::Part { .. } => false,
         };
         is_news.then_some(packet)
     }
@@ -116,25 +172,36 @@ impl Guests {
         guest.is_some_and(|guest| guest.runs.contains(script))
     }
 
-    /// Who gets a packet of this size from a script: one player, or all who run the counterpart.
-    /// Counts it for each of them.
+    /// Who gets a message: one player, or all who run the counterpart. Counts it for each of them.
     fn send(
         &mut self,
         now: Instant,
         to: Option<PlayerId>,
-        script: &str,
-        size: usize,
+        message: &Outgoing,
     ) -> Result<Receivers, String> {
+        let Outgoing {
+            script,
+            name,
+            data,
+            packet,
+        } = message;
+        let size = packet.as_ref();
+        let size = size.map_or(0, |(number, content)| size_of_val(number) + content.len());
         let mut receivers = Receivers::default();
         for (id, guest) in &mut self.0 {
-            if to.is_some_and(|player| player != *id) || !guest.runs.contains(script) {
+            if to.is_some_and(|player| player != *id) || !guest.runs.contains(*script) {
                 continue;
             }
-            if guest.sending.take(now, size) {
-                receivers.ready.push(*id);
-            } else {
-                receivers.full.push(*id);
+            if packet.is_none() && !channel::takes_parts(guest.channel) {
+                receivers.old.push(*id);
+                continue;
             }
+            let list = match guest.outbox.message(now, script, name, data, size) {
+                Sending::Now => &mut receivers.ready,
+                Sending::Waits => &mut receivers.later,
+                Sending::Refused => &mut receivers.full,
+            };
+            list.push(*id);
         }
         if receivers == Receivers::default() {
             return Err(match to {
@@ -155,9 +222,33 @@ impl Guests {
         let mut stopped = vec![];
         for (id, guest) in &mut self.0 {
             let gone = guest.runs.extract_if(.., |script| !is_running(script));
-            stopped.extend(gone.map(|script| (*id, script)));
+            for script in gone {
+                guest.outbox.forget(&script);
+                guest.inbox.forget(&script);
+                stopped.push((*id, script));
+            }
         }
         stopped
+    }
+
+    /// A value of a script has changed for one player, or for all. `is_there` tells whether a
+    /// player has one now.
+    fn change_state(
+        &mut self,
+        now: Instant,
+        to: Option<PlayerId>,
+        script: &str,
+        key: &str,
+        is_there: impl Fn(PlayerId) -> bool,
+    ) {
+        for (id, guest) in &mut self.0 {
+            if to.is_none_or(|player| player == *id)
+                && guest.runs.contains(script)
+                && channel::takes_parts(guest.channel)
+            {
+                guest.outbox.state(now, script, key, is_there(*id));
+            }
+        }
     }
 }
 
@@ -200,6 +291,7 @@ pub fn receive(client: c_int) -> bool {
 fn handle(player: Player, packet: Packet) {
     match packet {
         Packet::Runs { script } => {
+            send_state(player, &script);
             let answer = Packet::Runs {
                 script: script.clone(),
             };
@@ -208,7 +300,36 @@ fn handle(player: Player, packet: Packet) {
         }
         Packet::Stopped { script } => tell(script, Event::CounterpartStopped(player)),
         Packet::Message { script, name, data } => tell_later(script, player, name, data),
+        // The others are only between the hooks
+        _ => {}
     }
+}
+
+/// Lets a player who has just begun to run a script have its shared state. It goes before all that
+/// the script sends once it knows of him.
+fn send_state(player: Player, script: &str) {
+    let channel = GUESTS.with_borrow(|guests| guests.0.get(&player.id).map(|guest| guest.channel));
+    if !channel.is_some_and(channel::takes_parts) {
+        log::warning(format!(
+            "{} has an older version of krp-script-hook: {script} gets no shared state there, and \
+             no messages of more than 800 bytes",
+            player.name
+        ));
+        return;
+    }
+    for key in state::keys(script, player.id) {
+        tell_state(script, Some(player.id), &key);
+    }
+}
+
+/// A value of a script's shared state has changed for a player, or for all. It goes in the next
+/// frame.
+pub fn tell_state(script: &str, to: Option<PlayerId>, key: &str) {
+    GUESTS.with_borrow_mut(|guests| {
+        guests.change_state(Instant::now(), to, script, key, |player| {
+            state::value(script, player, key).is_some()
+        });
+    });
 }
 
 /// Gives a script a message in the next frame.
@@ -246,14 +367,47 @@ pub fn leave(player: &Player) {
     for script in guest.unwrap_or_default().runs {
         tell(script, Event::CounterpartStopped(*player));
     }
+    state::leave(player.id);
 }
 
-/// Tells the players of server scripts that have crashed.
+/// Tells the players of server scripts that have crashed, and sends what waits.
 pub fn frame() {
+    state::frame();
     let stopped = GUESTS.with_borrow_mut(|guests| guests.take_stopped(scripts::is_running));
     for (player, script) in stopped {
         transmit(player, &Packet::Stopped { script });
     }
+    let now = Instant::now();
+    let players: Vec<_> = GUESTS.with_borrow_mut(|guests| {
+        for guest in guests.0.values_mut() {
+            guest.inbox.expire(now);
+        }
+        guests.0.keys().copied().collect()
+    });
+    for player in players {
+        send_waiting(now, player);
+    }
+}
+
+/// Sends a player what waits. The list isn't borrowed while the game sends, as that may crash.
+fn send_waiting(now: Instant, player: PlayerId) {
+    let outbox = |guests: &mut Guests| Some(std::mem::take(&mut guests.0.get_mut(&player)?.outbox));
+    let Some(mut outbox) = GUESTS.with_borrow_mut(outbox) else {
+        return;
+    };
+    outbox.send(
+        now,
+        |script, key| state::value(script, player, key),
+        |packet| {
+            let packet = packet.encode();
+            packet.is_ok_and(|(number, content)| crate::send_data(player.0, number, &content))
+        },
+    );
+    GUESTS.with_borrow_mut(|guests| {
+        if let Some(guest) = guests.0.get_mut(&player) {
+            guest.outbox = outbox;
+        }
+    });
 }
 
 pub fn runs_counterpart(id: ScriptId, player: PlayerId) -> bool {
@@ -261,27 +415,35 @@ pub fn runs_counterpart(id: ScriptId, player: PlayerId) -> bool {
     GUESTS.with_borrow(|guests| guests.runs(player, &script))
 }
 
+/// The version of a player's hook, if it has said it.
+pub fn hook_version(player: PlayerId) -> Option<HookVersion> {
+    GUESTS.with_borrow(|guests| guests.0.get(&player)?.hook)
+}
+
 /// Sends a message of a script to its counterpart in one player's game, or in all of them.
 pub fn send(id: ScriptId, to: Option<PlayerId>, name: String, data: Vec<u8>) -> Result<(), String> {
     let script = scripts::name(id);
-    let packet = Packet::Message {
-        script: script.clone(),
-        name,
-        data,
+    channel::check_message(&script, &name, data.len())?;
+    let shared: Rc<[u8]> = data.as_slice().into();
+    let packet = if data.len() <= channel::MOST_DATA {
+        Some(Packet::small(Kind::Message, script.clone(), name.clone(), data).encode()?)
+    } else {
+        None
     };
-    let (number, content) = packet.encode()?;
     if let Some(player) = to {
         players::check_joined(player)?;
     }
-    let receivers = GUESTS.with_borrow_mut(|guests| {
-        guests.send(
-            Instant::now(),
-            to,
-            &script,
-            size_of_val(&number) + content.len(),
-        )
-    })?;
-    receivers.send(|player| crate::send_data(player.0, number, &content))
+    let message = Outgoing {
+        script: &script,
+        name: &name,
+        data: &shared,
+        packet,
+    };
+    let receivers = GUESTS.with_borrow_mut(|guests| guests.send(Instant::now(), to, &message))?;
+    receivers.send(|player| {
+        let packet = message.packet.as_ref();
+        packet.is_some_and(|(number, content)| crate::send_data(player.0, *number, content))
+    })
 }
 
 #[cfg(test)]
@@ -310,7 +472,7 @@ mod tests {
     fn ready(players: &[PlayerId]) -> Receivers {
         Receivers {
             ready: players.to_vec(),
-            full: vec![],
+            ..Receivers::default()
         }
     }
 
@@ -318,6 +480,123 @@ mod tests {
     fn receive(guests: &mut Guests, from: PlayerId, packet: &Packet) -> Option<Packet> {
         let data = packet.to_server().unwrap();
         guests.receive(Instant::now(), from, &data, |script| script == "radio")
+    }
+
+    /// A message of the script `radio` with so many bytes.
+    fn send(guests: &mut Guests, to: Option<PlayerId>, size: usize) -> Result<Receivers, String> {
+        let data: Rc<[u8]> = vec![0; size].into();
+        let packet = message("radio", &data);
+        let message = Outgoing {
+            script: "radio",
+            name: "text",
+            data: &data,
+            packet: packet.encode().ok(),
+        };
+        guests.send(Instant::now(), to, &message)
+    }
+
+    fn hello(channel: i32) -> Packet {
+        let hook = HookVersion {
+            major: 1,
+            minor: 2,
+            patch: 3,
+        };
+        Packet::Hello { channel, hook }
+    }
+
+    fn start(kind: Kind, script: &str) -> Packet {
+        Packet::Start {
+            kind,
+            script: script.into(),
+            name: "text".into(),
+            size: 1000,
+        }
+    }
+
+    fn part(size: usize) -> Packet {
+        Packet::Part {
+            data: vec![0; size],
+        }
+    }
+
+    #[test]
+    fn a_large_message_of_a_player_arrives_once_it_is_complete() {
+        let mut guests = Guests::default();
+        receive(&mut guests, MAX, &runs("radio"));
+        assert_eq!(
+            receive(&mut guests, MAX, &start(Kind::Message, "radio")),
+            None
+        );
+        assert_eq!(receive(&mut guests, MAX, &part(960)), None);
+        // Another player's parts don't get in between
+        assert_eq!(receive(&mut guests, ZOE, &part(40)), None);
+        let whole = receive(&mut guests, MAX, &part(40));
+        assert_eq!(whole, Some(message("radio", &[0; 1000])));
+    }
+
+    #[test]
+    fn a_player_can_not_begin_what_nobody_wants() {
+        let mut guests = Guests::default();
+        receive(&mut guests, MAX, &runs("radio"));
+        for wrong in [start(Kind::State, "radio"), start(Kind::Message, "horn")] {
+            // Nor go on with what was before it
+            receive(&mut guests, MAX, &start(Kind::Message, "radio"));
+            receive(&mut guests, MAX, &wrong);
+            receive(&mut guests, MAX, &part(960));
+            assert_eq!(receive(&mut guests, MAX, &part(40)), None);
+        }
+        for state in [
+            Packet::State {
+                script: "radio".into(),
+                key: "score".into(),
+                value: vec![],
+            },
+            Packet::Cleared {
+                script: "radio".into(),
+                key: "score".into(),
+            },
+        ] {
+            assert_eq!(receive(&mut guests, MAX, &state), None);
+        }
+    }
+
+    #[test]
+    fn a_message_with_dropped_parts_never_arrives() {
+        let mut guests = Guests::default();
+        receive(&mut guests, MAX, &runs("radio"));
+        receive(&mut guests, MAX, &start(Kind::Message, "radio"));
+        receive(&mut guests, MAX, &part(960));
+        while receive(&mut guests, MAX, &message("radio", &[0; 800])).is_some() {}
+        let later = Instant::now() + Duration::from_secs(60);
+        let last = part(40).to_server().unwrap();
+        assert_eq!(guests.receive(later, MAX, &last, |_| true), None);
+    }
+
+    #[test]
+    fn a_player_with_an_older_hook_gets_only_small_messages() {
+        let mut guests = Guests::default();
+        receive(&mut guests, MAX, &runs("radio"));
+        receive(&mut guests, ZOE, &hello(2));
+        receive(&mut guests, ZOE, &runs("radio"));
+        assert_eq!(guests.0[&MAX].hook, None);
+        let version = guests.0[&ZOE].hook.map(|hook| hook.to_string());
+        assert_eq!(version.as_deref(), Some("1.2.3"));
+        assert_eq!(send(&mut guests, None, 800), Ok(ready(&[MAX, ZOE])));
+        let receivers = send(&mut guests, None, 801).unwrap();
+        assert_eq!((&receivers.later, &receivers.old), (&vec![ZOE], &vec![MAX]));
+        let error = receivers.send(|_| panic!("nothing goes now")).unwrap_err();
+        assert!(error.contains("numbers: 11 (their version"), "{error}");
+        let mut sent = vec![];
+        guests.change_state(Instant::now(), None, "radio", "score", |_| true);
+        for player in [MAX, ZOE] {
+            let outbox = &mut guests.0.get_mut(&player).unwrap().outbox;
+            let value = |_: &str, _: &str| Some(Rc::from([1]));
+            outbox.send(Instant::now(), value, |_| {
+                sent.push(player);
+                true
+            });
+        }
+        assert!(!sent.is_empty() && !sent.contains(&MAX), "{sent:?}");
     }
 
     #[test]
@@ -377,16 +656,15 @@ mod tests {
     #[test]
     fn a_message_goes_to_one_or_to_all_who_run_the_counterpart() {
         let mut guests = Guests::default();
-        let now = Instant::now();
-        let error = guests.send(now, None, "radio", 10).unwrap_err();
+        let error = send(&mut guests, None, 10).unwrap_err();
         assert_eq!(error, "no player runs radio");
         for player in [MAX, ZOE] {
             receive(&mut guests, player, &runs("radio"));
         }
         receive(&mut guests, PlayerId(13), &runs("horn"));
-        assert_eq!(guests.send(now, None, "radio", 10), Ok(ready(&[MAX, ZOE])));
-        assert_eq!(guests.send(now, Some(ZOE), "radio", 10), Ok(ready(&[ZOE])));
-        let error = guests.send(now, Some(PlayerId(13)), "radio", 10);
+        assert_eq!(send(&mut guests, None, 10), Ok(ready(&[MAX, ZOE])));
+        assert_eq!(send(&mut guests, Some(ZOE), 10), Ok(ready(&[ZOE])));
+        let error = send(&mut guests, Some(PlayerId(13)), 10);
         assert_eq!(
             error.unwrap_err(),
             "the player with the number 13 doesn't run radio"
@@ -396,12 +674,11 @@ mod tests {
     #[test]
     fn a_player_who_can_not_get_a_message_does_not_keep_it_from_the_others() {
         let mut guests = Guests::default();
-        let now = Instant::now();
         for player in [MAX, ZOE] {
             receive(&mut guests, player, &runs("radio"));
         }
-        while guests.send(now, Some(ZOE), "radio", 900) == Ok(ready(&[ZOE])) {}
-        let receivers = guests.send(now, None, "radio", 900).unwrap();
+        while send(&mut guests, Some(ZOE), 800) == Ok(ready(&[ZOE])) {}
+        let receivers = send(&mut guests, None, 800).unwrap();
         assert_eq!(
             (&receivers.ready, &receivers.full),
             (&vec![MAX], &vec![ZOE])

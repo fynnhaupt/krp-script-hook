@@ -316,13 +316,40 @@ impl Context {
     /// # Errors
     ///
     /// If the server doesn't run such a script, or hasn't said so yet, if the name has more than 64
-    /// bytes or the data more than 800, or if the scripts have sent [too much](crate::server#messages) in a
-    /// short time. Nothing is sent then.
+    /// bytes or the data more than 256 KiB, or if the scripts have sent
+    /// [too much](crate::server#messages) in a short time. Also for more than 800 bytes if the
+    /// server's krp-server is too old for that. Nothing is sent then.
     pub fn send_message(&mut self, name: &str, data: &[u8]) -> Result<()> {
         // SAFETY: on the main thread, and name and data live until the call returns.
         self.check(unsafe {
             (self.api.send_message)(self.script, abi::Str::new(name), abi::Bytes::new(data))
         })
+    }
+
+    /// A value of the [state](crate::server#shared-state) that the server script of the same name
+    /// shares, if it has set one under this key. [`Event::StateChanged`](crate::Event::StateChanged)
+    /// tells when it changes.
+    ///
+    /// There is none until the player has joined, for a moment after that, and once the player has
+    /// left.
+    pub fn state(&self, key: &str) -> Option<Vec<u8>> {
+        let mut value = vec![0; 1024];
+        loop {
+            let mut size = 0;
+            // SAFETY: on the main thread, with a buffer of this size and a place for the size.
+            let status = unsafe {
+                let (buffer, room) = (value.as_mut_ptr(), value.len());
+                (self.api.state)(self.script, abi::Str::new(key), buffer, room, &mut size)
+            };
+            if status != abi::OK {
+                return None;
+            }
+            let fits = size <= value.len();
+            value.resize(size, 0);
+            if fits {
+                return Some(value);
+            }
+        }
     }
 }
 
