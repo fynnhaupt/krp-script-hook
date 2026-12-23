@@ -22,7 +22,7 @@ use krp_script_hook_sdk::server::HookVersion;
 
 use crate::state::{self, Connection};
 use crate::vehicle::Refusal;
-use crate::{game, log, weather};
+use crate::{acts, game, log, weather};
 
 /// Engine call: sends data to the server or to another client
 const SEND: c_int = 840;
@@ -64,6 +64,8 @@ enum News {
         keys: Vec<String>,
     },
     Weather(Record),
+    /// The server does something in this game
+    Act(Packet),
 }
 
 impl Link {
@@ -153,6 +155,9 @@ impl Link {
                 None
             }
             Packet::Weather(record) => Some(News::Weather(record)),
+            Packet::Hold(_) | Packet::Release(_) | Packet::Tone(..) | Packet::Silence(_) => {
+                Some(News::Act(packet))
+            }
             _ => None,
         }
     }
@@ -220,6 +225,7 @@ pub fn receive(number: i32, content: &[u8]) {
         Some(News::Message { script, name, data }) => tell_later(script, name, data),
         Some(News::State { script, keys }) => tell_state_later(&script, &keys),
         Some(News::Weather(record)) => weather::take_servers(record),
+        Some(News::Act(packet)) => acts::receive(packet, content.len()),
         None => {}
     }
 }
@@ -256,7 +262,8 @@ pub fn frame(are_running: bool) {
     ) {
         SERVER_CHANNEL.set(channel::FIRST_VERSION);
     }
-    // Where scripts are off, the server still has to know whom it can tell the weather
+    // Where scripts are off, the server still has to know whom it can tell the weather, and on whose
+    // game it can act
     let is_known = are_running || channel::knows_weather(SERVER_CHANNEL.get());
     // From then on the server takes messages: it has let the player into the session
     if !is_known || connection != Connection::Joined {
@@ -264,6 +271,7 @@ pub fn frame(are_running: bool) {
         for (script, values) in LINK.take().states {
             tell_state_later(&script, values.keys());
         }
+        acts::close();
         return;
     }
     if tell_changes() {
@@ -362,8 +370,9 @@ pub fn send(id: ScriptId, name: String, data: Vec<u8>) -> Result<(), Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use krp_script_hook_host::acts::Act;
     use krp_script_hook_host::channel::Kind;
-    use krp_script_hook_sdk::{Conditions, Weather};
+    use krp_script_hook_sdk::{Conditions, HudPart, Weather};
 
     use super::*;
 
@@ -463,6 +472,13 @@ mod tests {
         let record = Record::from(&Weather::new(Conditions::RAIN));
         let news = receive(&mut link(), &Packet::Weather(record));
         assert_eq!(news, Some(News::Weather(record)));
+    }
+
+    #[test]
+    fn what_the_server_does_here_needs_no_script() {
+        let hold = Packet::Hold(Act::HideHud(HudPart::NAMES));
+        let news = receive(&mut link(), &hold);
+        assert_eq!(news, Some(News::Act(hold)));
     }
 
     #[test]

@@ -42,6 +42,39 @@ pub struct Player {
     pub may_watch: bool,
 }
 
+/// Somebody who wants to join the server; see [`Script::refuses`](super::Script::refuses).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Applicant {
+    /// Is the [`Player::id`] later, if nobody refuses.
+    pub id: PlayerId,
+    /// The name. A player can choose any.
+    pub name: Text<96>,
+    /// As in [`Player::guid`].
+    pub guid: Text<32>,
+    /// The network address without the port, such as `192.0.2.7` or `2001:db8::7`. Empty if the
+    /// server can't tell. Players of one household share one, and most get another one from time to
+    /// time.
+    pub address: Text<48>,
+    /// Wants only to watch.
+    pub is_spectator: bool,
+}
+
+codes! {
+    /// Why somebody may not join: one of the game's own reasons, which his game shows him. It has
+    /// no place for another text.
+    Refusal {
+        /// "Race Already Started".
+        RACE_STARTED = 7,
+        /// "Not Whitelisted": he isn't on the server's list of those who may join.
+        NOT_LISTED = 11,
+        /// "Blacklisted": he is on the server's list of those who may not, or banned.
+        BLACKLISTED = 12,
+        /// "All slots booked".
+        SLOTS_BOOKED = 13,
+    }
+}
+
 /// The server itself; see [`Context::server`](super::Context::server).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -404,8 +437,8 @@ pub enum Event {
     /// one player writes to another.
     ///
     /// Text that starts with `!` never arrives, as the player's game takes it as a command for the
-    /// server. So let commands for a script start with something else, such as `/`. All others see
-    /// them too.
+    /// server. Neither does a [command](super#commands) nor anything else that starts with `/` while
+    /// a script has commands, nor what a [muted](super::Context::mute) player writes.
     Chat(ChatMessage),
     /// A player runs the [counterpart](super#messages) of this script from now on, so messages
     /// reach it. Comes after [`PlayerJoined`](Self::PlayerJoined), and only to this script.
@@ -430,6 +463,16 @@ pub enum Event {
         #[allow(missing_docs)]
         number: i32,
     },
+    /// The operator has typed a line into the server's window, or sent it through the remote admin.
+    ///
+    /// The game goes on to handle it as always: it writes a plain line to everybody and `@` and a name
+    /// to one player, and takes what starts with `!` as a command of its own. With `!` it
+    /// ignores what it doesn't know, so let a line that is only for scripts start with that.
+    OperatorLine(Text<300>),
+    /// A server script can [act on this player's game](super#acting-on-a-players-game) from now on:
+    /// it has a krp-script-hook that knows how. Comes a moment after
+    /// [`PlayerJoined`](Self::PlayerJoined), or never.
+    HookReady(Player),
     /// Another script on this server has started, whichever of the two was first. Messages
     /// can go to it, and all of its own come after this.
     ScriptStarted {
@@ -446,7 +489,7 @@ pub enum Event {
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 18;
+    pub(crate) const COUNT: u32 = 20;
 }
 
 #[cfg(test)]

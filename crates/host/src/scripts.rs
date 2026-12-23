@@ -77,6 +77,7 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
 }
 
+/// None has 0: that is the server among the scripts in a player's game.
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 pub fn with<R>(run: impl FnOnce(&mut Host) -> R) -> R {
@@ -310,9 +311,10 @@ fn counted<R>(call: impl FnOnce() -> R) -> R {
     result
 }
 
-/// Calls a script with the data that belongs to the kind.
-pub fn call<T>(id: ScriptId, kind: Call, data: &T) {
-    call_with(id, kind, (&raw const *data).cast());
+/// Calls a script with the data that belongs to the kind. Returns whether it runs on; if not, it
+/// crashed.
+pub fn call<T>(id: ScriptId, kind: Call, data: &T) -> bool {
+    call_with(id, kind, (&raw const *data).cast())
 }
 
 /// Calls a script; `false` if it crashed and is gone.
@@ -340,6 +342,16 @@ pub fn call_all<T>(kind: Call, data: &T) {
     for id in ids() {
         call(id, kind, data);
     }
+}
+
+/// Asks one script after the other until one has an answer. None has one while a script is being
+/// called: it can't be called twice at a time.
+pub fn find_answer<R>(ask: impl FnMut(ScriptId) -> Option<R>) -> Option<R> {
+    if is_calling() {
+        log::warning("the scripts can't be asked while one of them runs");
+        return None;
+    }
+    ids().into_iter().find_map(ask)
 }
 
 /// Calls every script once.
@@ -386,7 +398,8 @@ pub fn tell_later(name: String, tell: impl FnOnce(ScriptId) + 'static) {
     });
 }
 
-fn later(tell: impl FnOnce() + 'static) {
+/// Runs something in the next frame, after what waits already and before the scripts' frames.
+pub fn later(tell: impl FnOnce() + 'static) {
     with(|host| host.events.push(Box::new(tell)));
 }
 

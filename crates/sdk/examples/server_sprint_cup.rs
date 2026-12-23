@@ -1,10 +1,11 @@
 //! A server script for an evening of sprints: the event gets a short qualifying and a short race,
 //! and after each race everybody hears the points so far. The drivers of the race start in the order
-//! of the qualifying, and the fastest one there gets a point too.
+//! of the qualifying, but the first four of it the other way round, and the fastest one there gets a
+//! point too.
 //!
 //! It sets the programme when the server starts, if the server's settings have another one. After the
-//! final, the game starts the same final again by itself. An admin writes `/sprint` into the chat
-//! for the next qualifying.
+//! final, the game starts the same final again by itself. An admin writes the command `/sprint`
+//! into the chat for the next qualifying.
 //!
 //! The admins are in `admins.txt` in the script's folder: one GUID per line, as in the server's
 //! log. The points are only in the script's memory, so they end with the server.
@@ -17,11 +18,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use krp_script_hook_sdk::server::{Context, Event, EventPlan, Rules, Script, StartKind};
-use krp_script_hook_sdk::{DriverState, Result, SessionKind, SessionState, server_script};
+use krp_script_hook_sdk::server::{
+    Command, CommandCall, Context, Event, EventPlan, Rules, Script, StartKind,
+};
+use krp_script_hook_sdk::{DriverState, Error, Result, SessionKind, SessionState, server_script};
 
 const QUALIFYING_MINUTES: i32 = 5;
 const RACE_LAPS: i32 = 6;
+/// So many of the first on the grid swap their places
+const REVERSED: usize = 4;
 /// For the first places of a race
 const POINTS: [u32; 8] = [10, 8, 6, 5, 4, 3, 2, 1];
 
@@ -104,6 +109,16 @@ fn awards(context: &Context) -> Vec<Award> {
     awards
 }
 
+/// Turns the first places of the grid round.
+fn reverse_grid(context: &mut Context) {
+    let mut first = context.starting_grid();
+    first.truncate(REVERSED);
+    first.reverse();
+    if let Err(error) = context.set_grid(&first) {
+        context.log().warning(error.to_string());
+    }
+}
+
 /// Whether the leader of the final has finished, and others may still drive.
 fn is_final_over(context: &Context) -> bool {
     context
@@ -133,6 +148,8 @@ impl SprintCup {
 impl Script for SprintCup {
     fn load(context: &mut Context) -> Result<Self> {
         set_programme(context)?;
+        let sprint = Command::new("sprint", "Starts the next qualifying, for admins");
+        context.register_command(&sprint)?;
         let admins = fs::read_to_string(context.folder().join("admins.txt")).unwrap_or_default();
         Ok(Self {
             admins: admins.split_whitespace().map(str::to_owned).collect(),
@@ -143,6 +160,7 @@ impl Script for SprintCup {
 
     fn event(&mut self, context: &mut Context, event: &Event) {
         match event {
+            Event::SessionState(SessionState::PRE_START) => reverse_grid(context),
             Event::SessionState(SessionState::LIGHTS) => {
                 let grid = context.starting_grid();
                 if let Some(first) = grid.first() {
@@ -159,19 +177,16 @@ impl Script for SprintCup {
             }
             // Somebody didn't wait for that, and the results are gone
             Event::EventStarted | Event::SessionStarted { .. } => self.score(context),
-            Event::Chat(chat)
-                if &*chat.text == "/sprint"
-                    && self
-                        .admins
-                        .iter()
-                        .any(|guid| chat.player.guid == guid.as_str()) =>
-            {
-                if let Err(error) = context.start_session(SessionKind::QUALIFYING) {
-                    say(context, &error.to_string());
-                }
-            }
             _ => {}
         }
+    }
+
+    fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+        let mut admins = self.admins.iter();
+        if !admins.any(|guid| call.player.guid == guid.as_str()) {
+            return Err(Error::new("Only for admins"));
+        }
+        context.start_session(SessionKind::QUALIFYING)
     }
 
     fn frame(&mut self, context: &mut Context) {

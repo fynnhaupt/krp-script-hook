@@ -256,7 +256,7 @@ Hard surfaces are 0–3, 6 and 8, as the 512 struct counts them.
 | ----------- | ------- |
 | `+0x0`, `+0x4` | handle for the simulation (376), handle for drawing (191) |
 | `+0x8` | particles alive now |
-| `+0xC` | list of 36 bytes each: position, colour (RGBA bytes), velocity, size, a byte (inferred: picture) |
+| `+0xC` | list of 36 bytes each: position, colour (RGBA bytes), velocity, size, a byte whose upper bits pick the picture |
 | `+0x8CAC` | kind: `0` dust, sand and water, `1` smoke, `2` sparks, `3` exhaust smoke |
 | `+0x8CB0` | `min_speed`, m/s |
 | `+0x8CB4` | `min_slip` |
@@ -267,7 +267,36 @@ Hard surfaces are 0–3, 6 and 8, as the 512 struct counts them.
 - Which of these a pool reads depends on its kind: only the smoke has `min_slip`, and it has no `min_speed`; the exhaust smoke has neither; the sparks have no size scale.
 - The remaining keys (`max_life`, `gravity`, `friction`, `start_size`, `end_size`, colour and alpha keys) are copied into the engine when the file is loaded.
 - The simulation (`0x1991f0`) moves particles by gravity and friction only. The wind has no effect on them, and a positive `gravity` lifts them.
-- `texture_slots` is given to 193; `motion/scale` to 194 (inferred: draws a streak along the velocity).
+- `texture_slots` is given to 193: 2 to the power of it is how many pictures lie side by side in the texture. `motion/scale` goes to 194: seconds of flight that a streak is long.
+- **A simulation moves its particles only on the 30 ms tick**, while a session runs, and all of a set go through the same colours. In a replay it rests, and the game draws what was recorded (read).
+- It divides by `friction`, so that must not be `0` (read).
+
+### How a simulation keeps its settings
+
+Handle of the pool, looked up with `0x1c0910` in the table at `0x6219E8`, gives the record (`0x197fc0`, `0x1991f0`; read):
+
+| Offset | Content |
+| ------ | ------- |
+| `+0`, `+8` | places for particles; pointer to them, 76 bytes each |
+| `+16`, `+20`, `+24` | gravity, friction, life |
+| `+28`, `+32` | size at the start and at the end |
+| `+36`, then `+40`, `+80`, `+120` | number of colour keys; five pairs of time and value for red, green and blue |
+| `+160`, `+164` | number of alpha keys; five pairs of time and alpha |
+| `+204`, `+208`, `+212` | factors for red, green and blue. The game passes 1. A product above 1 spills into the next colour |
+| `+216` | table of the sources |
+
+So a script can tint, resize and thin out the game's own smoke in memory, together with `frequency` of the pool. All are read on each tick, so a change also shows on particles that are there already. The pools are loaded some time after `RaceEvent` (step 7 of the loader at `0x87260`) and freed in `0x962f0` after `RaceDeinit`.
+
+### Particles of a script's own
+
+With a drawer alone, without a simulation: 191, 193 for a picture, then 192 with an own list before call 66 of each frame. The list stays until the next 192.
+
+- Without a texture they are plain squares in their colour (observed).
+- 193 takes the game's textures, such as `effects\particles\smoke.tga`, and own files. A missing one gives `1`, and the drawer keeps the texture it had (observed).
+- 192, 193, 194 and 195 give `1` for a drawer that doesn't exist (observed). 192 doesn't check the count.
+- 194 makes a rectangle from the place back along the velocity, longer than its size by speed × scale. One that stands still, or flies straight at the camera, doesn't show. No call takes it back; bit 4 of the drawer's first `int` is the switch (read).
+- They are lit as a whole by the sun. `0x2a3da0(drawer)` switches that off, so they keep their colour in the dark; only the lamp glows use it, and no engine call leads there.
+- They are drawn in the order of the drawers and of the list, not by distance, and in every view.
 
 Simulation calls: 376 create a set, 377 free it, 378 add an emitter, 379 remove one, 380 place an emitter `(set, emitter, position, normal, radius)` or stop it (null position), 381 its rate and size, 382 its velocity and spread, 383 fetch the particles. The game does this for every kart in `0x75ba0`.
 
@@ -386,7 +415,7 @@ How to draw with strips, and the layout of a segment, is in [world-drawing.md](w
 | Id | Engine function | Arguments | What it does |
 | -- | --------------- | --------- | ------------ |
 | 191 | `0x2a2ce0` | `(out, max)` | Creates a particle drawer |
-| 192 | `0x2a3b20` | `(drawer, particles, count)` | Sets its particles, 36 bytes each as above. Does not check the count against the maximum |
+| 192 | `0x2a3b20` | `(drawer, particles, count)` | Copies its particles, 36 bytes each as [above](#particles). Does not check the count against the maximum |
 | 193 | `0x2a3b90` | `(drawer, texture, slots)` | Its texture |
 | 194 | `0x2a3d20` | `(drawer, scale)` | Motion streaks |
 | 195 | `0x2a3f70` | `(drawer)` | Frees it |
@@ -544,6 +573,23 @@ Not covered:
 - Marbles, deformation, the surface files, and a session without the dynamic surface.
 - The wet look: the test track showed no clear difference in the screenshots. On `essay` the wet road mirrors trees and boards (observed, see [live-conditions.md](live-conditions.md#weather-and-light)).
 - Sparks as particles; only the table of pairs was read in memory.
+
+### Particles and trails of scripts
+
+Checked 2026-12-23 on `krptest` at 1280 × 720, with pictures of the window. The frame rate without particles was 165, the limit of the screen.
+
+| Tried | Observed |
+| ----- | -------- |
+| Drawers with own lists: `smoke.tga`, a glowing texture as streaks, no texture, an own TGA with two pictures side by side | Smoke, streaks that keep their colour, plain squares in their colours, both pictures |
+| Bit 4 of a drawer's flags taken off, then 194 again | Squares, then streaks |
+| Drawers whose source is on the driving kart and on a box | They stay on them |
+| One more strip set with a white texture, segments behind the driving kart | A band in the segment's colour; 5 of the 10 places in use |
+| 64 drawers with 1,000 smoke particles each, 10 m from the camera | 0.05 m and 2 m: 166 frames per second. 20 m: 9 |
+| The same with at most 2,000 m² for each drawer: 1.4 m, 5 m, 20 m | 163 to 166 frames per second |
+| Exhaust smoke: frequency × 4, sizes and life × 2, tints (1, 0, 0) | Thick red smoke |
+| Tyre smoke with `min_slip` 0: frequency × 10, tints (0, 1, 0) | Green smoke |
+| Instant replay; its speed at 0 | Particles and trails are drawn; they rest while the time does |
+| A script crashed with 4 sources, after it had ended its trails | 6 drawers and 4 strip places in use, as before it |
 
 ## Unknowns
 
