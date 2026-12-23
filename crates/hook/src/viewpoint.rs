@@ -23,8 +23,6 @@ const SETS: usize = 0x60BF60;
 const SET_SIZE: usize = 0x574;
 const SET_COUNT: i32 = 50;
 const KART_CAMERA_SIZE: usize = 60;
-/// In a set: `1` in the pit lane, which has cameras of its own.
-const SURFACE: usize = 0x14;
 
 /// The player's own field of view and pitch of the cockpit.
 const COCKPIT_FIELD: usize = 0x66E040;
@@ -38,16 +36,16 @@ const BEHIND_BACK: f32 = 3.3;
 const BEHIND_UP: f32 = 1.1;
 
 pub fn check(viewpoint: &Viewpoint) -> Result<Viewpoint, Refusal> {
-    let check = |camera: &Camera| {
+    let check_camera = |camera: &Camera| {
         vehicle::check_range(camera.field_of_view, 1.0..=170.0)?;
         let pose = vehicle::check_pose(&camera.pose)?;
         Ok::<_, Refusal>(Camera { pose, ..*camera })
     };
     Ok(match viewpoint {
-        Viewpoint::World(camera) => Viewpoint::World(check(camera)?),
+        Viewpoint::World(camera) => Viewpoint::World(check_camera(camera)?),
         Viewpoint::OnKart { kart, camera } => Viewpoint::OnKart {
             kart: *kart,
-            camera: check(camera)?,
+            camera: check_camera(camera)?,
         },
         other => *other,
     })
@@ -140,7 +138,7 @@ fn cockpit(eyes: &Pose, field_of_view: f32, down: f32) -> Camera {
 }
 
 /// The handle of a kart's cameras, and where they are.
-fn set(kart: i32) -> Option<(i32, usize)> {
+fn camera_set(kart: i32) -> Option<(i32, usize)> {
     let handle = state::cameras(kart)?;
     (0..SET_COUNT)
         .contains(&handle)
@@ -149,7 +147,7 @@ fn set(kart: i32) -> Option<(i32, usize)> {
 
 pub fn camera_name(kart: i32, index: i32) -> Option<String> {
     let index = usize::try_from(index).ok()?;
-    let (_, set) = set(kart)?;
+    let (_, set) = camera_set(kart)?;
     // SAFETY: static data and what it leads to, as long as an event is open.
     unsafe {
         let groups = game::read::<i32>(GROUP_COUNT).max(0) as usize;
@@ -184,7 +182,7 @@ pub fn player_camera(index: i32) -> Option<Camera> {
 
 fn game_camera(kart: i32, index: i32) -> Option<Camera> {
     camera_name(kart, index)?;
-    let (handle, place) = set(kart)?;
+    let (handle, place) = camera_set(kart)?;
     let state = state::drawn(kart)?.decode()?;
     /// A matrix, the field of view and a velocity
     #[repr(C)]
@@ -202,7 +200,7 @@ fn game_camera(kart: i32, index: i32) -> Option<Camera> {
         // The game poses only the set of the kart that it shows, and reads it for the screens along
         // the track
         let before: [u8; SET_SIZE] = game::read(place);
-        pose_set(handle, game::read(place + SURFACE), &state);
+        pose_set(handle, &state);
         game::engine()(GAME_CAMERA, index, handle, &raw mut computed);
         game::write(place, before);
     }
@@ -214,9 +212,11 @@ fn game_camera(kart: i32, index: i32) -> Option<Camera> {
 
 /// # Safety
 /// The set must exist.
-unsafe fn pose_set(handle: i32, surface: c_int, kart: &KartState) {
+unsafe fn pose_set(handle: i32, kart: &KartState) {
     let there = matrix(&kart.pose);
     let none = std::ptr::null::<f32>();
+    // The pit lane has cameras of its own
+    let surface = c_int::from(state::is_in_pit_lane(kart.pose.position));
     let distance = state::track_position(kart.pose.position).map_or(0.0, |place| place.along);
     // SAFETY: the set is guaranteed by the caller, and the call takes these arguments.
     unsafe {

@@ -165,7 +165,7 @@ Viewports are drawn in the order of their handles, each over the ones before. So
 - What `0x2b48a0` draws itself, dirt and rain on the visor, then comes over it.
 - With HDR on (`0x9770DC`), the depth is in another framebuffer: draw after call 66 then, without depth. In VR (`0x975E4C`) call 66 draws the main viewport only (read).
 
-**Cost** (observed at 1280 × 720 on `essay`, one kart, no frame limit): 1.65 ms for a frame, and about 0.9 ms more for each further viewport: 600, 380, 288, 228 and 192 frames per second with none to four.
+**Cost** (observed at 1280 × 720 on `essay`, one kart, no frame limit): 1.65 ms for a frame, and about 0.9 ms more for each further viewport: 600, 380, 288, 228 and 192 frames per second with none to four. In a second session a further one took 0.7 ms on top of 1.4 ms, whether it was 100 × 60 units large or filled the screen of 1920 × 1080.
 
 The game itself has one viewport on track, in the pit and in the replay (observed). Mirrors and video screens are pictures of their own and not in this list. A script makes a second viewport with 162, 178, 163, 164, 176 and 177, see [effects-and-weather.md](effects-and-weather.md#viewports-and-visor-layers-162179).
 

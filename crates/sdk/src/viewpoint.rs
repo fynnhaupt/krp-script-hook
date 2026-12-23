@@ -69,7 +69,7 @@ impl Viewpoint {
 }
 
 /// How an [`Inset`] looks: a rectangle of the screen, in the units of [`Draw`](crate::Draw), and
-/// what it shows.
+/// what it shows. It ends at the edges of the screen.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picture {
@@ -82,8 +82,8 @@ pub struct Picture {
     /// Where it is seen from. As for every [`Camera`], a rectangle that is wider than 4:3 shows more
     /// at the sides.
     pub from: Viewpoint,
-    /// Left and right are swapped, as in a mirror. Only text that scripts draw into the world stays
-    /// readable.
+    /// Left and right are swapped, as in a mirror. Only the texts and pictures that
+    /// scripts draw into the world, and that always face the camera, stay readable.
     pub is_mirrored: bool,
 }
 
@@ -138,8 +138,8 @@ impl Context {
     /// and below its HUD and what scripts [draw](Self::draw). It stays in the pit, behind the menu:
     /// drop it at [`Event::Left`](crate::Event::Left) if it shouldn't.
     ///
-    /// **Each one makes every frame take about half as long again**, as the game draws the whole
-    /// world once more. All scripts together have four. They don't work with a VR headset.
+    /// **Each one makes every frame take about half as long again**, also a small one, as the game
+    /// draws the whole world once more. All scripts together have four. They don't work with a VR headset.
     pub fn create_inset(&mut self, picture: &Picture) -> Result<Inset> {
         let mut number = 0;
         // SAFETY: on the main thread, with a place for the answer; the picture lives until the call

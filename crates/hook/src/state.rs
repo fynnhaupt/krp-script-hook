@@ -377,8 +377,8 @@ pub fn player_number() -> Option<i32> {
 
 /// The number of the set of cameras on a kart.
 pub fn cameras(kart: i32) -> Option<i32> {
-    slot(kart)
-        .filter(|slot| has_models(*slot))
+    slots()
+        .find(|slot| number(*slot) == kart && has_models(*slot) && !has_left(*slot))
         // SAFETY: the slots are static data.
         .map(|slot| unsafe { game::read(slot + 0x8588) })
 }
@@ -388,8 +388,9 @@ pub fn drawn(kart: i32) -> Option<Block> {
     if kart < 0 {
         return karts::drawn(kart);
     }
-    slot(kart)
-        .filter(|slot| has_models(*slot) && !has_left(*slot))
+    // A driver who left can have had the same number
+    slots()
+        .find(|slot| number(*slot) == kart && has_models(*slot) && !has_left(*slot))
         .map(slot_block)
 }
 
@@ -671,6 +672,10 @@ fn world() -> Option<World> {
 
 pub fn centre_line() -> Vec<Segment> {
     world().map(World::centre_line).unwrap_or_default()
+}
+
+pub fn is_in_pit_lane(point: Vec3) -> bool {
+    world().is_some_and(|world| world.is_in_pit_lane(point))
 }
 
 pub fn ground(below: Vec3) -> Option<Ground> {

@@ -313,7 +313,7 @@ impl WorldObject {
     /// Sets how strongly a [solid box](Context::create_solid_box) holds back a kart that slides
     /// along it, in newtons at each place where they touch, up to 10,000.
     ///
-    /// A new box has 300, which is enough to turn a kart around and stop it. At 0 it slides along as
+    /// A new box has 300, which can turn a kart towards it and stop it. At 0 it slides along as
     /// on ice, so that suits a wall that leads karts.
     pub fn set_friction(&mut self, friction: f32) -> Result<()> {
         let Handle { api, script, .. } = self.0;
@@ -515,6 +515,8 @@ pub struct DriverPose {
     pub lean: f32,
     /// How far the driver is tucked in, from 0 to 1.
     pub tuck: f32,
+    /// There is no driver, and the kart is empty.
+    pub is_absent: bool,
 }
 
 impl From<Pose> for GhostPose {

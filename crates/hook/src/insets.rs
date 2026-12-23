@@ -120,8 +120,8 @@ fn area(picture: &Picture, screen_width: f32) -> [f32; 4] {
     ]
 }
 
-/// The picture with where it is seen from now, if it makes sense.
-fn check(picture: &Picture) -> Result<(Picture, Camera), Refusal> {
+/// The picture, if it makes sense.
+fn check(picture: &Picture) -> Result<Picture, Refusal> {
     const FAR_AWAY: f32 = 100_000.0;
     let from = viewpoint::check(&picture.from)?;
     for length in [picture.width, picture.height] {
@@ -133,12 +133,13 @@ fn check(picture: &Picture) -> Result<(Picture, Camera), Refusal> {
     if !state::is_open() {
         return Err("there is no world to show outside an event".into());
     }
-    let camera = viewpoint::find(&from).ok_or_else(|| viewpoint::missing(&from))?;
-    Ok((Picture { from, ..*picture }, camera))
+    Ok(Picture { from, ..*picture })
 }
 
 pub fn create(script: ScriptId, picture: &Picture) -> Result<u32, Refusal> {
-    let (picture, camera) = check(picture)?;
+    let picture = check(picture)?;
+    let from = &picture.from;
+    let camera = viewpoint::find(from).ok_or_else(|| viewpoint::missing(from))?;
     if is_on(IS_VR_ON) {
         return Err("a VR headset shows no second picture".into());
     }
@@ -168,10 +169,10 @@ pub fn set(script: ScriptId, number: u32, picture: &Picture) -> Result<(), Refus
     if !is_own {
         return Err("the second picture is gone".into());
     }
-    let (picture, camera) = check(picture)?;
+    let picture = check(picture)?;
     INSETS.with_borrow_mut(|insets| {
         if let Some(inset) = insets.get_mut(&number) {
-            (inset.picture, inset.camera) = (picture, camera);
+            inset.picture = picture;
         }
     });
     Ok(())
@@ -203,6 +204,10 @@ fn drop_shown(shown: Shown) {
     }
 }
 
+fn forget_shown(number: u32) -> Option<Shown> {
+    INSETS.with_borrow_mut(|insets| insets.get_mut(&number)?.shown.take())
+}
+
 /// Whether the game has its own viewport, which must be the engine's first.
 fn has_main() -> bool {
     // SAFETY: static data.
@@ -229,6 +234,14 @@ pub fn show() {
             .collect()
     });
     for (number, picture, camera, shown) in insets {
+        let [left, right, top, bottom] = area(&picture, screen_width).map(f64::from);
+        if left >= right || top >= bottom {
+            // Outside the screen
+            if let Some(shown) = forget_shown(number) {
+                drop_shown(shown);
+            }
+            continue;
+        }
         let Some(shown) = shown.or_else(make) else {
             continue;
         };
@@ -241,7 +254,6 @@ pub fn show() {
         if picture.is_mirrored {
             camera.pose.right = camera.pose.right * -1.0;
         }
-        let [left, right, top, bottom] = area(&picture, screen_width).map(f64::from);
         // SAFETY: the viewport exists, and the calls take these arguments.
         unsafe {
             let call = game::engine();
@@ -338,8 +350,26 @@ mod tests {
     #[test]
     fn a_rectangle_is_a_part_of_the_screen() {
         assert_eq!(area(&picture(960.0), 1920.0), [0.25, 0.75, 0.25, 0.75]);
-        // What lies outside is cut off
+        // It ends at the edge of the screen
         assert_eq!(area(&picture(9000.0), 1920.0), [0.25, 1.0, 0.25, 0.75]);
+    }
+
+    #[test]
+    fn a_script_frees_only_its_own() {
+        let inset = |script| Inset {
+            script,
+            picture: picture(100.0),
+            camera: Camera::default(),
+            shown: None,
+        };
+        let numbers = || INSETS.with_borrow(|insets| insets.keys().copied().collect::<Vec<_>>());
+        INSETS.with_borrow_mut(|insets| insets.extend([(7, inset(1)), (8, inset(2))]));
+        free(2, 7);
+        assert_eq!(numbers(), [7, 8]);
+        remove(1);
+        assert_eq!(numbers(), [8]);
+        close();
+        assert_eq!(numbers(), []);
     }
 
     #[test]

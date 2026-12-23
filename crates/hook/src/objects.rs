@@ -101,7 +101,7 @@ thread_local! {
     static LAST_NUMBER: Cell<u32> = const { Cell::new(0) };
     /// The space of all solid boxes, while there are any.
     static SPACE: Cell<usize> = const { Cell::new(0) };
-    /// How the solid boxes feel whose script has set it, by their geoms.
+    /// The surfaces of the solid boxes whose friction a script has set, by their geoms.
     static SURFACES: RefCell<BTreeMap<usize, Surface>> = const { RefCell::new(BTreeMap::new()) };
     /// The ray that all questions use.
     static RAY: Cell<usize> = const { Cell::new(0) };

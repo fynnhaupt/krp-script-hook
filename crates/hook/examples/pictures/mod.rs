@@ -105,7 +105,7 @@ pub fn answer(
             let object = world.objects.get_mut(number(0)? as usize)?;
             object.set_friction(number(1)?)
         }
-        // ghost x y z heading gesture progress look lean tuck
+        // ghost x y z heading gesture progress look lean tuck [absent]
         "driver" => {
             let ghost = world.ghosts.get_mut(number(0)? as usize)?;
             let there = Pose::upright(vector(1)?, number(4)?);
@@ -116,6 +116,7 @@ pub fn answer(
                     look: number(7)?,
                     lean: number(8)?,
                     tuck: number(9)?,
+                    is_absent: number(10).is_some(),
                 },
                 ..GhostPose::from(there)
             });

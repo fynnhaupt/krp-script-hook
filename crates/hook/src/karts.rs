@@ -832,6 +832,7 @@ impl PartsPose {
 
 /// Writes what the driver does into the state that his model is posed with.
 fn pose_driver(state: &mut Memory, driver: &DriverPose) {
+    const IS_ABSENT: usize = 0x12E0;
     const IS_TUCKED: usize = 0x1364;
     const TUCK: usize = 0x1368;
     const RIGHT_HAND: usize = 0x136C;
@@ -849,6 +850,7 @@ fn pose_driver(state: &mut Memory, driver: &DriverPose) {
             0.0
         }
     };
+    state.set(IS_ABSENT, i32::from(driver.is_absent));
     let tuck = part(driver.tuck, 0.0);
     state.set(IS_TUCKED, i32::from(tuck > 0.0));
     state.set(TUCK, tuck);
@@ -1051,7 +1053,10 @@ mod tests {
         let mut state = Memory::new(STATE_SIZE);
         let mut posed = |driver: DriverPose| {
             pose_driver(&mut state, &driver);
-            [0x1364, 0x1368, 0x136C, 0x1370, 0x138C, 0x1398, 0x13B4].map(|offset| {
+            [
+                0x12E0, 0x1364, 0x1368, 0x136C, 0x1370, 0x138C, 0x1398, 0x13B4,
+            ]
+            .map(|offset| {
                 // SAFETY: the offsets lie in the state.
                 unsafe { state.pointer().add(offset).cast::<u32>().read() }
             })
@@ -1063,8 +1068,9 @@ mod tests {
             look: -0.25,
             lean: 9.0,
             tuck: 0.75,
+            is_absent: true,
         };
-        let expected = [1, bits(0.75), 5, bits(0.5), 1, bits(0.25), bits(2.0)];
+        let expected = [1, 1, bits(0.75), 5, bits(0.5), 1, bits(0.25), bits(2.0)];
         assert_eq!(posed(cheering), expected);
         let nonsense = DriverPose {
             gesture: Gesture(99),
@@ -1072,8 +1078,9 @@ mod tests {
             look: f32::NAN,
             lean: f32::INFINITY,
             tuck: -1.0,
+            is_absent: false,
         };
-        assert_eq!(posed(nonsense), [0; 7]);
+        assert_eq!(posed(nonsense), [0; 8]);
     }
 
     #[test]

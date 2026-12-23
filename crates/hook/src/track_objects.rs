@@ -65,6 +65,7 @@ struct Parts {
     soft: usize,
 }
 
+#[derive(Clone)]
 struct Held {
     script: ScriptId,
     index: i32,
@@ -333,12 +334,16 @@ pub fn hold(script: ScriptId, index: i32, pose: Option<&Pose>) -> Result<(), Ref
             HELD.with_borrow_mut(|all| all.push(held));
         }
     }
-    HELD.with_borrow_mut(|held| {
-        if let Some(held) = held.iter_mut().find(|held| held.index == index) {
-            held.is_hidden = pose.is_none();
-            held.put(pose.as_ref());
-        }
+    // A copy, or the list would stay borrowed after a crash in the engine, and nothing would be put
+    // back
+    let held = HELD.with_borrow_mut(|held| {
+        let held = held.iter_mut().find(|held| held.index == index)?;
+        held.is_hidden = pose.is_none();
+        Some(held.clone())
     });
+    if let Some(held) = held {
+        held.put(pose.as_ref());
+    }
     Ok(())
 }
 
@@ -390,6 +395,31 @@ mod tests {
         let same = moved(&part, &home, &home);
         close(same.position, part.position);
         close(same.right, part.right);
+    }
+
+    #[test]
+    fn an_object_has_one_owner() {
+        HELD.with_borrow_mut(|held| {
+            held.push(Held {
+                script: 1,
+                index: 3,
+                parts: Parts {
+                    model: 0,
+                    space: 0,
+                    soft: 0,
+                },
+                home: Pose::default(),
+                geoms: vec![],
+                soft: None,
+                is_hidden: false,
+            });
+        });
+        let taken = hold(2, 3, Some(&Pose::default()));
+        assert!(matches!(taken, Err(Refusal::Taken(1))));
+        // Not by a script that doesn't have it
+        release(2, 3);
+        release_all(2);
+        assert_eq!(HELD.take().len(), 1);
     }
 
     #[test]
