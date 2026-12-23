@@ -574,6 +574,23 @@ Not covered:
 - The wet look: the test track showed no clear difference in the screenshots. On `essay` the wet road mirrors trees and boards (observed, see [live-conditions.md](live-conditions.md#weather-and-light)).
 - Sparks as particles; only the table of pairs was read in memory.
 
+### Particles and trails of scripts
+
+Checked 2026-12-23 on `krptest` at 1280 × 720, with pictures of the window. The frame rate without particles was 165, the limit of the screen.
+
+| Tried | Observed |
+| ----- | -------- |
+| Drawers with own lists: `smoke.tga`, a glowing texture as streaks, no texture, an own TGA with two pictures side by side | Smoke, streaks that keep their colour, plain squares in their colours, both pictures |
+| Bit 4 of a drawer's flags taken off, then 194 again | Squares, then streaks |
+| Drawers whose source is on the driving kart and on a box | They stay on them |
+| One more strip set with a white texture, segments behind the driving kart | A band in the segment's colour; 5 of the 10 places in use |
+| 64 drawers with 1,000 smoke particles each, 10 m from the camera | 0.05 m and 2 m: 166 frames per second. 20 m: 9 |
+| The same with at most 2,000 m² for each drawer: 1.4 m, 5 m, 20 m | 163 to 166 frames per second |
+| Exhaust smoke: frequency × 4, sizes and life × 2, tints (1, 0, 0) | Thick red smoke |
+| Tyre smoke with `min_slip` 0: frequency × 10, tints (0, 1, 0) | Green smoke |
+| Instant replay; its speed at 0 | Particles and trails are drawn; they rest while the time does |
+| A script crashed with 4 sources, after it had ended its trails | 6 drawers and 4 strip places in use, as before it |
+
 ## Unknowns
 
 - Why the ground of stock tracks takes no light from lamps, and whether a track file can change that.
