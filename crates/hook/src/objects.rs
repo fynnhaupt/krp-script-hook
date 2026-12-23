@@ -406,6 +406,14 @@ pub fn model(script: ScriptId, number: u32) -> Result<c_int, Refusal> {
     }
 }
 
+/// Where an object is, unless its kart doesn't show or it is gone.
+pub fn pose(script: ScriptId, number: u32) -> Option<Pose> {
+    let model = find_model(model(script, number).ok()?)?;
+    let is_lost = change(number, |object| object.is_lost)?;
+    // SAFETY: the model exists and has its place in it.
+    (!is_lost).then(|| mounts::pose(unsafe { read(model + mounts::MATRIX) }))
+}
+
 /// Changes what the hook knows of an object. The engine must not be called meanwhile: a crash there
 /// would leave the objects borrowed.
 pub fn change<R>(number: u32, change: impl FnOnce(&mut Object) -> R) -> Option<R> {
@@ -442,12 +450,7 @@ pub fn attach(
 ) -> Result<(), Refusal> {
     let handle = model(script, number)?;
     let pose = vehicle::check_pose(pose)?;
-    if !Mount::ALL.contains(&mount) {
-        return Err(Refusal::Failed(format!("there is no {mount:?}")));
-    }
-    if !mounts::is_there(kart) {
-        return Err(Refusal::Failed(format!("there is no kart {kart}")));
-    }
+    mounts::check(kart, mount)?;
     change(number, |object| {
         object.attachment = Some(Attachment { kart, mount, pose });
     });

@@ -10,21 +10,22 @@ use krp_script_hook_host::scripts::{
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
     Aid, BodyworkPart, BoundInput, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control,
-    Controller, ControllerInput, Driver, Event, EventRules, Flags, Focus, Font, ForceFeedback,
-    GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo, InstalledBodywork, InstalledHelmet,
-    InstalledKart, InstalledPaint, InstalledTrack, Kart, KartControls, KartInfo, KartLook,
-    KartPart, KartState, KartValue, Key, LampLight, Lap, Light, Mount, Mouse, ObjectShape,
-    PitLight, Playback, Player, Pose, RayHit, Replay, Segment, Session, SessionPlan, Settings,
-    SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, StartLights, Telemetry,
-    Text, TimeSpan, TorquePoint, TrackInfo, TrackPosition, Vec3, ViewValue, Weather, WorldShape,
-    WorldValue, server,
+    Controller, ControllerInput, Driver, EffectLook, Event, EventRules, Flags, Focus, Font,
+    ForceFeedback, GameEffect, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo,
+    InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack, Kart,
+    KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light,
+    Mount, Mouse, ObjectShape, ParticleFile, ParticleLook, PitLight, Playback, Player, Pose,
+    RayHit, Replay, Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem,
+    Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
+    TrackPosition, TrailLook, Vec3, ViewValue, Weather, WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    bindings, camera, chat, contacts, controllers, flags, force_feedback, forces, hidden, input,
-    installed, karts, lamps, log, looks, messages, models, objects, parts, pit, places, race,
-    replay, scene, screen, screenshot, settings, setup, sounds, state, time, view, watch, weather,
+    bindings, camera, chat, contacts, controllers, effects, flags, force_feedback, forces, hidden,
+    input, installed, karts, lamps, log, looks, messages, models, objects, particles, parts, pit,
+    places, race, replay, scene, screen, screenshot, settings, setup, sounds, state, time, trails,
+    view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -203,6 +204,19 @@ static API: Api = Api {
     release_controller_hotkey: api_release_controller_hotkey,
     add_force_feedback: api_add_force_feedback,
     force_feedback: api_force_feedback,
+    create_particles: api_create_particles,
+    set_particles: api_set_particles,
+    burst_particles: api_burst_particles,
+    place_particles: api_place_particles,
+    attach_particles: api_attach_particles,
+    attach_particles_to: api_attach_particles_to,
+    create_trail: api_create_trail,
+    set_trail: api_set_trail,
+    extend_trail: api_extend_trail,
+    attach_trail: api_attach_trail,
+    end_trail: api_end_trail,
+    hold_effect: api_hold_effect,
+    release_effect: api_release_effect,
 };
 
 static KIND: Kind = Kind {
@@ -233,6 +247,9 @@ fn forget(id: ScriptId) {
     karts::remove(id);
     objects::remove(id);
     lamps::remove(id);
+    particles::remove(id);
+    trails::remove(id);
+    effects::remove(id);
     sounds::remove(id);
     vehicle::remove(id);
     forces::remove(id);
@@ -1101,6 +1118,118 @@ unsafe extern "C" fn api_set_lamp(id: ScriptId, lamp: u32, light: *const LampLig
     ask((), || lamps::set(id, lamp, unsafe { &*light }));
 }
 
+unsafe extern "C" fn api_create_particles(
+    id: ScriptId,
+    file: *const ParticleFile,
+    look: *const ParticleLook,
+    pose: *const Pose,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a file with a valid text, a look, a pose and a place for the answer.
+    unsafe {
+        create(id, out, || {
+            let ParticleFile {
+                path,
+                frames,
+                glows,
+            } = *file;
+            let image = (&*path.read(), frames, glows);
+            particles::create(id, image, &folder(id), &*look, &*pose)
+        })
+    }
+}
+
+unsafe extern "C" fn api_set_particles(
+    id: ScriptId,
+    source: u32,
+    look: *const ParticleLook,
+) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || particles::set(id, source, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_burst_particles(id: ScriptId, source: u32, count: u32) {
+    ask((), || particles::burst(id, source, count));
+}
+
+unsafe extern "C" fn api_place_particles(id: ScriptId, source: u32, pose: *const Pose) {
+    // SAFETY: the script passes a pose.
+    ask((), || particles::place(id, source, unsafe { &*pose }));
+}
+
+unsafe extern "C" fn api_attach_particles(
+    id: ScriptId,
+    source: u32,
+    kart: i32,
+    mount: Mount,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        particles::attach(id, source, kart, mount, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_attach_particles_to(
+    id: ScriptId,
+    source: u32,
+    object: u32,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        particles::attach_to(id, source, object, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_create_trail(
+    id: ScriptId,
+    look: *const TrailLook,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a look and a place for the answer.
+    unsafe { create(id, out, || trails::create(id, &*look)) }
+}
+
+unsafe extern "C" fn api_set_trail(id: ScriptId, trail: u32, look: *const TrailLook) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || trails::set(id, trail, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_extend_trail(id: ScriptId, trail: u32, point: Vec3, up: Vec3) {
+    ask((), || trails::extend(id, trail, point, up));
+}
+
+unsafe extern "C" fn api_attach_trail(
+    id: ScriptId,
+    trail: u32,
+    kart: i32,
+    mount: Mount,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        trails::attach(id, trail, kart, mount, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_end_trail(id: ScriptId, trail: u32) {
+    ask((), || trails::end(id, trail));
+}
+
+unsafe extern "C" fn api_hold_effect(
+    id: ScriptId,
+    effect: GameEffect,
+    look: *const EffectLook,
+) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || effects::hold(id, effect, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_release_effect(id: ScriptId, effect: GameEffect) {
+    ask((), || effects::release(id, effect));
+}
+
 unsafe extern "C" fn api_update_image(
     id: ScriptId,
     image: u32,
@@ -1126,6 +1255,8 @@ unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
     ask((), || {
         objects::free(id, object);
         lamps::free(id, object);
+        particles::free(id, object);
+        trails::free(id, object);
         karts::free(id, object);
         sounds::free(id, object);
     });

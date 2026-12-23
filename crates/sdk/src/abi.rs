@@ -17,6 +17,7 @@ use crate::data::{
     Text, TrackInfo, TrackPosition, Vec3,
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
+use crate::effects::{EffectLook, GameEffect, ParticleFile, ParticleLook, TrailLook};
 use crate::event::{EventRules, Flags, PitLight, StartLights};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
 use crate::kart::{BodyworkPart, Contact, KartInfo, TorquePoint};
@@ -41,7 +42,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 17,
+    minor: 18,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -655,6 +656,41 @@ pub struct Api {
     pub add_force_feedback: unsafe extern "C" fn(ScriptId, force: f32) -> Status,
     /// The force on the player's wheel.
     pub force_feedback: Ask<ForceFeedback>,
+    /// Makes a source of particles and gives its number, which is never `0`. `free_object` frees it.
+    pub create_particles: unsafe extern "C" fn(
+        ScriptId,
+        *const ParticleFile,
+        *const ParticleLook,
+        *const Pose,
+        out: *mut u32,
+    ) -> Status,
+    /// Changes a source of particles.
+    pub set_particles: unsafe extern "C" fn(ScriptId, source: u32, *const ParticleLook) -> Status,
+    /// Makes some particles at once.
+    pub burst_particles: unsafe extern "C" fn(ScriptId, source: u32, count: u32),
+    /// Moves a source, and takes it off what it is on.
+    pub place_particles: unsafe extern "C" fn(ScriptId, source: u32, *const Pose),
+    /// Fixes a source to a kart.
+    pub attach_particles:
+        unsafe extern "C" fn(ScriptId, source: u32, kart: i32, Mount, *const Pose) -> Status,
+    /// Fixes a source to an object.
+    pub attach_particles_to:
+        unsafe extern "C" fn(ScriptId, source: u32, object: u32, *const Pose) -> Status,
+    /// Makes a trail and gives its number, which is never `0`. `free_object` frees it.
+    pub create_trail: unsafe extern "C" fn(ScriptId, *const TrailLook, out: *mut u32) -> Status,
+    /// Changes a trail.
+    pub set_trail: unsafe extern "C" fn(ScriptId, trail: u32, *const TrailLook) -> Status,
+    /// Adds a point to a trail, with the side that shows.
+    pub extend_trail: unsafe extern "C" fn(ScriptId, trail: u32, point: Vec3, up: Vec3),
+    /// Lets a kart draw a trail.
+    pub attach_trail:
+        unsafe extern "C" fn(ScriptId, trail: u32, kart: i32, Mount, *const Pose) -> Status,
+    /// Ends the piece of a trail, and takes it off its kart.
+    pub end_trail: unsafe extern "C" fn(ScriptId, trail: u32),
+    /// Changes how particles of the game look.
+    pub hold_effect: unsafe extern "C" fn(ScriptId, GameEffect, *const EffectLook) -> Status,
+    /// Gives them back.
+    pub release_effect: unsafe extern "C" fn(ScriptId, GameEffect),
 }
 
 impl std::fmt::Debug for Api {
