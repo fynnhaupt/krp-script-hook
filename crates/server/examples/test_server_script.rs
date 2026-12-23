@@ -13,7 +13,7 @@ use std::fs;
 
 use krp_script_hook_sdk::server::{
     Applicant, Argument, Command, CommandCall, Context, Event, EventPlan, EventWeather, Player,
-    PlayerId, Refusal, Rules, ScreenText, Script, StartKind, Tone,
+    PlayerId, Poll, Refusal, Rules, ScreenText, Script, StartKind, Tone,
 };
 use krp_script_hook_sdk::{
     Conditions, Error, HudPart, KartValue, Offence, Result, SessionKind, Vec3, Weather,
@@ -259,6 +259,26 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             Ok(())
         }
         "register" => context.register_command(&described(rest)),
+        "poll" => {
+            let mut parts = rest.split('|').map(str::trim);
+            let (seconds, question) = parts
+                .next()
+                .and_then(|start| start.split_once(' '))
+                .unwrap_or_default();
+            let poll = Poll::new(question, number(seconds) as u32);
+            context.start_poll(&parts.fold(poll, Poll::with))
+        }
+        "end-poll" => {
+            context.end_poll();
+            Ok(())
+        }
+        "cancel-poll" => {
+            context.cancel_poll();
+            Ok(())
+        }
+        "stop-game-poll" => context.stop_game_poll(),
+        "admin" => context.set_admin(PlayerId(number(rest)), true),
+        "no-admin" => context.set_admin(PlayerId(number(rest)), false),
         "mute" => context.mute(PlayerId(number(rest))),
         "unmute" => context.unmute(PlayerId(number(rest))),
         "kick" => context.kick(PlayerId(number(rest))),
@@ -362,6 +382,11 @@ impl Script for TestScript {
                 log.info(format!("{command}: {}", context.is_muted(player)));
                 continue;
             }
+            if let Some(player) = command.strip_prefix("is-admin ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {}", context.is_admin(player)));
+                continue;
+            }
             if let Some(player) = command.strip_prefix("hook ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {:?}", context.hook_version(player)));
@@ -385,6 +410,7 @@ impl Script for TestScript {
             match command {
                 "frames" => log.info(format!("{} frames, {:.1} s", self.frames, self.time)),
                 "name" => log.warning(context.name()),
+                "poll-state" => log.info(format!("{:?}", context.poll())),
                 "read" => read(context),
                 "track" => read_track(context),
                 "wetness" => log.info(format!("wetness {:?}", context.track_wetness())),

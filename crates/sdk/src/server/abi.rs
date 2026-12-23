@@ -11,6 +11,7 @@ use super::data::{
     Applicant, Driver, EventWeather, HookVersion, Kart, Player, PlayerId, Refusal, ServerInfo,
     Track,
 };
+use super::poll::PollState;
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
     Align, Checkpoint, Color, Font, Ground, HudPart, KartState, KartValue, Lap, Offence, Point,
@@ -24,7 +25,7 @@ pub use crate::abi::{
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 13,
+    minor: 14,
 };
 
 /// The name of the function that a server script exports; see [`Entry`].
@@ -123,6 +124,20 @@ pub struct Value {
     pub name: Str,
     /// What was written for it.
     pub text: Str,
+}
+
+/// A [`Poll`](super::Poll) of a script.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Poll {
+    /// What it asks.
+    pub question: Str,
+    /// How long players can vote.
+    pub seconds: u32,
+    /// The first answer.
+    pub answers: *const Str,
+    /// The number of answers.
+    pub answer_count: usize,
 }
 
 /// The data of [`Call::Applicant`].
@@ -331,6 +346,20 @@ pub struct Api {
     /// See [`Context::send_script_message_to`](super::Context::send_script_message_to).
     pub send_script_message_to:
         unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
+    /// See [`Context::start_poll`](super::Context::start_poll).
+    pub start_poll: unsafe extern "C" fn(ScriptId, *const Poll) -> Status,
+    /// See [`Context::poll`](super::Context::poll).
+    pub poll: Ask<PollState>,
+    /// See [`Context::end_poll`](super::Context::end_poll).
+    pub end_poll: unsafe extern "C" fn(ScriptId),
+    /// See [`Context::cancel_poll`](super::Context::cancel_poll).
+    pub cancel_poll: unsafe extern "C" fn(ScriptId),
+    /// See [`Context::stop_game_poll`](super::Context::stop_game_poll).
+    pub stop_game_poll: unsafe extern "C" fn(ScriptId) -> Status,
+    /// See [`Context::is_admin`](super::Context::is_admin).
+    pub is_admin: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
+    /// See [`Context::set_admin`](super::Context::set_admin).
+    pub set_admin: unsafe extern "C" fn(ScriptId, PlayerId, is_admin: bool) -> Status,
 }
 
 impl std::fmt::Debug for Api {

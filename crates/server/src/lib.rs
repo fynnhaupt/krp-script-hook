@@ -12,20 +12,24 @@
 //! How this was found: `docs/research/dedicated-server.md`.
 
 mod acts;
+mod admins;
 mod bans;
 pub mod button;
 mod chat;
 pub mod commands;
 mod event;
 mod events;
+mod game_polls;
 mod grid;
 pub mod host;
 pub mod joining;
 pub mod messages;
 mod mutes;
+mod orders;
 mod packets;
 mod penalties;
 mod players;
+pub mod polls;
 mod programme;
 mod server;
 mod sessions;
@@ -382,6 +386,8 @@ fn frame() {
     };
     messages::frame();
     host::frame(elapsed);
+    // After the votes that came until now
+    polls::frame();
 }
 
 /// Comes with the first turn of the main loop, when the server has its settings and its event.

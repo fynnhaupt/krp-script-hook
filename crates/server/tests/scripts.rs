@@ -6,10 +6,10 @@ use std::sync::OnceLock;
 
 use krp_script_hook_host::log;
 use krp_script_hook_sdk::server::{
-    Applicant, ChatMessage, Event, LeaveReason, Player, PlayerId, Refusal,
+    Applicant, ChatMessage, Event, LeaveReason, Order, Player, PlayerId, PollState, Refusal,
 };
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
-use krp_server_hook::{commands, host, joining, messages};
+use krp_server_hook::{commands, host, joining, messages, polls};
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
 /// don't meet there either; the log is shared, so they use their own script names.
@@ -221,6 +221,21 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         Event::SetupChanged { number: 7 },
         Event::OperatorLine("!hello".into()),
         Event::HookReady(player()),
+        Event::PollEnded(PollState::new(&[2, 1], 4, 0.0)),
+        Event::GamePollStarted {
+            player: player(),
+            order: Order::Kick(player()),
+        },
+        Event::GamePollEnded {
+            order: Order::StartSession(SessionKind::FINAL),
+            yes: 1,
+            no: 0,
+            is_approved: true,
+        },
+        Event::AdminOrder {
+            player: player(),
+            order: Order::RestartEvent,
+        },
     ];
     for event in events {
         host::event_later(event);
@@ -418,6 +433,64 @@ fn a_script_that_crashes_in_its_command_loses_the_name() {
     assert_eq!(commands_of("heir").len(), 1);
 }
 
+/// What a script has read of its poll: its state or its end.
+fn poll_states(script: &str) -> Vec<String> {
+    let mut lines = logged(script);
+    lines.retain(|line| line.contains("PollState"));
+    lines
+}
+
+#[test]
+fn a_poll_counts_votes_and_ends_only_for_its_script() {
+    let server = Server::new("polls");
+    for name in ["asker", "bystander"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("asker", "poll 30 Rain? | Yes | No");
+    server.command("bystander", "poll 30 Sun? | Yes | No");
+    assert!(
+        logged("bystander")
+            .pop()
+            .unwrap()
+            .ends_with(r#"Err(Taken { by: "asker" })"#)
+    );
+    server.command("asker", "poll 30 Sun? | Yes | No");
+    assert!(logged("asker").pop().unwrap().contains("a poll already"));
+    write("vote 2");
+    write("vote 3");
+    server.command("bystander", "poll-state");
+    assert_eq!(logged("bystander").pop().unwrap(), "None");
+    server.command("asker", "poll-state");
+    assert!(poll_states("asker").pop().unwrap().contains("[0, 1, 0,"));
+    server.command("asker", "end-poll");
+    polls::frame();
+    host::frame(0.5);
+    let end = poll_states("asker").pop().unwrap();
+    assert!(end.starts_with("PollEnded(PollState { votes: [0, 1, 0,"));
+    assert!(end.contains("seconds_left: 0.0"), "{end}");
+    assert!(poll_states("bystander").is_empty());
+}
+
+#[test]
+fn a_poll_that_is_cancelled_or_whose_script_crashes_has_no_result() {
+    let server = Server::new("polls-cancelled");
+    for name in ["careful", "careless"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("careful", "poll 30 Rain? | Yes | No");
+    server.command("careful", "cancel-poll");
+    server.command("careless", "poll 30 Sun? | Yes | No\npanic");
+    // Free again
+    server.command("careful", "poll 30 Rain? | Yes | No");
+    assert!(logged("careful").pop().unwrap().ends_with("Ok(())"));
+    server.command("careful", "cancel-poll");
+    polls::frame();
+    host::frame(0.5);
+    assert!(poll_states("careful").is_empty());
+}
+
 #[test]
 fn server_scripts_send_each_other_messages() {
     let server = Server::new("talk");
@@ -528,6 +601,10 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("mute 11", "no player with the number 11"),
         ("unmute 11", "no player with the number 11"),
         ("register help", "krp-server's own command"),
+        ("register vote", "krp-server's own command"),
+        ("stop-game-poll", "none of the game's own polls runs"),
+        ("admin 11", "no player with the number 11"),
+        ("no-admin 11", "no player with the number 11"),
         ("register two:words why", "is not 1 to 20 letters"),
         ("disqualify 7", "no server"),
         ("ban 11", "no player with the number 11"),
