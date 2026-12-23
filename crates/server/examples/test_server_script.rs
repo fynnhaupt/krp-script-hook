@@ -2,6 +2,9 @@
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
 //! in a file of that name. It logs every event and message; one with the name `do` is a command.
 
+#[path = "../../hook/examples/stream/mod.rs"]
+mod stream;
+
 use std::fs;
 
 use krp_script_hook_sdk::server::{
@@ -9,46 +12,14 @@ use krp_script_hook_sdk::server::{
 };
 use krp_script_hook_sdk::{Conditions, Error, Result, SessionKind, server_script};
 
+use stream::{Check, Stream};
+
 struct TestScript {
     frames: u32,
     time: f32,
-    stream: Option<Stream>,
-    /// How many messages of a player's stream have come
-    received: u32,
-}
-
-/// The name of the messages of a stream: as long as a name may be.
-fn stream_name() -> String {
-    format!("{:x<64}", "stream")
-}
-
-/// The largest data that a message can have, different for each number.
-fn stream_data(index: u32) -> Vec<u8> {
-    let rest = (4..800).map(|place| (index * 31 + place * 7) as u8);
-    index.to_le_bytes().into_iter().chain(rest).collect()
-}
-
-/// Many large messages, sent as fast as the hook allows.
-struct Stream {
-    player: PlayerId,
-    next: u32,
-    count: u32,
-    /// How often it had to wait
-    refusals: u32,
-}
-
-/// Checks what comes from the other side's stream. Returns the number of whole messages at its end.
-fn check_stream(received: &mut u32, data: &[u8]) -> Result<u32> {
-    if data.starts_with(&[0; 4]) {
-        *received = 0;
-    }
-    if data != stream_data(*received) {
-        return Err(Error::new(format!(
-            "message {received} of the stream is wrong"
-        )));
-    }
-    *received += 1;
-    Ok(*received)
+    /// Goes to this player
+    stream: Option<(PlayerId, Stream)>,
+    check: Check,
 }
 
 #[expect(unconditional_recursion, reason = "the test wants the overflow")]
@@ -146,29 +117,6 @@ fn take(context: &Context, file: &str) -> String {
     commands
 }
 
-impl TestScript {
-    fn send_stream(&mut self, context: &mut Context) {
-        let Some(stream) = &mut self.stream else {
-            return;
-        };
-        while stream.next < stream.count {
-            let data = stream_data(stream.next);
-            if let Err(error) = context.send_message_to(stream.player, &stream_name(), &data) {
-                stream.refusals += 1;
-                if stream.refusals == 1 {
-                    context.log().info(format!("stream waits: {error}"));
-                }
-                return;
-            }
-            stream.next += 1;
-        }
-        context
-            .log()
-            .info(format!("stream of {} sent", stream.count));
-        self.stream = None;
-    }
-}
-
 impl Script for TestScript {
     fn load(context: &mut Context) -> Result<Self> {
         match take(context, "load.txt").as_str() {
@@ -179,7 +127,7 @@ impl Script for TestScript {
             frames: 0,
             time: 0.0,
             stream: None,
-            received: 0,
+            check: Check::default(),
         })
     }
 
@@ -191,12 +139,7 @@ impl Script for TestScript {
             if let Some(arguments) = command.strip_prefix("stream ") {
                 let numbers: Vec<_> = arguments.split(' ').flat_map(str::parse).collect();
                 if let [player, count] = numbers[..] {
-                    self.stream = Some(Stream {
-                        player: PlayerId(player),
-                        next: 0,
-                        count: count as u32,
-                        refusals: 0,
-                    });
+                    self.stream = Some((PlayerId(player), Stream::new(count as u32)));
                 }
                 continue;
             }
@@ -215,17 +158,17 @@ impl Script for TestScript {
                 },
             }
         }
-        self.send_stream(context);
+        let log = context.log();
+        self.stream.take_if(|(player, stream)| {
+            stream.send(log, |name, data| {
+                context.send_message_to(*player, name, data)
+            })
+        });
     }
 
     fn message(&mut self, context: &mut Context, player: &Player, name: &str, data: &[u8]) {
         let log = context.log();
-        if name == stream_name() {
-            match check_stream(&mut self.received, data) {
-                Ok(count) if count % 100 == 0 => log.info(format!("{count} of a stream")),
-                Ok(_) => {}
-                Err(error) => log.error(error.to_string()),
-            }
+        if self.check.takes(log, name, data) {
             return;
         }
         let text = String::from_utf8_lossy(data);

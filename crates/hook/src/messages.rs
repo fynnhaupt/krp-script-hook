@@ -25,12 +25,13 @@ const SERVER: c_int = 0;
 
 /// What the two hooks know of each other's scripts, during one stay in a session.
 struct Link {
-    /// The scripts that the server knows to run here
+    /// The scripts that the server has been told of, and those that it can't be told of
     told: BTreeSet<String>,
     /// Those of them that run there too
     counterparts: BTreeSet<String>,
     sending: Limit,
-    receiving: Limit,
+    /// The game has refused to tell the server something, which is logged once
+    is_refused: bool,
 }
 
 impl Default for Link {
@@ -39,13 +40,14 @@ impl Default for Link {
             told: BTreeSet::new(),
             counterparts: BTreeSet::new(),
             sending: Limit::sending(),
-            receiving: Limit::receiving(),
+            is_refused: false,
         }
     }
 }
 
 impl Link {
-    /// What the server has to be told about the scripts that run now.
+    /// What the server has to be told about the scripts that run now. Comes again until it
+    /// [is told](Self::note_told).
     fn changes(&mut self, running: Vec<String>) -> Vec<Packet> {
         let running = BTreeSet::from_iter(running);
         let stopped = self.told.difference(&running).cloned();
@@ -55,15 +57,23 @@ impl Link {
             .chain(started.map(|script| Packet::Runs { script }))
             .collect();
         self.counterparts.retain(|script| running.contains(script));
-        self.told = running;
         changes
     }
 
-    /// Takes what the server has sent, and returns it if it is a message for a script.
-    fn receive(&mut self, now: Instant, number: i32, content: &[u8]) -> Option<Packet> {
-        if !self.receiving.take(now, content.len()) {
-            return None;
+    fn note_told(&mut self, change: Packet) {
+        match change {
+            Packet::Runs { script } => {
+                self.told.insert(script);
+            }
+            Packet::Stopped { script } => {
+                self.told.remove(&script);
+            }
+            Packet::Message { .. } => {}
         }
+    }
+
+    /// Takes what the server has sent, and returns it if it is a message for a script.
+    fn receive(&mut self, number: i32, content: &[u8]) -> Option<Packet> {
         let packet = Packet::decode(number, content)?;
         match &packet {
             // Only what runs here, so a changed server can't fill the memory
@@ -99,7 +109,7 @@ thread_local! {
 
 /// Takes what the server hook has sent. The scripts get it in the next frame.
 pub fn receive(number: i32, content: &[u8]) {
-    let packet = LINK.with_borrow_mut(|link| link.receive(Instant::now(), number, content));
+    let packet = LINK.with_borrow_mut(|link| link.receive(number, content));
     if let Some(Packet::Message { script, name, data }) = packet {
         tell_later(script, name, data);
     }
@@ -124,13 +134,19 @@ pub fn frame(are_running: bool) {
         return;
     }
     let changes = LINK.with_borrow_mut(|link| link.changes(scripts::running()));
-    for packet in changes {
-        match packet.to_server() {
-            Ok(data) => {
-                transmit(&data);
+    for change in changes {
+        match change.to_server() {
+            Ok(data) if !transmit(&data) => {
+                // The next frame tries it again
+                if !LINK.with_borrow_mut(|link| std::mem::replace(&mut link.is_refused, true)) {
+                    log::warning("the game didn't tell the server yet which scripts run here");
+                }
+                return;
             }
+            Ok(_) => {}
             Err(reason) => log::warning(format!("a script can't have messages: {reason}")),
         }
+        LINK.with_borrow_mut(|link| link.note_told(change));
     }
 }
 
@@ -194,25 +210,44 @@ mod tests {
         }
     }
 
+    /// Tells the server which scripts run now, and returns what it was told.
+    fn tell(link: &mut Link, running: &[&str]) -> Vec<Packet> {
+        let changes = link.changes(running.iter().map(|script| (*script).to_owned()).collect());
+        for change in &changes {
+            link.note_told(change.clone());
+        }
+        changes
+    }
+
     fn receive(link: &mut Link, packet: &Packet) -> Option<Packet> {
         let (number, content) = packet.encode().unwrap();
-        link.receive(Instant::now(), number, &content)
+        link.receive(number, &content)
     }
 
     #[test]
     fn the_server_is_told_of_every_change_once() {
         let mut link = Link::default();
-        let both = || vec!["horn".to_owned(), "radio".to_owned()];
-        assert_eq!(link.changes(both()), [runs("horn"), runs("radio")]);
-        assert!(link.changes(both()).is_empty());
-        assert_eq!(link.changes(vec!["radio".into()]), [stopped("horn")]);
+        let both = ["horn", "radio"];
+        assert_eq!(tell(&mut link, &both), [runs("horn"), runs("radio")]);
+        assert!(tell(&mut link, &both).is_empty());
+        assert_eq!(tell(&mut link, &["radio"]), [stopped("horn")]);
+        assert!(tell(&mut link, &["radio"]).is_empty());
+    }
+
+    #[test]
+    fn what_the_game_refuses_to_send_is_tried_again() {
+        let mut link = Link::default();
+        let running = || vec!["horn".to_owned(), "radio".to_owned()];
+        assert_eq!(link.changes(running()), [runs("horn"), runs("radio")]);
+        link.note_told(runs("horn"));
+        assert_eq!(link.changes(running()), [runs("radio")]);
     }
 
     #[test]
     fn a_script_can_send_while_its_counterpart_runs() {
         let mut link = Link::default();
         let now = Instant::now();
-        link.changes(vec!["radio".into()]);
+        tell(&mut link, &["radio"]);
         let nobody = Err("the server doesn't run radio".to_owned());
         assert_eq!(link.send(now, "radio", 10), nobody);
         receive(&mut link, &runs("radio"));
@@ -224,9 +259,9 @@ mod tests {
     #[test]
     fn a_script_that_has_crashed_has_no_counterpart_left() {
         let mut link = Link::default();
-        link.changes(vec!["radio".into()]);
+        tell(&mut link, &["radio"]);
         receive(&mut link, &runs("radio"));
-        link.changes(vec![]);
+        tell(&mut link, &[]);
         assert!(link.send(Instant::now(), "radio", 10).is_err());
         assert_eq!(receive(&mut link, &message("radio")), None);
     }
@@ -234,7 +269,7 @@ mod tests {
     #[test]
     fn only_what_runs_here_is_taken() {
         let mut link = Link::default();
-        link.changes(vec!["radio".into()]);
+        tell(&mut link, &["radio"]);
         for packet in [runs("horn"), message("horn")] {
             assert_eq!(receive(&mut link, &packet), None);
         }
@@ -244,16 +279,21 @@ mod tests {
     }
 
     #[test]
-    fn too_much_in_a_short_time_is_refused_in_both_directions() {
+    fn too_much_in_a_short_time_is_refused() {
         let mut link = Link::default();
         let now = Instant::now();
-        link.changes(vec!["radio".into()]);
+        tell(&mut link, &["radio"]);
         receive(&mut link, &runs("radio"));
         let sent = (0..100).take_while(|_| link.send(now, "radio", 900).is_ok());
         assert_eq!(sent.count(), 17);
         let error = link.send(now, "radio", 900).unwrap_err();
         assert!(error.contains("too much"), "{error}");
-        let taken = (0..1000).filter(|_| receive(&mut link, &message("radio")).is_some());
-        assert!((150..160).contains(&taken.count()));
+    }
+
+    #[test]
+    fn everything_from_the_server_is_taken() {
+        let mut link = Link::default();
+        tell(&mut link, &["radio"]);
+        assert!((0..5000).all(|_| receive(&mut link, &message("radio")).is_some()));
     }
 }

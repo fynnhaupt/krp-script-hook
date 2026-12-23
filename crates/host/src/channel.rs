@@ -261,7 +261,7 @@ mod tests {
     }
 
     #[test]
-    fn a_permission_has_its_place_in_the_message() {
+    fn a_permission_has_its_place_in_the_packet() {
         assert_eq!(Permission::Allowed.encode(), [1, 0, 0, 0, 1, 0, 0, 0]);
         assert_eq!(Permission::Forbidden.encode(), [1, 0, 0, 0, 0, 0, 0, 0]);
     }
@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_that_is_cut_short_says_nothing() {
+    fn a_permission_that_is_cut_short_says_nothing() {
         assert_eq!(Permission::decode(&[]), None);
         assert_eq!(Permission::decode(&[1, 0, 0, 0, 1, 0, 0]), None);
     }

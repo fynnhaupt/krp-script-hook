@@ -92,7 +92,7 @@ context.send_message_to(player.id, "show", b"Welcome!")?;
 fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) { /* ... */ }
 ```
 
-A message has a name of up to 64 bytes and up to 800 bytes of data. It arrives once and in order, or sending it gives an error. What a player's game sends can be forged, so a server script has to check it.
+A message has a name of up to 64 bytes and up to 800 bytes of data. Messages arrive once each and in order while the player stays connected, and what can't be sent gives an error. What a player's game sends can be forged, so a server script has to check it.
 
 Examples:
 

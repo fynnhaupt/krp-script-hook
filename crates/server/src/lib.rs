@@ -15,7 +15,7 @@ mod chat;
 mod event;
 mod events;
 pub mod host;
-mod messages;
+pub mod messages;
 mod packets;
 mod players;
 mod sessions;

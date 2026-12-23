@@ -41,6 +41,43 @@ impl Default for Guest {
     }
 }
 
+/// Whom a message is for. Each stands for himself, or one player could keep a message from all others.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Receivers {
+    ready: Vec<PlayerId>,
+    /// The scripts have sent too much to them
+    full: Vec<PlayerId>,
+}
+
+impl Receivers {
+    /// Sends to those who are ready, and fails if somebody doesn't get it.
+    fn send(self, mut send: impl FnMut(PlayerId) -> bool) -> Result<(), String> {
+        let mut refused = self.ready;
+        refused.retain(|player| !send(*player));
+        let reasons: Vec<_> = [
+            (
+                self.full,
+                "the scripts have sent too much to them, try again later",
+            ),
+            (refused, "the game didn't send it"),
+        ]
+        .into_iter()
+        .filter(|(players, _)| !players.is_empty())
+        .map(|(players, reason)| {
+            let numbers: Vec<_> = players.iter().map(|player| player.0.to_string()).collect();
+            format!(
+                "it didn't go to the players with these numbers: {} ({reason})",
+                numbers.join(", ")
+            )
+        })
+        .collect();
+        if reasons.is_empty() {
+            return Ok(());
+        }
+        Err(reasons.join("; "))
+    }
+}
+
 /// Those who have joined.
 #[derive(Default)]
 struct Guests(BTreeMap<PlayerId, Guest>);
@@ -80,22 +117,26 @@ impl Guests {
     }
 
     /// Who gets a packet of this size from a script: one player, or all who run the counterpart.
-    /// Counts it for each of them, or for nobody if one can't get it.
+    /// Counts it for each of them.
     fn send(
         &mut self,
         now: Instant,
         to: Option<PlayerId>,
         script: &str,
         size: usize,
-    ) -> Result<Vec<PlayerId>, String> {
-        let mut receivers: Vec<_> = self
-            .0
-            .iter_mut()
-            .filter(|(id, guest)| {
-                to.is_none_or(|player| player == **id) && guest.runs.contains(script)
-            })
-            .collect();
-        if receivers.is_empty() {
+    ) -> Result<Receivers, String> {
+        let mut receivers = Receivers::default();
+        for (id, guest) in &mut self.0 {
+            if to.is_some_and(|player| player != *id) || !guest.runs.contains(script) {
+                continue;
+            }
+            if guest.sending.take(now, size) {
+                receivers.ready.push(*id);
+            } else {
+                receivers.full.push(*id);
+            }
+        }
+        if receivers == Receivers::default() {
             return Err(match to {
                 Some(player) => {
                     format!(
@@ -106,19 +147,7 @@ impl Guests {
                 None => format!("no player runs {script}"),
             });
         }
-        if let Some((id, _)) = receivers
-            .iter()
-            .find(|(_, guest)| !guest.sending.has_room(now, size))
-        {
-            return Err(format!(
-                "the scripts have sent too much to the player with the number {}: try again later",
-                id.0
-            ));
-        }
-        for (_, guest) in &mut receivers {
-            guest.sending.take(now, size);
-        }
-        Ok(receivers.into_iter().map(|(id, _)| *id).collect())
+        Ok(receivers)
     }
 
     /// Takes out the scripts that don't run here any more, and returns who runs them.
@@ -171,12 +200,10 @@ pub fn receive(client: c_int) -> bool {
 fn handle(player: Player, packet: Packet) {
     match packet {
         Packet::Runs { script } => {
-            transmit(
-                player.id,
-                &Packet::Runs {
-                    script: script.clone(),
-                },
-            );
+            let answer = Packet::Runs {
+                script: script.clone(),
+            };
+            transmit(player.id, &answer);
             tell(script, Event::CounterpartStarted(player));
         }
         Packet::Stopped { script } => tell(script, Event::CounterpartStopped(player)),
@@ -200,11 +227,16 @@ fn tell(script: String, event: Event) {
     scripts::tell_later(script, move |id| scripts::call(id, Call::Event, &event));
 }
 
-/// Sends a packet to a player's hook. Returns whether the game took it.
-fn transmit(player: PlayerId, packet: &Packet) -> bool {
-    match packet.encode() {
-        Ok((number, content)) => crate::send_data(player.0, number, &content),
-        Err(_) => false,
+/// Tells a player's hook whether a script runs here.
+fn transmit(player: PlayerId, packet: &Packet) {
+    let is_sent = packet
+        .encode()
+        .is_ok_and(|(number, content)| crate::send_data(player.0, number, &content));
+    if !is_sent {
+        log::error(format!(
+            "the player with the number {} can't be told which scripts run here",
+            player.0
+        ));
     }
 }
 
@@ -249,13 +281,7 @@ pub fn send(id: ScriptId, to: Option<PlayerId>, name: String, data: Vec<u8>) -> 
             size_of_val(&number) + content.len(),
         )
     })?;
-    let mut are_sent = true;
-    for player in receivers {
-        are_sent &= crate::send_data(player.0, number, &content);
-    }
-    are_sent
-        .then_some(())
-        .ok_or_else(|| "the game didn't send this".into())
+    receivers.send(|player| crate::send_data(player.0, number, &content))
 }
 
 #[cfg(test)]
@@ -278,6 +304,13 @@ mod tests {
             script: script.into(),
             name: "text".into(),
             data: data.into(),
+        }
+    }
+
+    fn ready(players: &[PlayerId]) -> Receivers {
+        Receivers {
+            ready: players.to_vec(),
+            full: vec![],
         }
     }
 
@@ -336,8 +369,8 @@ mod tests {
         };
         assert!(send(start, runs("radio")));
         let large = || message("radio", &[0; 800]);
-        let taken = (0..1000).filter(|_| send(start, large())).count();
-        assert!((150..160).contains(&taken), "{taken}");
+        let taken = (0..9999).filter(|_| send(start, large())).count();
+        assert!((2100..2200).contains(&taken), "{taken}");
         assert!(send(start + Duration::from_secs(1), large()));
     }
 
@@ -351,8 +384,8 @@ mod tests {
             receive(&mut guests, player, &runs("radio"));
         }
         receive(&mut guests, PlayerId(13), &runs("horn"));
-        assert_eq!(guests.send(now, None, "radio", 10), Ok(vec![MAX, ZOE]));
-        assert_eq!(guests.send(now, Some(ZOE), "radio", 10), Ok(vec![ZOE]));
+        assert_eq!(guests.send(now, None, "radio", 10), Ok(ready(&[MAX, ZOE])));
+        assert_eq!(guests.send(now, Some(ZOE), "radio", 10), Ok(ready(&[ZOE])));
         let error = guests.send(now, Some(PlayerId(13)), "radio", 10);
         assert_eq!(
             error.unwrap_err(),
@@ -361,18 +394,44 @@ mod tests {
     }
 
     #[test]
-    fn a_message_that_one_player_can_not_get_goes_to_nobody() {
+    fn a_player_who_can_not_get_a_message_does_not_keep_it_from_the_others() {
         let mut guests = Guests::default();
         let now = Instant::now();
         for player in [MAX, ZOE] {
             receive(&mut guests, player, &runs("radio"));
         }
-        while guests.send(now, Some(ZOE), "radio", 900).is_ok() {}
-        let error = guests.send(now, None, "radio", 900).unwrap_err();
-        assert!(error.contains("too much to the player with the number 12"));
-        // It didn't count for the other one either
-        let sent = (0..100).take_while(|_| guests.send(now, Some(MAX), "radio", 900).is_ok());
-        assert_eq!(sent.count(), 17);
+        while guests.send(now, Some(ZOE), "radio", 900) == Ok(ready(&[ZOE])) {}
+        let receivers = guests.send(now, None, "radio", 900).unwrap();
+        assert_eq!(
+            (&receivers.ready, &receivers.full),
+            (&vec![MAX], &vec![ZOE])
+        );
+        let mut sent = vec![];
+        let result = receivers.send(|player| {
+            sent.push(player);
+            true
+        });
+        assert_eq!(sent, [MAX]);
+        assert_eq!(
+            result.unwrap_err(),
+            "it didn't go to the players with these numbers: 12 (the scripts have sent too much to \
+             them, try again later)"
+        );
+    }
+
+    #[test]
+    fn whom_the_game_refuses_is_named_and_the_others_get_the_message() {
+        let mut asked = vec![];
+        let result = ready(&[MAX, ZOE, PlayerId(13)]).send(|player| {
+            asked.push(player);
+            player == ZOE
+        });
+        assert_eq!(asked, [MAX, ZOE, PlayerId(13)]);
+        assert_eq!(
+            result.unwrap_err(),
+            "it didn't go to the players with these numbers: 11, 13 (the game didn't send it)"
+        );
+        assert_eq!(ready(&[MAX]).send(|_| true), Ok(()));
     }
 
     #[test]

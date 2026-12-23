@@ -184,11 +184,6 @@ pub fn hotkey(script: ScriptId, hotkey: Hotkey) {
     scripts::call(script, Call::Hotkey, &hotkey);
 }
 
-/// Tells a script in the next frame of a message from the server.
-pub fn message_later(script: &str, name: &str, data: &[u8]) {
-    messages::tell_later(script.to_owned(), name.to_owned(), data.to_vec());
-}
-
 pub fn telemetry(telemetry: &Telemetry) {
     if !scripts::is_calling() {
         scripts::call_all(Call::Telemetry, telemetry);

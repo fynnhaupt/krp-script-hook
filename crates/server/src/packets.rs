@@ -1,7 +1,10 @@
-//! Keeps data from clients out that the server can't take. The game trusts the sizes that a packet
-//! gives, first when it takes a packet apart into messages, then when it copies the data of one into
-//! two places of a fixed size: any changed client could crash the server.
+//! Keeps data from clients out that is too large for the server. The game trusts the sizes that a
+//! packet gives, first when it takes a packet apart into client messages, then when it copies the
+//! data of one into two places of a fixed size: any changed client could crash the server.
 //! See `docs/research/network.md`, "Data of a script".
+//!
+//! A client message is one of the game's own network messages, not a message of a script. Only the
+//! one that carries data is checked: others also have sizes and indexes that the game trusts.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -14,8 +17,8 @@ use krp_script_hook_host::{game, log, protect};
 /// The most that the handler of the game event for data takes.
 pub const MOST_DATA: usize = 1000;
 
-/// Takes a packet of a client apart, if it holds messages that must arrive, and keeps them until it
-/// is their turn. It has the state of the delivery and the packet.
+/// Takes a packet of a client apart, if it holds client messages that must arrive, and keeps them
+/// until it is their turn. It has the state of the delivery and the packet.
 const RECEIVER: usize = 0x2FA940;
 const RECEIVER_START: [u8; 14] = [
     0x40, 0x53, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xF9, 0x48, 0x8B, 0xCA,
@@ -25,12 +28,12 @@ const DELIVERY: usize = 0x10F0;
 /// The state of the delivery that belongs to no client, but to the connection to the master server
 const MASTER_DELIVERY: usize = 0x9A2168;
 
-/// The packet with messages: its number, then for each message the size and the bytes, then -1
-const MESSAGES: i32 = 0x3001;
-/// The room that the game has for a message
-const MOST_MESSAGE: usize = 1400;
+/// The packet with client messages: its number, then for each the size and the bytes, then -1
+const DELIVERED: i32 = 0x3001;
+/// The room that the game has for a client message
+const MOST_CLIENT_MESSAGE: usize = 1400;
 
-/// Handles a message of a client.
+/// Handles a client message.
 const HANDLER: usize = 0x30A200;
 const HANDLER_START: [u8; 14] = [
     0x40, 0x56, 0x41, 0x54, 0xB8, 0x68, 0x16, 0x00, 0x00, 0xE8, 0x82, 0x74, 0x07, 0x00,
@@ -38,7 +41,7 @@ const HANDLER_START: [u8; 14] = [
 /// The function that the start calls, which makes room on the stack
 const PROBE_STACK: usize = 0x381690;
 
-/// The message with data for the server or for another client: the target, the kind, the size, and
+/// The client message with data for the server or for another client: the target, the kind, the size, and
 /// then the data
 const DATA: i32 = 0x1F;
 const HEAD: usize = 16;
@@ -103,7 +106,7 @@ pub unsafe fn hook() -> Result<(), String> {
             game::base() + HANDLER,
             &HANDLER_START,
             &moved,
-            on_message as *const () as usize,
+            on_client_message as *const () as usize,
         )
     }?;
     HANDLER_BEFORE.store(before, Relaxed);
@@ -135,10 +138,10 @@ unsafe extern "C" fn on_receive(delivery: *mut u8, reader: *mut Reader) -> i64 {
     }
 }
 
-unsafe extern "C" fn on_message(client: *mut c_int, reader: *mut Reader) -> i64 {
+unsafe extern "C" fn on_client_message(client: *mut c_int, reader: *mut Reader) -> i64 {
     let mut is_refused = false;
-    protect("a message of a client", || {
-        // SAFETY: the game passes a client, and a reader with a whole message.
+    protect("a client message", || {
+        // SAFETY: the game passes a client, and a reader with a whole client message.
         unsafe {
             let position = (*reader).position.max(0) as usize;
             let message = (*reader).all().get(position..).unwrap_or_default();
@@ -158,11 +161,11 @@ unsafe extern "C" fn on_message(client: *mut c_int, reader: *mut Reader) -> i64 
     }
 }
 
-/// Whether the messages in this packet are whole, so that the game can take it apart. True for a
-/// packet of another type. The game's own client sends one that isn't if a message is too large for
-/// a packet.
+/// Whether the client messages in this packet are whole, so that the game can take it apart. True for a
+/// packet of another type. The game's own client sends one that isn't if a client message is too
+/// large for a packet.
 fn fits_together(packet: &[u8]) -> bool {
-    if packet.len() < 4 || int(packet, 0) != MESSAGES {
+    if packet.len() < 4 || int(packet, 0) != DELIVERED {
         return true;
     }
     let mut rest = packet.get(8..).unwrap_or_default();
@@ -171,7 +174,7 @@ fn fits_together(packet: &[u8]) -> bool {
         let Ok(size) = usize::try_from(int(rest, 0)) else {
             return false;
         };
-        if size > MOST_MESSAGE || size > rest.len() - 4 {
+        if size > MOST_CLIENT_MESSAGE || size > rest.len() - 4 {
             return false;
         }
         rest = &rest[4 + size..];
@@ -180,7 +183,7 @@ fn fits_together(packet: &[u8]) -> bool {
     count > 0
 }
 
-/// Whether the game can handle this message: other ones than data, and data that is there and not
+/// Whether the game can take this client message: other ones than data, and data that is there and not
 /// too large. The game itself sends at most 840 bytes, and never none.
 fn can_take(message: &[u8]) -> bool {
     if message.len() < 4 || int(message, 0) != DATA {
@@ -245,7 +248,7 @@ mod tests {
     }
 
     fn packet(messages: &[(i32, usize)], end: &[u8]) -> Vec<u8> {
-        let mut packet = [MESSAGES, 7].map(i32::to_le_bytes).concat();
+        let mut packet = [DELIVERED, 7].map(i32::to_le_bytes).concat();
         for (size, bytes) in messages {
             packet.extend(size.to_le_bytes());
             packet.extend(vec![5; *bytes]);
@@ -274,7 +277,7 @@ mod tests {
         assert!(!fits_together(&packet(&[(1401, 1401)], &end)));
         assert!(!fits_together(&packet(&[], &end)));
         assert!(!fits_together(&packet(&[], &[])));
-        assert!(!fits_together(&MESSAGES.to_le_bytes()));
+        assert!(!fits_together(&DELIVERED.to_le_bytes()));
     }
 
     #[test]

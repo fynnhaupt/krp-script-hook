@@ -90,14 +90,18 @@
 //!
 //! - Messages arrive complete, once each, and in the order they were sent, also on a bad
 //!   connection. They wait for the next frame on the other side.
+//! - Only what is still on its way when the player leaves, loses the connection or loads again for a
+//!   [restart of the event](Context::restart_event) is lost, without an error for the sender. If
+//!   something must not get lost, let the counterpart answer it.
 //! - A name has at most 64 bytes and the data 800. Turning values into bytes is up to the scripts.
 //!   The name of the scripts themselves may have at most 100 bytes.
 //! - All scripts together can send 16 KiB at once to each player, and then 16 KiB per second,
 //!   because the connection is shared with laps and session states. A message counts with its data,
 //!   both names and about 40 bytes more. A player's scripts have the same to the server.
-//! - What can't be sent gives an error, and nothing of it is sent.
+//! - What can't be sent gives an error. A message to all goes to everybody who can get it, and gives an
+//!   error if somebody can't.
 //! - Don't trust what comes from a player: the player's hook or script can be a changed one. Only
-//!   whom it is from is certain.
+//!   whom it is from is certain. So check it, and don't log or answer all of it.
 //! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
 //!
 //! What the crate says about [the C runtime](crate), [threads](crate#threads) and
@@ -263,8 +267,10 @@ impl Context {
     ///
     /// # Errors
     ///
-    /// Then nobody gets it: if nobody runs the counterpart, if the name or the data is too long, or
-    /// if the scripts have sent too much to one of them in a short time.
+    /// If nobody runs the counterpart, or if the name or the data is too long. Also if one of the
+    /// players can't get it, mostly because the scripts have sent too much to this player in a short
+    /// time: the error names those, and all others get the message. So don't send it to all again. If
+    /// you have to know who gets it, use [`send_message_to`](Self::send_message_to) for each.
     pub fn send_message(&mut self, name: &str, data: &[u8]) -> Result<()> {
         // SAFETY: on the main thread, and name and data live until the call returns.
         self.check(unsafe {
@@ -277,7 +283,7 @@ impl Context {
     /// # Errors
     ///
     /// If the player isn't there or doesn't run the counterpart, if the name or the data is too long,
-    /// or if the scripts have sent too much to this player in a short time.
+    /// or if the scripts have sent too much to this player in a short time. Nothing is sent then.
     pub fn send_message_to(&mut self, player: PlayerId, name: &str, data: &[u8]) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe {

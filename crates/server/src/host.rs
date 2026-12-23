@@ -57,11 +57,6 @@ pub fn init(scripts_folder: &Path) {
     scripts::init(scripts_folder, &KIND);
 }
 
-/// Tells a script in the next frame of a message from its counterpart in a player's game.
-pub fn message_later(script: &str, player: Player, name: &str, data: &[u8]) {
-    messages::tell_later(script.to_owned(), player, name.to_owned(), data.to_vec());
-}
-
 unsafe extern "C" fn api_players(_id: ScriptId, out: *mut Player, room: usize) -> usize {
     // SAFETY: the script passes a list with this much room.
     unsafe { give_list(out, room, players::all) }

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use krp_script_hook::{events, host, log};
+use krp_script_hook::{events, host, log, messages};
 use krp_script_hook_sdk::{Event, EventKind, Telemetry};
 
 /// A scripts folder of its own for each test. The host's state is per thread, so tests don't meet
@@ -74,6 +74,11 @@ fn logged(source: &str) -> Vec<String> {
 
 fn hook_logged(text: &str) -> bool {
     logged(log::HOOK).iter().any(|line| line.contains(text))
+}
+
+/// The server sends a message to a script.
+fn message_later(script: &str, name: &str, data: &[u8]) {
+    messages::tell_later(script.to_owned(), name.to_owned(), data.to_vec());
 }
 
 #[test]
@@ -225,11 +230,11 @@ fn a_message_reaches_only_its_script_in_the_next_frame() {
     game.install("radio", &built("test_script"));
     game.install("horn", &built("test_script"));
     host::start_all();
-    host::message_later("radio", "show", b"one");
-    host::message_later("nobody", "show", b"lost");
+    message_later("radio", "show", b"one");
+    message_later("nobody", "show", b"lost");
     // It answers while it gets the message
-    host::message_later("radio", "do", b"send seen it");
-    host::message_later("radio", "show", "zwei \u{fc}".as_bytes());
+    message_later("radio", "do", b"send seen it");
+    message_later("radio", "show", "zwei \u{fc}".as_bytes());
     assert!(logged("radio").is_empty());
     host::frame(0.01);
     assert_eq!(
@@ -251,11 +256,11 @@ fn a_crash_in_a_message_switches_off_only_that_script() {
         game.install(name, &built("test_script"));
     }
     host::start_all();
-    host::message_later("message-panic", "do", b"panic");
-    host::message_later("message-fault", "do", b"fault");
+    message_later("message-panic", "do", b"panic");
+    message_later("message-fault", "do", b"fault");
     // Comes too late
-    host::message_later("message-fault", "show", b"more");
-    host::message_later("message-calm", "show", b"fine");
+    message_later("message-fault", "show", b"more");
+    message_later("message-calm", "show", b"fine");
     host::frame(0.01);
     assert_eq!(host::running(), ["message-calm"]);
     assert_eq!(logged("message-calm"), ["show: fine"]);

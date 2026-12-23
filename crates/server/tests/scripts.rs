@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use krp_script_hook_host::log;
 use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
-use krp_server_hook::host;
+use krp_server_hook::{host, messages};
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
 /// don't meet there either; the log is shared, so they use their own script names.
@@ -76,6 +76,11 @@ fn logged(source: &str) -> Vec<String> {
 
 fn hook_logged(text: &str) -> bool {
     logged(log::HOOK).iter().any(|line| line.contains(text))
+}
+
+/// A player's script sends a message to a script.
+fn message_later(script: &str, name: &str, data: &[u8]) {
+    messages::tell_later(script.to_owned(), player(), name.to_owned(), data.to_vec());
 }
 
 #[test]
@@ -244,10 +249,10 @@ fn a_message_reaches_only_its_script_in_the_next_frame() {
     server.install("radio", "test_server_script");
     server.install("horn", "test_server_script");
     host::start_all();
-    host::message_later("radio", player(), "seen", b"one");
+    message_later("radio", "seen", b"one");
     // It answers while it gets the message
-    host::message_later("radio", player(), "do", b"send 11 show it");
-    host::message_later("radio", player(), "seen", b"two");
+    message_later("radio", "do", b"send 11 show it");
+    message_later("radio", "seen", b"two");
     assert!(logged("radio").is_empty());
     host::frame(0.5);
     assert_eq!(
@@ -268,9 +273,9 @@ fn a_crash_in_a_message_switches_off_only_that_script() {
         server.install(name, "test_server_script");
     }
     host::start_all();
-    host::message_later("message-panic", player(), "do", b"panic");
-    host::message_later("message-fault", player(), "do", b"fault");
-    host::message_later("message-calm", player(), "seen", b"fine");
+    message_later("message-panic", "do", b"panic");
+    message_later("message-fault", "do", b"fault");
+    message_later("message-calm", "seen", b"fine");
     host::frame(0.5);
     assert_eq!(host::running(), ["message-calm"]);
     assert_eq!(logged("message-calm"), ["seen from Zo\u{eb}: fine"]);

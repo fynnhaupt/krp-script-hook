@@ -8,7 +8,7 @@ pub mod host;
 mod input;
 mod karts;
 mod looks;
-mod messages;
+pub mod messages;
 mod objects;
 mod overlay;
 mod paint;
@@ -17,6 +17,7 @@ mod race;
 mod replay;
 mod scene;
 mod screen;
+mod session_message;
 mod setup;
 mod sounds;
 mod state;
@@ -38,7 +39,6 @@ use windows_sys::Win32::Graphics::Gdi::{HDC, WindowFromDC};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use game::EngineCall;
-use krp_script_hook_host::channel::{self, Permission};
 use krp_script_hook_host::{ansi, game, protect};
 use paint::Painter;
 
@@ -50,13 +50,6 @@ const FRAME: u32 = 868;
 const WORLD: u32 = 66;
 /// Reads a session message, once for each that comes.
 const READ_MESSAGE: u32 = 853;
-
-/// The session message that the game has just got: kind, sub kind and data, and the size of all.
-const MESSAGE: usize = 0x12393D8;
-const MESSAGE_SIZE: usize = 0x1239950;
-const HEAD: usize = 8;
-/// A packet has no room for more.
-const MOST_BYTES: usize = 1400;
 
 const NOTICE_TIME: Duration = Duration::from_secs(20);
 
@@ -85,7 +78,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     match call.id() {
         FRAME => protect("the frame", frame),
-        READ_MESSAGE => protect("a session message", session_message),
+        READ_MESSAGE => protect("a session message", session_message::receive),
         WORLD => {
             protect("the karts", karts::pose);
             IS_WORLD_DRAWN.set(true);
@@ -101,30 +94,6 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     // SAFETY: the call is on its way to the engine.
     unsafe { input::answer(call) }
-}
-
-/// The game is about to read a session message. Takes those of the server hook.
-fn session_message() {
-    // SAFETY: static data, and the main thread is in the event that the message came with.
-    let (kind, sub, size) = unsafe {
-        (
-            game::read::<i32>(MESSAGE),
-            game::read::<i32>(MESSAGE + 4),
-            game::read::<i32>(MESSAGE_SIZE),
-        )
-    };
-    if kind != channel::KIND {
-        return;
-    }
-    // SAFETY: as above; the place has room for the largest packet.
-    let message = unsafe { game::read::<[u8; MOST_BYTES]>(MESSAGE) };
-    let size = usize::try_from(size).unwrap_or(0).clamp(HEAD, MOST_BYTES);
-    let content = &message[HEAD..size];
-    if sub == Permission::NUMBER {
-        permission::receive(content);
-    } else {
-        messages::receive(sub, content);
-    }
 }
 
 /// The engine is back from drawing the world, and the game hasn't drawn anything over it yet.

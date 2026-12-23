@@ -9,9 +9,10 @@ const RATE: f64 = 16.0 * 1024.0;
 /// What every packet counts on top of its size, as the game sends as much around it. So many small
 /// ones can't cost more than a few large ones.
 const PER_PACKET: usize = 32;
-/// What a side takes at once. More than the other may send, as what a bad connection has held up
-/// comes all together: this is enough for seven seconds.
-const MOST_AT_ONCE: f64 = 8.0 * RATE;
+/// What the server takes from a player at once. Far more than he may send at once, as what an outage
+/// has held up comes all together. The server drops a player who is silent for 100 seconds, so an
+/// honest hook never gets here, and a changed one still can't send more than the rate for long.
+const MOST_AT_ONCE: f64 = 110.0 * RATE;
 
 /// Counts what goes one way.
 #[derive(Debug)]
@@ -28,7 +29,7 @@ impl Limit {
         Self::new(RATE)
     }
 
-    /// For what the other side sends, which may be a changed hook.
+    /// For what a player sends, whose hook may be a changed one.
     pub fn receiving() -> Self {
         Self::new(MOST_AT_ONCE)
     }
@@ -115,14 +116,14 @@ mod tests {
     }
 
     #[test]
-    fn what_a_bad_connection_has_held_up_is_taken() {
+    fn what_the_longest_outage_has_held_up_is_taken() {
         let (mut sending, mut receiving) = (Limit::sending(), Limit::receiving());
         let start = Instant::now();
-        let sent = try_for(&mut sending, start, 7);
-        let arrival = start + Duration::from_secs(7);
+        let sent = try_for(&mut sending, start, 100);
+        let arrival = start + Duration::from_secs(100);
         assert!((0..sent).all(|_| receiving.take(arrival, SIZE)));
         // But not everything
-        assert!((0..100).any(|_| !receiving.take(arrival, SIZE)));
+        assert!((0..1000).any(|_| !receiving.take(arrival, SIZE)));
     }
 
     #[test]
