@@ -116,7 +116,8 @@ impl World {
             .collect()
     }
 
-    pub fn ground(self, below: Vec3) -> Option<Ground> {
+    /// The ground under a point, with all that the engine knows of it.
+    fn point(self, below: Vec3) -> Option<Point> {
         const GROUND: usize = 0x1E54F0;
         type FindGround = unsafe extern "C" fn(usize, f32, f32, f32, i32, *mut Point) -> i32;
         /// Rubber, marbles and wetness too
@@ -131,7 +132,12 @@ impl World {
             let world = self.address();
             find(world, below.x, below.z, below.y, EVERYTHING, &mut point)
         };
-        (failed == 0).then_some(Ground {
+        (failed == 0).then_some(point)
+    }
+
+    pub fn ground(self, below: Vec3) -> Option<Ground> {
+        let point = self.point(below)?;
+        Some(Ground {
             position: point.position,
             normal: point.normal,
             surface: Surface(point.surface),
@@ -139,6 +145,12 @@ impl World {
             marbles: point.marbles,
             wetness: point.wetness,
         })
+    }
+
+    /// Whether a point is over the pit lane or its entry or exit, as the game decides it.
+    pub fn is_in_pit_lane(self, point: Vec3) -> bool {
+        self.point(point)
+            .is_some_and(|point| (1..=3).contains(&point.area))
     }
 
     pub fn position(self, point: Vec3) -> Option<TrackPosition> {

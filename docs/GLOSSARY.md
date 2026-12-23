@@ -59,6 +59,18 @@ _Avoid_: message (that is the counterpart's), call, event
 A line that a player writes into the chat with `/` in front and that only the server script gets that registered its name. Not the game's own, which start with `!`.
 _Avoid_: slash command, chat command (when the chat is clear)
 
+**Poll**:
+A question of a server script to all players, who vote with the command `/vote`. The game's own polls, which players start with a line such as `!kick`, are always called that.
+_Avoid_: vote (that is one player's answer), survey
+
+**Admin**:
+A player with the game's full rights on a server, from its admin password or given by the operator or a script.
+_Avoid_: moderator, marshal (whom a script lets use its commands)
+
+**Order**:
+What an admin tells the server to do from his game, or what one of the game's own polls is about, such as kicking somebody.
+_Avoid_: command (that is a line for a script)
+
 **Mute**:
 What a server script does to a player whom nobody should be able to read in the chat. It goes by the licence and holds until the script ends it or stops.
 _Avoid_: silence, gag
@@ -89,6 +101,18 @@ _Avoid_: lock, override, claim
 **World object**:
 A model, a simple shape or a solid box that a script has put into the world. It stays until the script drops it or stops; a solid box also goes when the track closes.
 _Avoid_: prop, entity
+
+**Track object**:
+A cone, barrier, marshal or other single object that the track's layout has put there. Scripts can move and hide it, but not make one. Not a world object.
+_Avoid_: prop, obstacle
+
+**Viewpoint**:
+A place to see the world from, for the main picture or an inset: a fixed one, or one that follows a kart.
+_Avoid_: view (that is the player's choice of cockpit or chase camera)
+
+**Inset**:
+A second picture of the world in a rectangle of the screen, such as a mirror.
+_Avoid_: second view, viewport, picture in picture
 
 **Mount**:
 A place on a kart that a world object, a source or a trail can be attached to, such as the helmet. What is attached then moves with it.

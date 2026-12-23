@@ -674,3 +674,25 @@ fn without_the_game_the_garage_is_empty() {
         assert!(answer.contains("ERROR"), "{answer}");
     }
 }
+
+#[test]
+fn without_the_game_there_is_no_world_to_show_or_change() {
+    let game = Game::new("no-world");
+    game.install("viewer", &built("test_script"));
+    host::start_all();
+    for (line, expected) in [
+        ("look add 0 0 400 300 1 back 7", "outside an event"),
+        ("look add 0 0 0 300 1 back 7", "ERROR"),
+        ("look hold behind 7", "outside an event"),
+        ("look at cockpit 7", "None"),
+        ("look objects", "0 objects"),
+        ("look move 0 1 2 3 90", "no object 0"),
+        ("look hide 0", "no object 0"),
+    ] {
+        game.command("viewer", line);
+        let answer = logged("viewer").pop().unwrap();
+        assert!(answer.contains(expected), "{line}: {answer}");
+    }
+    game.command("viewer", "look clear\nlook free\nlook restore 0");
+    assert!(logged("viewer").pop().unwrap().ends_with("ok"));
+}

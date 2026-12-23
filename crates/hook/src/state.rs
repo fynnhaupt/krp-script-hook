@@ -370,10 +370,28 @@ pub fn player_entity() -> Option<i32> {
     player_slot().map(|slot| unsafe { game::read(slot + 0x8594) })
 }
 
-/// The number of the set of cameras on the player's kart.
-pub fn player_cameras() -> Option<i32> {
-    // SAFETY: the slots are static data.
-    player_slot().map(|slot| unsafe { game::read(slot + 0x8588) })
+/// The race number of the player's kart.
+pub fn player_number() -> Option<i32> {
+    player_slot().map(number)
+}
+
+/// The number of the set of cameras on a kart.
+pub fn cameras(kart: i32) -> Option<i32> {
+    slots()
+        .find(|slot| number(*slot) == kart && has_models(*slot) && !has_left(*slot))
+        // SAFETY: the slots are static data.
+        .map(|slot| unsafe { game::read(slot + 0x8588) })
+}
+
+/// The block that the game has posed a kart's models with for the current picture.
+pub fn drawn(kart: i32) -> Option<Block> {
+    if kart < 0 {
+        return karts::drawn(kart);
+    }
+    // A driver who left can have had the same number
+    slots()
+        .find(|slot| number(*slot) == kart && has_models(*slot) && !has_left(*slot))
+        .map(slot_block)
 }
 
 /// The race numbers of the other players' karts, and the engine's handles for their bodies.
@@ -654,6 +672,10 @@ fn world() -> Option<World> {
 
 pub fn centre_line() -> Vec<Segment> {
     world().map(World::centre_line).unwrap_or_default()
+}
+
+pub fn is_in_pit_lane(point: Vec3) -> bool {
+    world().is_some_and(|world| world.is_in_pit_lane(point))
 }
 
 pub fn ground(below: Vec3) -> Option<Ground> {

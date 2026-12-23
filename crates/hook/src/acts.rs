@@ -131,6 +131,18 @@ impl Acts {
         self.held.insert(thing, act);
     }
 
+    /// Ends everything but the limits, as a changed server can bring this about in every frame.
+    fn close(&mut self) {
+        if !self.held.is_empty() {
+            self.log(false, "no longer holds anything in this game");
+        }
+        *self = Self {
+            limit: std::mem::replace(&mut self.limit, Limit::receiving_acts()),
+            lines: self.lines,
+            ..Self::default()
+        };
+    }
+
     fn log(&mut self, is_text_or_tone: bool, text: &str) {
         let lines = &mut self.lines[usize::from(is_text_or_tone)];
         *lines += 1;
@@ -166,12 +178,15 @@ pub fn receive(packet: Packet, size: usize) {
     ACTS.with_borrow_mut(|acts| acts.receive(Instant::now(), packet, size));
 }
 
-/// The player isn't in the session any more.
+/// The player isn't in the session any more, or the server can't act on his game.
 pub fn close() {
-    let acts = ACTS.take();
-    if !acts.held.is_empty() {
-        log::info("what the server held in this game is over");
-    }
+    ACTS.with_borrow_mut(Acts::close);
+}
+
+/// The player isn't on the server any more. The next one begins with all its limits.
+pub fn leave() {
+    close();
+    ACTS.take();
 }
 
 /// After the scripts, which go first: whatever one of them has let go is the server's again.
@@ -373,6 +388,18 @@ mod tests {
         );
         hold(&mut acts, 12, 0.7);
         assert_eq!(acts.lines, [4, 0]);
+    }
+
+    #[test]
+    fn a_changed_server_can_not_end_the_limits() {
+        let (mut acts, now) = (Acts::default(), Instant::now());
+        for _ in 0..100_000 {
+            acts.receive(now, Packet::Hold(Act::HideHud(HudPart::DASH)), 100);
+            acts.close();
+            assert!(acts.held.is_empty() && acts.logged.is_empty());
+        }
+        // 440 KiB of 132 bytes each, with a line for the beginning and one for the end
+        assert_eq!(acts.lines, [2 * 3413, 0]);
     }
 
     #[test]

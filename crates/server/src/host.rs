@@ -10,11 +10,11 @@ use krp_script_hook_host::talk::{
 };
 use krp_script_hook_sdk::abi::ENTRY as PLAYER_ENTRY;
 use krp_script_hook_sdk::server::abi::{
-    self, Api, Bytes, Call, Command, Plan, ScreenText, ScriptId, Status, Str, Target,
+    self, Api, Bytes, Call, Command, Plan, Poll, ScreenText, ScriptId, Status, Str, Target,
 };
 use krp_script_hook_sdk::server::{
     Driver, Event, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player,
-    PlayerId, ServerInfo, Tone, Track,
+    PlayerId, PollState, ServerInfo, Tone, Track,
 };
 use krp_script_hook_sdk::{
     Checkpoint, Ground, HudPart, KartState, KartValue, Lap, Offence, Pose, Segment, Session,
@@ -23,8 +23,8 @@ use krp_script_hook_sdk::{
 
 use crate::acts::{self, Name};
 use crate::{
-    chat, commands, event, grid, messages, mutes, penalties, players, server, sessions, setups,
-    state, track, weather,
+    admins, chat, commands, event, game_polls, grid, messages, mutes, penalties, players, polls,
+    server, sessions, setups, state, track, weather,
 };
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
@@ -99,6 +99,13 @@ static API: Api = Api {
     runs_script: api_runs_script,
     send_script_message: api_send_script_message,
     send_script_message_to: api_send_script_message_to,
+    start_poll: api_start_poll,
+    poll: api_poll,
+    end_poll: api_end_poll,
+    cancel_poll: api_cancel_poll,
+    stop_game_poll: api_stop_game_poll,
+    is_admin: api_is_admin,
+    set_admin: api_set_admin,
 };
 
 static KIND: Kind = Kind {
@@ -120,6 +127,7 @@ fn forget(id: ScriptId) {
     commands::forget(id);
     mutes::forget(id);
     acts::forget(id);
+    polls::cancel(id);
 }
 
 /// Sets where the scripts are.
@@ -517,4 +525,34 @@ unsafe extern "C" fn api_release_hud(id: ScriptId, to: Target, part: HudPart) {
     // SAFETY: as above.
     let to = unsafe { to.as_ref() }.copied();
     ask((), || acts::release(id, to, &Name::HudPart(part)));
+}
+
+unsafe extern "C" fn api_start_poll(id: ScriptId, poll: *const Poll) -> Status {
+    // SAFETY: the script passes a poll with valid parts.
+    attempt(id, || unsafe { polls::start(id, &*poll) })
+}
+
+unsafe extern "C" fn api_poll(id: ScriptId, out: *mut PollState) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || polls::state(id)) }
+}
+
+unsafe extern "C" fn api_end_poll(id: ScriptId) {
+    ask((), || polls::end(id));
+}
+
+unsafe extern "C" fn api_cancel_poll(id: ScriptId) {
+    ask((), || polls::cancel(id));
+}
+
+unsafe extern "C" fn api_stop_game_poll(id: ScriptId) -> Status {
+    attempt(id, game_polls::stop)
+}
+
+unsafe extern "C" fn api_is_admin(_id: ScriptId, player: PlayerId) -> bool {
+    ask(false, || admins::is_admin(player))
+}
+
+unsafe extern "C" fn api_set_admin(id: ScriptId, player: PlayerId, is_admin: bool) -> Status {
+    attempt(id, || admins::set(player, is_admin))
 }

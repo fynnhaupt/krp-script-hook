@@ -4,40 +4,31 @@
 use std::cell::{Cell, RefCell};
 
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Camera, Pose, Vec3};
+use krp_script_hook_sdk::{Camera, Pose, Vec3, Viewpoint};
 
 use crate::game::{self, EngineCall};
-use crate::state;
-use crate::vehicle::{self, Refusal};
+use crate::vehicle::Refusal;
+use crate::{state, viewpoint};
 
 const FIELD_OF_VIEW: u32 = 176;
 const MATRIX: u32 = 177;
 const EAR_POSITION: u32 = 672;
 const EAR_DIRECTION: u32 = 673;
 const EAR_VELOCITY: u32 = 674;
-const GAME_CAMERA: i32 = 393;
 
 /// The view of the main picture.
 const VIEW: u64 = 1;
 
-/// The cameras along the track, in groups of 64 bytes.
-const GROUPS: usize = 0x60BF50;
-const GROUP_COUNT: usize = 0x60BF58;
-const GROUP_SIZE: usize = 64;
-/// For each kart the cameras on it.
-const SETS: usize = 0x60BF60;
-const SET_SIZE: usize = 0x574;
-const SET_COUNT: i32 = 50;
-const KART_CAMERA_SIZE: usize = 60;
-
 /// Four rows. The columns are the axes and the position.
-type Matrix = [[f32; 4]; 4];
+pub type Matrix = [[f32; 4]; 4];
 
 /// Faster changes of place are jumps, which make no sound of their own.
 const TOP_SPEED: f32 = 150.0;
 
 struct Held {
     script: ScriptId,
+    from: Viewpoint,
+    /// Where that was last
     camera: Camera,
     /// In the frame before
     last_position: Vec3,
@@ -55,7 +46,7 @@ thread_local! {
     static OWN_MATRIX: Cell<Matrix> = const { Cell::new([[0.0; 4]; 4]) };
 }
 
-fn pose(matrix: &Matrix) -> Pose {
+pub fn pose(matrix: &Matrix) -> Pose {
     let column = |index: usize| Vec3::new(matrix[0][index], matrix[1][index], matrix[2][index]);
     Pose {
         right: column(0),
@@ -65,7 +56,7 @@ fn pose(matrix: &Matrix) -> Pose {
     }
 }
 
-fn matrix(pose: &Pose) -> Matrix {
+pub fn matrix(pose: &Pose) -> Matrix {
     let row = |part: fn(Vec3) -> f32| [pose.right, pose.up, pose.forward, pose.position].map(part);
     [
         row(|axis| axis.x),
@@ -88,22 +79,23 @@ pub fn seen() -> Option<Camera> {
     })
 }
 
-pub fn hold(script: ScriptId, camera: &Camera) -> Result<(), Refusal> {
-    let pose = vehicle::check_pose(&camera.pose)?;
-    vehicle::check_range(camera.field_of_view, 1.0..=170.0)?;
+pub fn hold(script: ScriptId, from: &Viewpoint) -> Result<(), Refusal> {
+    let from = viewpoint::check(from)?;
     if !state::is_open() {
         return Err("there is no camera to hold outside an event".into());
     }
-    let camera = Camera { pose, ..*camera };
+    let camera = viewpoint::find(&from).ok_or_else(|| viewpoint::missing(&from))?;
+    let position = camera.pose.position;
     HELD.with_borrow_mut(|held| {
         match held {
             Some(held) if held.script != script => return Err(Refusal::Taken(held.script)),
-            Some(held) => held.camera = camera,
+            Some(held) => (held.from, held.camera) = (from, camera),
             None => {
                 *held = Some(Held {
                     script,
+                    from,
                     camera,
-                    last_position: pose.position,
+                    last_position: position,
                     velocity: Vec3::default(),
                 });
             }
@@ -142,6 +134,35 @@ pub fn frame(elapsed: f32) {
             Vec3::default()
         };
     });
+}
+
+/// Takes the held camera along with its kart. After the game has posed the karts, and before the
+/// engine draws them.
+pub fn follow() {
+    let from = HELD.with_borrow(|held| held.as_ref().map(|held| held.from));
+    let Some(from) = from.filter(|from| !matches!(from, Viewpoint::World(_))) else {
+        return;
+    };
+    let Some(camera) = viewpoint::find(&from) else {
+        return;
+    };
+    HELD.with_borrow_mut(|held| {
+        if let Some(held) = held {
+            held.camera = camera;
+        }
+    });
+    send(VIEW as i32, &camera);
+    SEEN_FROM.set(Some(camera.pose));
+}
+
+/// Gives one of the engine's views a camera.
+pub fn send(view: i32, camera: &Camera) {
+    let matrix = matrix(&camera.pose);
+    // SAFETY: the calls take a view and a number or a matrix, which the engine copies.
+    unsafe {
+        game::engine()(FIELD_OF_VIEW as i32, view, f64::from(camera.field_of_view));
+        game::engine()(MATRIX as i32, view, matrix.as_ptr());
+    }
 }
 
 /// Puts the held camera into the engine calls that carry the game's, and notes what they carry.
@@ -195,61 +216,6 @@ fn replace(call: &mut EngineCall, held: &Held) {
             call.set_pointer(1, OWN_MATRIX.with(Cell::as_ptr) as usize);
         }
     }
-}
-
-/// The handle of the player's kart's cameras, and where they are.
-fn player_set() -> Option<(i32, usize)> {
-    let handle = state::player_cameras()?;
-    (0..SET_COUNT)
-        .contains(&handle)
-        .then(|| (handle, SETS + SET_SIZE * handle as usize))
-}
-
-pub fn game_camera_name(index: i32) -> Option<String> {
-    let index = usize::try_from(index).ok()?;
-    let (_, set) = player_set()?;
-    // SAFETY: static data and what it leads to, as long as an event is open.
-    unsafe {
-        let groups = game::read::<i32>(GROUP_COUNT).max(0) as usize;
-        let name: [u8; 24] = match index {
-            0 => return Some("Automatic".to_owned()),
-            _ if index <= groups => {
-                let list: usize = game::read(GROUPS);
-                ((list + GROUP_SIZE * (index - 1) + 4) as *const [u8; 24]).read()
-            }
-            _ => {
-                let camera = index - 1 - groups;
-                let count = game::read::<i32>(set + 0xF0).clamp(0, 10) as usize;
-                if camera >= count {
-                    return None;
-                }
-                game::read(set + 0xF4 + KART_CAMERA_SIZE * camera)
-            }
-        };
-        Some(crate::ansi::text(&name))
-    }
-}
-
-pub fn game_camera(index: i32) -> Option<Camera> {
-    game_camera_name(index)?;
-    let (handle, _) = player_set()?;
-    state::player_state()?;
-    /// A matrix, the field of view and a velocity
-    #[repr(C)]
-    #[derive(Default)]
-    struct Computed {
-        matrix: Matrix,
-        field_of_view: f32,
-        velocity: Vec3,
-        room: [f32; 12],
-    }
-    let mut computed = Computed::default();
-    // SAFETY: the camera exists, and the engine writes at most this much.
-    unsafe { game::engine()(GAME_CAMERA, index, handle, &raw mut computed) };
-    Some(Camera {
-        pose: pose(&computed.matrix),
-        field_of_view: computed.field_of_view,
-    })
 }
 
 #[cfg(test)]

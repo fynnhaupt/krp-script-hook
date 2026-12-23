@@ -14,8 +14,8 @@ use krp_script_hook_sdk::{
 };
 
 use crate::{
-    camera, chat, contacts, effects, entrants, hidden, host, karts, lamps, looks, objects,
-    particles, parts, protect, race, state, time, trails, watch, weather,
+    camera, chat, contacts, effects, entrants, hidden, host, insets, karts, lamps, looks, objects,
+    particles, parts, protect, race, state, time, track_objects, trails, watch, weather,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -216,9 +216,11 @@ pub extern "C" fn RaceDeinit() {
     protect("an event", || {
         // The game frees the track next, but nothing that isn't its own
         camera::close();
+        insets::close();
         entrants::close();
         karts::close();
         objects::close();
+        track_objects::close();
         lamps::close();
         particles::close();
         trails::close();
