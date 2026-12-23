@@ -164,7 +164,7 @@ fn line_up(context: &mut Context) -> Result<Vec<SpawnedKart>> {
 **What it needs**
 
 - The player is alone (`Context::is_alone`), and the session isn't over.
-- The name has at most 31 characters.
+- The name has at most 31 bytes in the code page of the player's Windows: one per character in most languages, two in Japanese, Chinese and Korean.
 - The race number is from 1 to 999, and no other driver has it.
 - A session has at most 50 drivers.
 

@@ -318,7 +318,8 @@ impl Context {
     /// Writes a line into the player's chat that nobody else sees, with a name in front or an empty
     /// one. The game shows its chat only in sessions with others.
     ///
-    /// A name has at most 99 characters and a text 151.
+    /// A name has at most 99 bytes and a text 151, in the code page of the player's Windows: one per
+    /// character in most languages, two in Japanese, Chinese and Korean. Neither has line breaks.
     pub fn show_chat(&mut self, name: &str, text: &str, color: Color) -> Result<()> {
         // SAFETY: on the main thread, and the texts live until the call returns.
         self.check(unsafe {
@@ -330,7 +331,8 @@ impl Context {
     /// front to one player, and with `!` it is a command for the server, such as `!start final`.
     ///
     /// Others see it as written by the player, so write only what the player would want, and
-    /// rarely. A text has at most 151 characters.
+    /// rarely. A text has no line breaks and at most 151 bytes, counted as in
+    /// [`show_chat`](Self::show_chat).
     pub fn send_chat(&mut self, text: &str) -> Result<()> {
         // SAFETY: on the main thread, and the text lives until the call returns.
         self.check(unsafe { (self.api.send_chat)(self.script, abi::Str::new(text)) })

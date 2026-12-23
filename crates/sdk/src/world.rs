@@ -361,7 +361,8 @@ pub struct RayHit {
 /// game knows them. Take one from a kart with [`Context::kart_look`] and change what you want.
 ///
 /// A bodywork or helmet that is empty or doesn't fit the kart is replaced by one that does. An empty
-/// paint leaves a part white. The game has room for 31 characters in each name.
+/// paint leaves a part white. Each name has at most 31 bytes in the code page of the player's Windows:
+/// one per character in most languages, two in Japanese, Chinese and Korean.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KartLook {
@@ -459,8 +460,11 @@ impl SpawnedKart {
     /// Lets it take part in the session with a name and a race number that no other driver has.
     /// From then on it is in [`Context::standings`] and [`Context::drivers`], and its laps, splits
     /// and penalties count and come as events like those of a player. The laps go by the game's
-    /// rules: over the finish line, both splits, the speed trap and all checkpoints, or the lap has
-    /// no time, and in a race a penalty.
+    /// rules: a lap needs both splits, the speed trap and all checkpoints, and the kart must not
+    /// have been off the track in between, as in the pit. In a race, a missed checkpoint brings a
+    /// time penalty, and the lap keeps its time. If anything else is missing there, the lap doesn't
+    /// count, and its time runs on into the next one. In other sessions, a lap that lacks any of
+    /// these counts, but has no time.
     ///
     /// By its race number it is found only in the results: everything about the kart itself, such
     /// as [`Context::kart_state`], still takes its [number](Self::number), and it is in neither
@@ -484,8 +488,8 @@ impl SpawnedKart {
     /// # Errors
     ///
     /// Works only while the player [is alone](Context::is_alone), in a session that isn't over. The
-    /// name has at most 31 characters, the number is from 1 to 999, and a session has at most 50
-    /// drivers.
+    /// name has at most 31 bytes in the code page of the player's Windows, as in [`KartLook`], the
+    /// number is from 1 to 999, and a session has at most 50 drivers.
     pub fn enter_session(&mut self, name: &str, race_number: i32) -> Result<()> {
         let Handle { api, script, .. } = self.0;
         // SAFETY: on the main thread, and the name lives until the call returns.

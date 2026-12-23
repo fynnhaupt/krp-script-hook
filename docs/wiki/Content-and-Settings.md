@@ -181,7 +181,7 @@ fn wear_helmet(context: &mut Context, kart: i32, name: &str) -> Result<()> {
 
 - A bodywork or helmet that is empty or doesn't fit the kart is replaced by one that does. A bodywork that isn't installed is an error.
 - An empty paint leaves a part white.
-- The game has room for 31 characters in each name. A longer one is an error.
+- Each name has at most 31 bytes in the code page of the player's Windows: one per character in most languages, two in Japanese, Chinese and Korean. A longer one is an error.
 
 ### Put paint files on a kart
 

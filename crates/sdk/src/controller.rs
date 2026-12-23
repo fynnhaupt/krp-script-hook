@@ -207,7 +207,7 @@ impl Context {
     /// A wheel can hurt somebody, so the hook keeps this in bounds:
     ///
     /// - What all scripts add together is at most 10, and at most half of what the motor can do.
-    ///   More in one call fails.
+    ///   What is above that is cut off without an error. Only more than 10 in one call fails.
     /// - It changes by at most 200 per second, so a jolt needs a few frames to build up. It ends at
     ///   once when no script asks for one any more, or when one stops or crashes.
     /// - It ends when the game pauses, its window loses the focus, or the kart leaves the track.
