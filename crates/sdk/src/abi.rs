@@ -17,6 +17,7 @@ use crate::data::{
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
 use crate::event::{EventRules, Flags, PitLight, StartLights};
+use crate::garage::{SavedSetup, TyreSet};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
 use crate::kart::{BodyworkPart, Contact, KartInfo, TorquePoint};
 use crate::object::{LampLight, Mount};
@@ -40,7 +41,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 16,
+    minor: 17,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -617,6 +618,18 @@ pub struct Api {
     pub drive_out: unsafe extern "C" fn(ScriptId) -> Status,
     /// Takes the player's kart into the pit.
     pub go_to_pit: unsafe extern "C" fn(ScriptId) -> Status,
+    /// The player's setups for the kart and the track.
+    pub saved_setups: List<SavedSetup>,
+    /// Puts a saved setup on the player's kart, or with an empty name the kart's own.
+    pub load_setup: unsafe extern "C" fn(ScriptId, name: Str) -> Status,
+    /// Saves the setup of the player's kart.
+    pub save_setup: unsafe extern "C" fn(ScriptId, name: Str, overwrites: bool) -> Status,
+    /// The tyre sets of the player's kart.
+    pub tyre_sets: List<TyreSet>,
+    /// Puts a tyre set on the player's kart, by its place in the list.
+    pub fit_tyre_set: unsafe extern "C" fn(ScriptId, set: i32) -> Status,
+    /// Makes a tyre set new.
+    pub renew_tyre_set: unsafe extern "C" fn(ScriptId, set: i32) -> Status,
 }
 
 impl std::fmt::Debug for Api {

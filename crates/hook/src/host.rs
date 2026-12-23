@@ -13,16 +13,16 @@ use krp_script_hook_sdk::{
     Event, EventRules, Flags, Focus, Font, GameSound, GhostPose, Ground, Hotkey, HudPart,
     ImageInfo, InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
     Kart, KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap,
-    Light, Mount, Mouse, ObjectShape, PitLight, Playback, Player, Pose, RayHit, Replay, Segment,
-    Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup,
-    Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo, TrackPosition, Vec3,
-    ViewValue, Weather, WorldShape, WorldValue, server,
+    Light, Mount, Mouse, ObjectShape, PitLight, Playback, Player, Pose, RayHit, Replay, SavedSetup,
+    Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem, Shape,
+    SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
+    TrackPosition, TyreSet, Vec3, ViewValue, Weather, WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, contacts, flags, forces, hidden, input, installed, karts, lamps, log, looks,
-    messages, models, objects, parts, pit, places, race, replay, scene, screen, screenshot,
+    camera, chat, contacts, flags, forces, garage, hidden, input, installed, karts, lamps, log,
+    looks, messages, models, objects, parts, pit, places, race, replay, scene, screen, screenshot,
     settings, setup, sounds, state, time, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
@@ -192,6 +192,12 @@ static API: Api = Api {
     checkpoints: api_checkpoints,
     drive_out: api_drive_out,
     go_to_pit: api_go_to_pit,
+    saved_setups: api_saved_setups,
+    load_setup: api_load_setup,
+    save_setup: api_save_setup,
+    tyre_sets: api_tyre_sets,
+    fit_tyre_set: api_fit_tyre_set,
+    renew_tyre_set: api_renew_tyre_set,
 };
 
 static KIND: Kind = Kind {
@@ -513,6 +519,24 @@ unsafe extern "C" fn api_change_setup(
         let changes = unsafe { std::slice::from_raw_parts(changes, count) };
         setup::change(kart, changes)
     })
+}
+
+unsafe extern "C" fn api_load_setup(id: ScriptId, name: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || garage::load(&unsafe { name.read() }))
+}
+
+unsafe extern "C" fn api_save_setup(id: ScriptId, name: Str, overwrites: bool) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || garage::save(&unsafe { name.read() }, overwrites))
+}
+
+unsafe extern "C" fn api_fit_tyre_set(id: ScriptId, set: i32) -> Status {
+    attempt(id, || garage::fit(set))
+}
+
+unsafe extern "C" fn api_renew_tyre_set(id: ScriptId, set: i32) -> Status {
+    attempt(id, || garage::renew(set))
 }
 
 unsafe extern "C" fn api_hold_camera(id: ScriptId, camera: *const Camera) -> Status {
@@ -1145,4 +1169,6 @@ lists! {
     api_pit_stalls() -> Pose = places::pit_stalls;
     api_grid() -> Pose = places::grid;
     api_checkpoints() -> Checkpoint = places::checkpoints;
+    api_saved_setups() -> SavedSetup = garage::saved;
+    api_tyre_sets() -> TyreSet = garage::tyre_sets;
 }

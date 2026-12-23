@@ -18,6 +18,7 @@ What a kart setup is, how to read and change it from a script, what each value m
 | Change the setup | Read it (489), change indexes, write it with engine call 487 (observed). Some values act at once, others when the kart is next placed: [When a value takes effect](#when-a-value-takes-effect) |
 | Change brake bias or radiator cover while driving | Engine calls 502 and 503: they act at once, as the player's keys do (observed) |
 | Load a setup by name, as the game does | Call `0x84c20` with the name: it reads the file, applies the server's rules, writes it into the kart, and tells the server (observed offline) |
+| Take another tyre set, keep to the garage's rules | [What the garage allows](#what-the-garage-allows) |
 | Load or save a file anywhere | Engine calls 485 and 486 take a full path (observed) |
 | Write a setup file from outside the game | The format is plain, with no checksum: [Setup files](#setup-files) (observed) |
 | Read live tyre temperature, wear, pressure, fuel | Engine call 491 (observed) |
@@ -290,6 +291,10 @@ The size is 210 bytes + 4 per gear + the notes (210, 226 and 234 observed). The 
 
 The number of values follows the kart's gears, so a tool needs the number of gears to write a file.
 
+**A damaged file is dangerous.** The loader (`0x1db7c0`) ends the notes with a zero at `204` + their length without checking it: a file cut short, or with a wrong length, writes a byte into foreign memory or closes the game (read). So check the size of a file before the game loads it.
+
+A name must also fit the garage, which knows the entries `-Default-`, `-None-` and `--------`, names in `<>` for a shipped and in `""` for the server's setup, and `*` for unsaved changes (`0xc7cd0`, `0xcc740`; read).
+
 ### Names
 
 The game keeps a setup's name with a prefix. `RunInit` hands plugins the name as is, at `0x14`:
@@ -328,6 +333,16 @@ So a script or tool can prepare a kart before the event: put the `.stp` and `def
 | `0x67BA3C` | `[settings]` `limited_tyre_sets` | tyre sets are limited: call 492 is refused, so wear stays with the set |
 | `0x67BA40` | `[kart_setup]` `fixed` | the server's setup replaces the player's |
 | `0x67BA44` | `allow_fuel_change`, `allow_tyres_change`, `allow_finalratio_change` | what stays free: bits `1` fuel, `2` tyres and pressures, `4` sprockets |
+
+### What the garage allows
+
+Read, in `0xcf6b0`, `0xd40b0` and `0x28e40`:
+
+- It opens only from the pit screens. Loading, saving and changing single values are the same in every kind of session.
+- With a fixed setup the player can still load any setup, but `0x28e40` then puts the server's values back, but for those that stay free. The rows of fixed values are off. The choice of the tyre type is off without `allow_tyres_change`, **but that of the set stays on**: another set of the same type is always allowed.
+- Another tyre type takes the type's first set and its default pressures.
+- "Reset" makes any set new (492), with a fixed setup too. The button is missing where sets are limited.
+- Saving (`0xc7760`) under a name that is taken asks first (`0xd1a30`). The loaded setup then has the new name.
 
 With a fixed setup, `0x28e40` overwrites the player's values with the server's setup, or with the defaults if the server gives none. The server's file is `<dir><track>\[<layout>\]<kart>\<file_name>.stp`, from `dir` and `file_name` in `[kart_setup]`.
 

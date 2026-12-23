@@ -7,6 +7,7 @@ pub mod events;
 mod flags;
 mod fonts;
 mod forces;
+mod garage;
 mod hidden;
 pub mod host;
 mod input;

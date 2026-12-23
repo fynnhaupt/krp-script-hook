@@ -10,6 +10,7 @@ use crate::vehicle::{self, Refusal, Vehicle};
 /// The game's own copy, which the garage opens with. It is longer than what the engine returns.
 const GAME_COPY: usize = 0x66C8A0;
 const GAME_COPY_SIZE: i32 = 708;
+const FULL_COUNT: usize = GAME_COPY_SIZE as usize / 4;
 
 const APPLY: i32 = 488;
 const READ: i32 = 489;
@@ -28,12 +29,14 @@ const CARBURETTOR: usize = 0x23CD0;
 const SPROCKETS: usize = 0x24690;
 
 const ITEM_COUNT: usize = 51;
-type Record = [i32; ITEM_COUNT];
+pub type Record = [i32; ITEM_COUNT];
 
 const DESCRIPTION_SIZE: usize = 7520;
+/// In the description: how many gears the kart has.
+const GEARS: usize = 7440;
 
 /// What a kart offers, as the engine describes it.
-struct Description([u8; DESCRIPTION_SIZE]);
+pub struct Description([u8; DESCRIPTION_SIZE]);
 
 /// Where the choices for an item are in the description.
 #[derive(Clone, Copy)]
@@ -54,7 +57,7 @@ enum Choices {
 
 impl Description {
     /// The record says for which tyre type the pressures are.
-    fn new(vehicle: Vehicle, record: &Record) -> Self {
+    pub fn new(vehicle: Vehicle, record: &Record) -> Self {
         let mut description = Self([0; DESCRIPTION_SIZE]);
         // SAFETY: the vehicle exists, and the engine writes a description of this size.
         unsafe {
@@ -94,7 +97,7 @@ impl Description {
             11 => Choices::Range(256),
             12 => Choices::Range(368),
             13 => Choices::Range(384),
-            gear @ 14..=23 if gear - 14 < self.int(7440) => Choices::Ratios,
+            gear @ 14..=23 if gear - 14 < self.int(GEARS) => Choices::Ratios,
             24 => Choices::Teeth(6608, 6612),
             25 => Choices::Teeth(7012, 7016),
             26 => Choices::Names(2308, 2312, 148),
@@ -138,7 +141,7 @@ impl Description {
         crate::ansi::decode(&bytes[..end])
     }
 
-    fn name(&self, item: SetupItem, index: i32) -> Option<String> {
+    pub fn name(&self, item: SetupItem, index: i32) -> Option<String> {
         let choices = self.choices(item);
         if !(0..self.count(choices)).contains(&index) {
             return None;
@@ -173,8 +176,35 @@ impl Description {
         }
     }
 
-    fn type_of_set(&self, set: i32) -> i32 {
+    pub fn set_count(&self) -> i32 {
+        self.count(self.choices(SetupItem::TYRE_SET))
+    }
+
+    pub fn type_of_set(&self, set: i32) -> i32 {
         self.int(5704 + 4 * set as usize)
+    }
+
+    pub fn gears(&self) -> usize {
+        self.int(GEARS).clamp(0, 10) as usize
+    }
+
+    /// The index that a new kart starts with, for items with a range.
+    pub fn default_index(&self, item: SetupItem) -> i32 {
+        match self.choices(item) {
+            Choices::Range(at) => self.int(at + 12),
+            _ => 0,
+        }
+    }
+
+    /// The first item that names something the kart doesn't have. The engine would read foreign
+    /// memory for it, while it puts numbers within their limits.
+    pub fn not_offered(&self, record: &Record) -> Option<SetupItem> {
+        SetupItem::ALL.iter().copied().find(|item| {
+            let choices = self.choices(*item);
+            // Without a choice, the index is 0
+            let is_offered = (0..self.count(choices).max(1)).contains(&record[item.0 as usize]);
+            !matches!(choices, Choices::Range(_) | Choices::Nothing) && !is_offered
+        })
     }
 
     /// Puts the changes into a record, if the kart offers all of them.
@@ -209,11 +239,19 @@ fn has(changes: &[SetupChange], item: SetupItem) -> bool {
     changes.iter().any(|change| change.item == item)
 }
 
-fn record(vehicle: Vehicle) -> Record {
+pub fn record(vehicle: Vehicle) -> Record {
     let mut record = [0; ITEM_COUNT];
     // SAFETY: the vehicle exists, and the engine writes this many numbers.
     unsafe { game::engine()(READ, vehicle.handle, record.as_mut_ptr()) };
     record
+}
+
+/// The setup with the player's notes and the garage's switches, as the engine saves it.
+pub fn full_record(vehicle: Vehicle) -> [i32; FULL_COUNT] {
+    // SAFETY: static data of this size.
+    let mut full: [i32; FULL_COUNT] = unsafe { game::read(GAME_COPY) };
+    full[..ITEM_COUNT].copy_from_slice(&record(vehicle));
+    full
 }
 
 pub fn item(kart: i32, item: SetupItem) -> Option<SetupChoices> {
@@ -335,7 +373,7 @@ impl Description {
         KartInfo {
             is_electric,
             has_clutch: self.int(DRIVE) != 0,
-            gears: self.int(7440),
+            gears: self.int(GEARS),
             idle_rpm: speed(7448),
             shift_rpm: speed(7468),
             max_rpm: speed(7464),
@@ -447,6 +485,26 @@ mod tests {
         assert_eq!((record[26], record[27]), (1, 2));
         let other_set = change(SetupItem::TYRE_SET, 1);
         assert!(description().change(&mut record, &[other_set]).is_err());
+    }
+
+    #[test]
+    fn finds_what_a_setup_has_and_the_kart_has_not() {
+        let not_offered = |item: SetupItem, index: i32| {
+            let mut record = [0; ITEM_COUNT];
+            record[item.0 as usize] = index;
+            description().not_offered(&record)
+        };
+        assert_eq!(not_offered(SetupItem::TYRE_TYPE, 1), None);
+        // The engine puts numbers within their limits
+        assert_eq!(not_offered(SetupItem::CAMBER_LEFT, 99), None);
+        for (item, index) in [
+            (SetupItem::TYRE_TYPE, 2),
+            (SetupItem::TYRE_SET, -1),
+            (SetupItem::FRONT_HUBS, 1),
+            (SetupItem::FLOOR_PAN, 2),
+        ] {
+            assert_eq!(not_offered(item, index), Some(item));
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! A message with the name `do` is such a line.
 
 mod dash;
+mod garage;
 mod stream;
 
 use krp_script_hook_sdk::{
@@ -978,6 +979,14 @@ impl TestScript {
                 None => log.error("wrong arguments"),
             },
             "dash" => match self.dash.answer(context, arguments) {
+                Some(lines) => {
+                    for line in lines {
+                        log.info(format!("{}: {line}", arguments.join(" ")));
+                    }
+                }
+                None => log.error("wrong arguments"),
+            },
+            "garage" => match garage::answer(context, arguments) {
                 Some(lines) => {
                     for line in lines {
                         log.info(format!("{}: {line}", arguments.join(" ")));
