@@ -29,6 +29,8 @@ struct SprintCup {
     admins: Vec<String>,
     /// By GUID: the name and the points
     points: BTreeMap<String, (String, u32)>,
+    /// The leader of the final has finished
+    is_decided: bool,
 }
 
 fn say(context: &mut Context, text: &str) {
@@ -105,6 +107,7 @@ impl Script for SprintCup {
         Ok(Self {
             admins: admins.split_whitespace().map(str::to_owned).collect(),
             points: BTreeMap::new(),
+            is_decided: false,
         })
     }
 
@@ -116,11 +119,14 @@ impl Script for SprintCup {
                     say(context, &format!("Number {first} starts from the pole!"));
                 }
             }
-            Event::SessionState(SessionState::OVER)
-                if context
-                    .session()
-                    .is_some_and(|session| session.kind == SessionKind::FINAL) =>
-            {
+            Event::SessionStarted { .. } => self.is_decided = false,
+            Event::SessionState(SessionState::OVER) => {
+                let session = context.session();
+                self.is_decided = session.is_some_and(|now| now.kind == SessionKind::FINAL);
+            }
+            // Now the others have finished too. A final that somebody ends early has no `OVER`.
+            Event::SessionState(SessionState::COMPLETED) if self.is_decided => {
+                self.is_decided = false;
                 self.score(context);
             }
             Event::Chat(chat)
