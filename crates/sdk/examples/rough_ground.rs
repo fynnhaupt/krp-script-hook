@@ -19,12 +19,12 @@ const PICK: Hotkey = Hotkey {
 };
 /// Where the script keeps the button, in its folder.
 const FILE: &str = "button.txt";
-/// The strongest it gets, out of 10.
+/// The strongest it gets, out of 10. Within half a wave the force can change by 8.
 const STRENGTH: f32 = 4.0;
 /// The speed at which it is that strong, in metres per second.
 const FULL_SPEED: f32 = 15.0;
 /// In seconds.
-const HALF_WAVE: f32 = 0.03;
+const HALF_WAVE: f32 = 0.04;
 const NOTE_TIME: f32 = 4.0;
 
 struct RoughGround {
@@ -44,11 +44,13 @@ impl RoughGround {
     }
 
     fn set_button(&mut self, context: &mut Context, button: ControllerInput) -> Result<()> {
-        if let Some(old) = self.button.take() {
+        // The old one stays if another script has the new one
+        context.register_controller_hotkey(&button)?;
+        if let Some(old) = self.button.replace(button)
+            && old != button
+        {
             context.release_controller_hotkey(&old);
         }
-        context.register_controller_hotkey(&button)?;
-        self.button = Some(button);
         Ok(())
     }
 
@@ -64,7 +66,7 @@ impl RoughGround {
             Ok(()) => format!("{name} switches the shaking on and off"),
             Err(error) => format!("{name}: {error}"),
         });
-        if self.button.is_some()
+        if self.button == Some(button)
             && let Err(error) = fs::write(context.folder().join(FILE), button.to_string())
         {
             context.log().warning(error.to_string());

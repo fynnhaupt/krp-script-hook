@@ -2,12 +2,13 @@
 //! are two kinds: DirectInput devices, here joysticks, and the controllers of the game's input
 //! plugins. The layouts are in `docs/research/input.md` and `plugin-interface.md`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use krp_script_hook_host::bytes::{int, text};
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Button, Controller, ControllerInput, InputKind, Text};
 
+use crate::bindings::HATS;
 use crate::{ansi, game, input, window};
 
 const JOYSTICK_COUNT: usize = 0x654B70;
@@ -81,17 +82,14 @@ mod plugged {
 /// The size of a name in the lists of either kind.
 const NAME_SIZE: usize = 20;
 
+/// The first frame with the focus may come after the engine has read, in the second it only gets
+/// the joysticks back, and in the third it has their state.
+const FRAMES_UNTIL_READ: u32 = 3;
+
 /// Counts as pressed above this…
 const PRESSED: f32 = 0.5;
 /// … until it is below this, so that an axis that trembles presses once.
 const RELEASED: f32 = 0.4;
-
-const HATS: [InputKind; 4] = [
-    InputKind::HAT_UP,
-    InputKind::HAT_RIGHT,
-    InputKind::HAT_DOWN,
-    InputKind::HAT_LEFT,
-];
 
 struct Input {
     kind: InputKind,
@@ -102,7 +100,8 @@ struct Input {
     button: Button,
 }
 
-struct Device {
+/// A controller as it is in this frame.
+struct Reading {
     info: Controller,
     /// The engine gets its state right now
     is_read: bool,
@@ -111,19 +110,21 @@ struct Device {
 
 #[derive(Default)]
 struct Controllers {
-    devices: Vec<Device>,
+    readings: Vec<Reading>,
     hotkeys: Vec<(ScriptId, ControllerInput)>,
 }
 
 thread_local! {
     static CONTROLLERS: RefCell<Controllers> = RefCell::default();
+    /// For how many frames the window has had the focus.
+    static FOCUSED: Cell<u32> = const { Cell::new(0) };
 }
 
 fn with<R>(run: impl FnOnce(&mut Controllers) -> R) -> R {
     CONTROLLERS.with_borrow_mut(run)
 }
 
-impl Device {
+impl Reading {
     fn new(id: Text<40>, name: Text<112>) -> Self {
         Self {
             info: Controller {
@@ -169,7 +170,7 @@ impl Device {
         self.info.hats = index + 1;
     }
 
-    /// Tells what went down and up since the last frame. What a device that wasn't read then
+    /// Tells what went down and up since the last frame. What a controller that wasn't read then
     /// holds down was not pressed now: it may be a pedal at rest.
     fn press(&mut self, before: Option<&Self>) {
         let before = before.filter(|before| {
@@ -227,7 +228,7 @@ fn axis(value: i32, [least, most, middle]: [i32; 3]) -> f32 {
     if half < 1 {
         0.0
     } else {
-        // The device may go further than when it was calibrated
+        // The controller may go further than when it was calibrated
         ((value - middle) as f32 / half as f32).clamp(-1.0, 1.0)
     }
 }
@@ -259,14 +260,14 @@ fn joystick_axis(record: &[u8], index: i32) -> Option<(usize, usize)> {
 }
 
 /// `calibration` reads the least, the largest and the middle value from an address.
-fn read_joystick(record: &[u8], calibration: impl Fn(usize) -> [i32; 3]) -> Device {
+fn read_joystick(record: &[u8], calibration: impl Fn(usize) -> [i32; 3]) -> Reading {
     use joystick::*;
     let id = Text::from(guid(&record[GUID..]).as_str());
     let name = text_or(&record[PROFILE_NAME..AXES], &record[NAME..PROFILE_NAME]);
-    let mut device = Device::new(id, name);
+    let mut controller = Reading::new(id, name);
     // Before the first state came: a hat at rest has another number
-    device.is_read = record[STATE..][..STATE_SIZE].iter().any(|byte| *byte != 0);
-    device.info.has_force_feedback = int(record, HAS_MOTOR) != 0;
+    controller.is_read = record[STATE..][..STATE_SIZE].iter().any(|byte| *byte != 0);
+    controller.info.has_force_feedback = int(record, HAS_MOTOR) != 0;
     for index in 0..int(record, AXIS_COUNT).min(8) {
         let Some((block, place)) = joystick_axis(record, index) else {
             break;
@@ -275,51 +276,51 @@ fn read_joystick(record: &[u8], calibration: impl Fn(usize) -> [i32; 3]) -> Devi
         let address = usize::from_le_bytes(bytes.unwrap_or_default());
         let value = axis(int(record, STATE + 4 * place), calibration(address));
         let name = ansi::text(&record[block + AXIS_NAME..block + AXIS_SIZE]);
-        device.add_axis(index, value, &name);
+        controller.add_axis(index, value, &name);
     }
     for index in 0..BUTTON_COUNT {
         let is_down = record[BUTTONS + index as usize] & 0x80 != 0;
-        device.add_button(index, is_down, &name_at(record, BUTTON_NAMES, index));
+        controller.add_button(index, is_down, &name_at(record, BUTTON_NAMES, index));
     }
     for index in 0..HAT_COUNT {
         let direction = short(record, HATS + 4 * index as usize) as u16;
         let direction = (direction != u16::MAX).then_some(direction);
-        device.add_hat(index, direction, &name_at(record, HAT_NAMES, index));
+        controller.add_hat(index, direction, &name_at(record, HAT_NAMES, index));
     }
-    device
+    controller
 }
 
 /// `None` if its plugin doesn't tell of it any more: the engine keeps its last state for ever.
-fn read_plugged(record: &[u8]) -> Option<Device> {
+fn read_plugged(record: &[u8]) -> Option<Reading> {
     use plugged::*;
     if int(record, 0) == 0 {
         return None;
     }
     let count = |place: usize, most: i32| i32::from(record[place] as i8).clamp(0, most);
     let name = text_or(&record[PROFILE_NAME..AXIS_NAMES], &record[TYPE_NAME..ID]);
-    let mut device = Device::new(text(&record[ID..ID + 0x28]), name);
+    let mut controller = Reading::new(text(&record[ID..ID + 0x28]), name);
     for index in 0..count(AXIS_COUNT, 6) {
         let place = index as usize;
         let value = short(record, AXES + 2 * place).into();
         let range = [0, 2, 4].map(|part| short(record, AXIS_RANGES + 6 * place + part).into());
         let name = name_at(record, AXIS_NAMES, index);
-        device.add_axis(index, axis(value, range), &name);
+        controller.add_axis(index, axis(value, range), &name);
     }
     let part = |value: i32, end: i32| axis(value, [0, end, 0]);
     for index in 0..count(SLIDER_COUNT, 6) {
         let place = 2 * index as usize;
         let [value, end] = [SLIDERS, SLIDER_ENDS].map(|list| short(record, list + place).into());
         let name = name_at(record, SLIDER_NAMES, index);
-        device.add(InputKind::SLIDER, index, part(value, end), &name);
-        device.info.sliders = index + 1;
+        controller.add(InputKind::SLIDER, index, part(value, end), &name);
+        controller.info.sliders = index + 1;
     }
     for index in 0..count(BUTTON_COUNT, 32) {
         let is_down = record[BUTTONS + index as usize] != 0;
-        device.add_button(index, is_down, &name_at(record, BUTTON_NAMES, index));
+        controller.add_button(index, is_down, &name_at(record, BUTTON_NAMES, index));
     }
     for index in 0..count(HAT_COUNT, 2) {
         let direction = short(record, HATS + 2 * index as usize) as u16;
-        device.add_hat(
+        controller.add_hat(
             index,
             direction.checked_sub(1),
             &name_at(record, HAT_NAMES, index),
@@ -329,10 +330,10 @@ fn read_plugged(record: &[u8]) -> Option<Device> {
         let place = index as usize;
         let [value, end] = [DIALS, DIAL_ENDS].map(|list| i32::from(record[list + place] as i8));
         let name = name_at(record, DIAL_NAMES, index);
-        device.add(InputKind::DIAL, index, part(value, end), &name);
-        device.info.dials = index + 1;
+        controller.add(InputKind::DIAL, index, part(value, end), &name);
+        controller.info.dials = index + 1;
     }
-    Some(device)
+    Some(controller)
 }
 
 /// The record of a joystick, by its place in the engine's list.
@@ -346,13 +347,18 @@ fn joystick(index: i32) -> Option<[u8; JOYSTICK_SIZE]> {
     }
 }
 
-fn read_all() -> Vec<Device> {
+fn read_all() -> Vec<Reading> {
     if !game::is_hooked() {
         return vec![];
     }
-    let has_focus = window::has_focus();
+    let focused = if window::has_focus() {
+        FOCUSED.get().saturating_add(1)
+    } else {
+        0
+    };
+    FOCUSED.set(focused);
     let joysticks = (0..MOST).map_while(joystick).map(|record| {
-        let mut device = read_joystick(&record, |address| {
+        let mut controller = read_joystick(&record, |address| {
             if address == 0 {
                 return [0; 3];
             }
@@ -360,8 +366,8 @@ fn read_all() -> Vec<Device> {
             unsafe { (address as *const [i32; 3]).read_unaligned() }
         });
         // In the background Windows gives no state, and the engine keeps the last one
-        device.is_read &= has_focus;
-        device
+        controller.is_read &= focused >= FRAMES_UNTIL_READ;
+        controller
     });
     // SAFETY: static data.
     let count = unsafe { game::read::<i32>(PLUGGED_COUNT) }.clamp(0, MOST) as usize;
@@ -397,17 +403,19 @@ pub fn frame() -> Vec<(ScriptId, ControllerInput)> {
 }
 
 impl Controllers {
-    fn update(&mut self, mut devices: Vec<Device>) {
-        for device in &mut devices {
-            let is_same = |before: &&Device| *before.info.id == *device.info.id;
-            let before = self.devices.iter().find(is_same);
-            device.press(before);
+    fn update(&mut self, mut readings: Vec<Reading>) {
+        for controller in &mut readings {
+            let is_same = |before: &&Reading| *before.info.id == *controller.info.id;
+            let before = self.readings.iter().find(is_same);
+            controller.press(before);
         }
-        self.devices = devices;
+        self.readings = readings;
     }
 
     fn input(&self, wanted: &ControllerInput) -> Option<&Input> {
-        self.devices.iter().find_map(|device| device.input(wanted))
+        self.readings
+            .iter()
+            .find_map(|controller| controller.input(wanted))
     }
 
     fn pressed_hotkeys(&self) -> Vec<(ScriptId, ControllerInput)> {
@@ -423,30 +431,30 @@ impl Controllers {
     }
 
     fn pressed(&self) -> Vec<ControllerInput> {
-        let of_device = |device: &'_ Device| {
-            let controller = device.info.id;
-            let pressed = device
+        let of_one = |controller: &'_ Reading| {
+            let id = controller.info.id;
+            let pressed = controller
                 .inputs
                 .iter()
                 .filter(|input| input.button.was_pressed);
             pressed
                 .map(|input| ControllerInput {
-                    controller,
+                    controller: id,
                     kind: input.kind,
                     number: input.number,
                 })
                 .collect::<Vec<_>>()
         };
-        self.devices.iter().flat_map(of_device).collect()
+        self.readings.iter().flat_map(of_one).collect()
     }
 }
 
 pub fn list() -> Vec<Controller> {
     with(|controllers| {
         controllers
-            .devices
+            .readings
             .iter()
-            .map(|device| device.info)
+            .map(|controller| controller.info)
             .collect()
     })
 }
@@ -571,14 +579,14 @@ mod tests {
         record
     }
 
-    fn read_wheel(record: &[u8]) -> Device {
+    fn read_wheel(record: &[u8]) -> Reading {
         read_joystick(record, |_| [0, 1000, 500])
     }
 
-    fn values(device: &Device, inputs: &[&str]) -> Vec<f32> {
+    fn values(controller: &Reading, inputs: &[&str]) -> Vec<f32> {
         inputs
             .iter()
-            .map(|text| device.input(&input(text)).unwrap().value)
+            .map(|text| controller.input(&input(text)).unwrap().value)
             .collect()
     }
 
@@ -592,14 +600,14 @@ mod tests {
         put_int(&mut record, STATE + 4 * 6, 1000);
         put_int(&mut record, HATS, 4500);
         record[BUTTONS + 31] = 0x80;
-        let device = read_wheel(&record);
-        let info = device.info;
+        let controller = read_wheel(&record);
+        let info = controller.info;
         assert_eq!((&*info.id, &*info.name), (WHEEL, "Wheel (2)"));
         assert_eq!((info.axes, info.buttons, info.hats), (2, 32, 4));
-        assert!(info.has_force_feedback && device.is_read);
+        assert!(info.has_force_feedback && controller.is_read);
         let read = |kinds: [&str; 4]| {
             let inputs = kinds.map(|kind| format!("{WHEEL} {kind}"));
-            values(&device, &inputs.each_ref().map(String::as_str))
+            values(&controller, &inputs.each_ref().map(String::as_str))
         };
         let axes = ["AXIS 1", "AXIS_NEGATIVE 1", "AXIS 2", "BUTTON 32"];
         assert_eq!(read(axes), [-0.5, 0.5, 1.0, 1.0]);
@@ -640,8 +648,8 @@ mod tests {
         record[BUTTONS] = 1;
         put_short(&mut record, HATS, 27001);
         record[DIALS] = 25;
-        let device = read_plugged(&record).unwrap();
-        assert_eq!(&*device.info.name, "Pad");
+        let controller = read_plugged(&record).unwrap();
+        assert_eq!(&*controller.info.name, "Pad");
         let inputs = [
             "pad-1 AXIS 1",
             "pad-1 SLIDER 1",
@@ -650,7 +658,10 @@ mod tests {
             "pad-1 HAT_UP 1",
             "pad-1 DIAL 1",
         ];
-        assert_eq!(values(&device, &inputs), [0.2, 0.5, 1.0, 1.0, 0.0, 0.25]);
+        assert_eq!(
+            values(&controller, &inputs),
+            [0.2, 0.5, 1.0, 1.0, 0.0, 0.25]
+        );
         put(&mut record, PROFILE_NAME, b"Own pad");
         put_int(&mut record, 0, 1);
         assert_eq!(&*read_plugged(&record).unwrap().info.name, "Own pad");
@@ -660,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn a_device_without_a_range_rests() {
+    fn a_controller_without_a_range_rests() {
         assert_eq!(axis(5, [0, 0, 0]), 0.0);
         assert_eq!(axis(1500, [0, 1000, 500]), 1.0);
     }

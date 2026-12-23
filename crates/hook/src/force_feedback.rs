@@ -22,6 +22,8 @@ const SET_FORCE: u32 = 730;
 const IS_ON: usize = 0x94;
 /// The force at which the motor gives all it can; below zero to turn it around.
 const LIMIT: usize = 0x9C;
+/// The motor gives its share to the power of one more than this.
+const LINEARITY: usize = 0xA4;
 const STATE: usize = 0xA8;
 const RUNNING: i32 = 2;
 /// To the left if positive, unlike the steering and what scripts see.
@@ -58,26 +60,27 @@ thread_local! {
 impl Wheel {
     fn end(&mut self) {
         self.force = 0.0;
-        self.last = None;
     }
 
-    /// The force for now, on a motor with this limit.
-    fn step(&mut self, limit: f32, now: Instant) -> f32 {
+    /// The force for now, on a motor with this limit and linearity.
+    fn step(&mut self, (limit, linearity): (f32, f32), now: Instant) -> f32 {
+        // Counts on after an end, or asking in every other frame would double the change
+        let since = |last| now.duration_since(last).as_secs_f32();
+        let seconds = self.last.map_or(MOST_SECONDS, since).min(MOST_SECONDS);
+        self.last = Some(now);
         let wanted: f32 = self.wanted.iter().map(|(_, force)| force).sum();
-        let share = limit.abs() * MOST_SHARE;
+        let share = limit.abs() * MOST_SHARE.powf(1.0 / (1.0 + linearity.clamp(-1.0, 0.0)));
         let most = MOST.min(share);
-        // Also if the limit is no number, which `min` would pass over
-        if wanted == 0.0 || !share.is_finite() || most <= 0.0 {
+        // Nobody asks, the wheel must not have any, or the limit is no number, which `min` would
+        // pass over
+        if self.wanted.is_empty() || !share.is_finite() || most <= 0.0 {
             self.end();
             return 0.0;
         }
-        let since = |last| now.duration_since(last).as_secs_f32();
-        let seconds = self.last.map_or(MOST_SECONDS, since).min(MOST_SECONDS);
         let change = MOST_CHANGE * seconds;
         let wanted = wanted.clamp(-most, most);
         let step = (wanted - self.force).clamp(-change, change);
         self.force = (self.force + step).clamp(-most, most);
-        self.last = Some(now);
         self.force
     }
 }
@@ -110,10 +113,12 @@ pub fn change(call: &mut EngineCall) {
         return;
     }
     WAS_SENT.set(true);
-    let limit = bindings::record(Control::STEER)
+    let motor = bindings::record(Control::STEER)
         .filter(|_| window::has_focus() && state::is_player_on_track() && !state::is_paused())
-        .map_or(0.0, |record| float(&record, LIMIT));
-    let force = WHEEL.with_borrow_mut(|wheel| wheel.step(limit, Instant::now()));
+        .map_or((0.0, 0.0), |record| {
+            (float(&record, LIMIT), float(&record, LINEARITY))
+        });
+    let force = WHEEL.with_borrow_mut(|wheel| wheel.step(motor, Instant::now()));
     let game = call.argument(1) as *const [f32; 2];
     if force == 0.0 || game.is_null() {
         return;
@@ -130,9 +135,10 @@ pub fn read() -> Option<ForceFeedback> {
     let number = |place| int(&record, place);
     let has_wheel = number(IS_ON) != 0
         && number(STATE) == RUNNING
-        && (number(bindings::DEVICE), number(bindings::KIND)) == (bindings::JOYSTICK, 0)
-        && controllers::has_effect(number(bindings::DEVICE_INDEX), number(bindings::INPUTS));
-    (has_wheel && HAS_FORCE.get()).then(|| ForceFeedback {
+        && bindings::joystick_axis(&record)
+            .is_some_and(|(joystick, axis)| controllers::has_effect(joystick, axis));
+    // In the background the game goes on, but Windows lets nothing through to the wheel
+    (has_wheel && window::has_focus() && HAS_FORCE.get()).then(|| ForceFeedback {
         force: -float(&record, FORCE),
         limit: float(&record, LIMIT).abs(),
     })
@@ -149,7 +155,7 @@ mod tests {
 
     use super::*;
 
-    const USUAL: f32 = 30.0;
+    const USUAL: (f32, f32) = (30.0, 0.0);
 
     fn wheel(wanted: &[(ScriptId, f32)]) -> Wheel {
         Wheel {
@@ -159,11 +165,11 @@ mod tests {
     }
 
     /// The forces of so many steps, 10 ms apart.
-    fn steps(wheel: &mut Wheel, limit: f32, count: u64) -> Vec<f32> {
+    fn steps(wheel: &mut Wheel, motor: (f32, f32), count: u64) -> Vec<f32> {
         let start = wheel.last.unwrap_or_else(Instant::now);
         (1..=count)
             .map(|step| {
-                let force = wheel.step(limit, start + Duration::from_millis(10 * step));
+                let force = wheel.step(motor, start + Duration::from_millis(10 * step));
                 force.round()
             })
             .collect()
@@ -188,13 +194,37 @@ mod tests {
     }
 
     #[test]
+    fn no_way_round_the_limit_of_change() {
+        // Asking for nothing, or for the opposite of another script, is no end
+        let mut wheel = wheel(&[(1, 10.0)]);
+        steps(&mut wheel, USUAL, 9);
+        wheel.wanted = vec![(1, 5.0), (2, -5.0)];
+        assert_eq!(steps(&mut wheel, USUAL, 2), [8.0, 6.0]);
+        // Nor does asking in every other frame give more
+        wheel.wanted.clear();
+        steps(&mut wheel, USUAL, 1);
+        wheel.wanted = vec![(1, 10.0)];
+        assert_eq!(steps(&mut wheel, USUAL, 1), [2.0]);
+    }
+
+    #[test]
+    fn half_the_motor_is_left_if_small_forces_are_raised() {
+        let mut wheel = wheel(&[(1, 10.0)]);
+        let motor = (20.0, -0.4);
+        steps(&mut wheel, motor, 9);
+        assert!(((wheel.force / 20.0).powf(0.6) - 0.5).abs() < 0.001);
+    }
+
+    #[test]
     fn all_scripts_together_stay_below_the_limit() {
         let mut wheel = wheel(&[(1, 10.0), (2, 10.0), (1, 10.0)]);
         assert_eq!(steps(&mut wheel, USUAL, 9)[8], 10.0);
         // A weak motor, turned around, and settings that are nonsense
-        assert_eq!(steps(&mut wheel, -8.0, 1), [4.0]);
-        assert_eq!(steps(&mut wheel, f32::NAN, 1), [0.0]);
-        assert_eq!(steps(&mut wheel, 0.0, 1), [0.0]);
+        assert_eq!(steps(&mut wheel, (-8.0, 0.0), 9)[8], 4.0);
+        assert_eq!(steps(&mut wheel, (f32::NAN, 0.0), 1), [0.0]);
+        assert_eq!(steps(&mut wheel, (30.0, f32::NAN), 1), [0.0]);
+        assert_eq!(steps(&mut wheel, (30.0, -2.0), 1), [0.0]);
+        assert_eq!(steps(&mut wheel, (0.0, 0.0), 1), [0.0]);
     }
 
     #[test]

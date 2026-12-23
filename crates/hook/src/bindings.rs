@@ -20,21 +20,22 @@ const SEARCHED: usize = 64;
 const NAME: usize = 0xC;
 const TYPE: usize = 0x2C;
 const COUNT: usize = 0x30;
-pub const DEVICE: usize = 0x34;
+const DEVICE: usize = 0x34;
 const DEVICE_ID: usize = 0x38;
 /// The device's place in the engine's list, or below zero.
-pub const DEVICE_INDEX: usize = 0x60;
-pub const KIND: usize = 0x64;
+const DEVICE_INDEX: usize = 0x60;
+const KIND: usize = 0x64;
 const INVERTED: usize = 0x68;
-pub const INPUTS: usize = 0x6C;
+const INPUTS: usize = 0x6C;
 
 /// The type of a control with two directions.
 const TWO_WAY: i32 = 2;
 const KEYBOARD: i32 = 1;
-pub const JOYSTICK: i32 = 2;
+const JOYSTICK: i32 = 2;
 const PLUGIN: i32 = 3;
 
-const HATS: [InputKind; 4] = [
+/// Clockwise, as the engine counts them.
+pub const HATS: [InputKind; 4] = [
     InputKind::HAT_UP,
     InputKind::HAT_RIGHT,
     InputKind::HAT_DOWN,
@@ -59,6 +60,14 @@ pub fn record(control: Control) -> Option<Record> {
         .filter(is_used)
 }
 
+/// The place of a joystick in the engine's list and the number of its axis from 0, if the control
+/// is bound to one.
+pub fn joystick_axis(record: &Record) -> Option<(i32, i32)> {
+    let number = |place| int(record, place);
+    ((number(DEVICE), number(KIND)) == (JOYSTICK, 0))
+        .then(|| (number(DEVICE_INDEX), number(INPUTS)))
+}
+
 fn is_used(record: &Record) -> bool {
     int(record, 0) != 0
 }
@@ -80,7 +89,7 @@ fn bound(record: &Record) -> Vec<BoundInput> {
     if count == 0 {
         return vec![];
     }
-    // Both kinds of device have the same inputs, but count them differently
+    // Joysticks and the controllers of plugins have the same inputs, but count them differently
     let kind = match (int(record, DEVICE), int(record, KIND)) {
         (KEYBOARD, _) => return numbers.map(|key| BoundInput::Key(Key(key))).collect(),
         (JOYSTICK | PLUGIN, 0) => InputKind::AXIS,
@@ -187,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn both_kinds_of_device_have_the_same_inputs() {
+    fn both_kinds_of_controller_have_the_same_inputs() {
         let one = |device, kind, input| {
             show(&[
                 (TYPE, 1),

@@ -162,7 +162,7 @@ impl Context {
     }
 
     /// The name of an input for the player, such as `L Trigger` or `Button 3`. The game knows real
-    /// names for some controllers only.
+    /// names for the controllers it has a profile of; for others the hook makes one up.
     pub fn input_name(&self, input: &ControllerInput) -> String {
         // SAFETY: on the main thread, with room for as many bytes as it says.
         let name: Vec<u8> = fill(|out: *mut u8, room| unsafe {
@@ -209,8 +209,12 @@ impl Context {
     /// - What all scripts add together is at most 10, and at most half of what the motor can do.
     ///   More in one call fails.
     /// - It changes by at most 200 per second, so a jolt needs a few frames to build up. It ends at
-    ///   once.
+    ///   once when no script asks for one any more.
     /// - It ends when the game pauses, its window loses the focus, or the kart leaves the track.
+    ///
+    /// The menu of a session with other players doesn't pause the game, so there it goes on. And as
+    /// with the game's own force, the wheel keeps the last one while a script holds up the game, so
+    /// don't wait for anything in a script.
     ///
     /// Without a wheel, or if the player has switched force feedback off, nothing happens. For a
     /// vibration change the sign every few frames; there is no other way to shake a wheel.
@@ -220,8 +224,8 @@ impl Context {
         self.check(status)
     }
 
-    /// The force that the player's wheel got last. `None` if it gets none: off the track and during
-    /// a pause, or because the player steers without force feedback.
+    /// The force that the player's wheel got last. `None` if it gets none: off the track, during
+    /// a pause and in the background, or because the player steers without force feedback.
     pub fn force_feedback(&self) -> Option<ForceFeedback> {
         // SAFETY: on the main thread, with a place for the answer.
         ask(|out| unsafe { (self.api.force_feedback)(self.script, out) })
