@@ -152,7 +152,8 @@ impl Context {
     /// a [script there](crate::Context::set_kart_value). A value that the player's kart doesn't have,
     /// such as the clutch of one without, changes nothing.
     ///
-    /// A value for one player goes before the one for all.
+    /// A value for one player goes before the one for all. The server's own fixed setup doesn't
+    /// limit this.
     ///
     /// - Everybody drives with this in his own game. So [`KARTS`](KartValue::KARTS), the ghost mode,
     ///   is for all: a player for whom it isn't held can still be pushed, and the server still

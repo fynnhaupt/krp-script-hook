@@ -306,11 +306,23 @@ fn check_rules(rules: &EventRules, changes: &[SetupChange]) -> Result<(), String
     })
 }
 
+fn is_players(kart: i32) -> bool {
+    state::player_vehicle().is_some_and(|(number, _)| number == kart)
+}
+
+/// The rules for the setup of a kart. The karts of scripts are only in this game and have none.
+fn rules_for(kart: i32) -> Option<EventRules> {
+    is_players(kart).then(settings::rules).flatten()
+}
+
+/// Whether the event leaves an item of a kart's setup free.
+pub fn leaves_free(kart: i32, item: SetupItem) -> bool {
+    rules_for(kart).is_none_or(|rules| is_free(&rules, item))
+}
+
 pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
     let vehicle = vehicle::find(kart)?;
-    let is_player = state::player_vehicle().is_some_and(|(number, _)| number == kart);
-    // The karts of scripts are only in this game
-    if is_player && let Some(rules) = settings::rules() {
+    if let Some(rules) = rules_for(kart) {
         check_rules(&rules, changes)?;
     }
     let mut record = record(vehicle);
@@ -378,7 +390,7 @@ pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
         }
     }
 
-    if !is_player {
+    if !is_players(kart) {
         return Ok(());
     }
     // The garage opens with the game's copy, and the others learn about it from the network

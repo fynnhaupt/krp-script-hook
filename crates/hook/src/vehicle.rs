@@ -13,11 +13,13 @@ use std::ffi::c_int;
 pub use krp_script_hook_host::scripts::Refusal;
 use krp_script_hook_host::{kart, weather};
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, TorquePoint, Vec3, WorldValue};
+use krp_script_hook_sdk::{
+    Aid, Control, KartValue, Pose, SetupItem, TorquePoint, Vec3, WorldValue,
+};
 
 use crate::acts::SERVER;
 use crate::game::{self, EngineCall};
-use crate::{forces, karts, state};
+use crate::{forces, karts, setup, state};
 
 /// The server's rule against aids. The game doesn't send them then.
 const NO_AIDS: usize = 0x67BA38;
@@ -855,7 +857,32 @@ pub fn value(kart: i32, value: KartValue) -> Option<f32> {
     })
 }
 
+/// The item of the setup that a value stands for. Brake bias and radiator cover aren't among them:
+/// the player's keys change those with a fixed setup too.
+fn setup_item(value: KartValue) -> Option<SetupItem> {
+    Some(match value {
+        KartValue::FUEL => SetupItem::FUEL,
+        KartValue::PRESSURE_FRONT_LEFT => SetupItem::PRESSURE_FRONT_LEFT,
+        KartValue::PRESSURE_FRONT_RIGHT => SetupItem::PRESSURE_FRONT_RIGHT,
+        KartValue::PRESSURE_REAR_LEFT => SetupItem::PRESSURE_REAR_LEFT,
+        KartValue::PRESSURE_REAR_RIGHT => SetupItem::PRESSURE_REAR_RIGHT,
+        KartValue::FINAL_DRIVE => SetupItem::REAR_SPROCKET,
+        _ => return None,
+    })
+}
+
+/// Whether the event's fixed setup lets a script change a value. The server makes that rule, so it
+/// doesn't bind the server.
+fn is_free(script: ScriptId, kart: i32, value: KartValue) -> bool {
+    script == SERVER || setup_item(value).is_none_or(|item| setup::leaves_free(kart, item))
+}
+
 pub fn set_value(script: ScriptId, kart: i32, value: KartValue, amount: f32) -> Result {
+    if !is_free(script, kart, value) {
+        return Err(Refusal::Failed(format!(
+            "the event has a fixed setup with its own {value:?}"
+        )));
+    }
     if value >= KartValue::DRAG {
         return hold_value(script, kart, value, amount);
     }
@@ -1114,8 +1141,18 @@ impl Held {
             self.target = target;
         }
         let Some(target) = target else { return };
+        // The rules can be others than when the script began to hold it
+        let is_free = match self.what {
+            What::Kart(kart, value) => is_free(self.script, kart, value),
+            What::World(_) => true,
+        };
+        let changes = if is_free {
+            changes(self.what, target, self.amount)
+        } else {
+            vec![]
+        };
         // SAFETY: `changes` gives fields of the target, which exists.
-        unsafe { self.change(&changes(self.what, target, self.amount)) };
+        unsafe { self.change(&changes) };
         self.freeze(target, self.amount != 0.0);
     }
 
@@ -1392,6 +1429,24 @@ mod tests {
             ));
         }
         assert!(hold_control(1, Control::CHAT, 1.0).is_err());
+    }
+
+    #[test]
+    fn a_fixed_setup_counts_for_what_the_garage_has() {
+        let values: Vec<_> = KartValue::ALL
+            .iter()
+            .filter(|value| setup_item(**value).is_some())
+            .copied()
+            .collect();
+        let expected = [
+            KartValue::FUEL,
+            KartValue::PRESSURE_FRONT_LEFT,
+            KartValue::PRESSURE_FRONT_RIGHT,
+            KartValue::PRESSURE_REAR_LEFT,
+            KartValue::PRESSURE_REAR_RIGHT,
+            KartValue::FINAL_DRIVE,
+        ];
+        assert_eq!(values, expected);
     }
 
     #[test]

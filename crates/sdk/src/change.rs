@@ -429,6 +429,11 @@ impl Context {
 
     /// Changes a value of a kart. See [`KartValue`] for what stays and what goes on from there. The
     /// state can only be set while the kart is on the track.
+    ///
+    /// Where the event has a [fixed setup](crate::EventRules::has_fixed_setup), the player's kart
+    /// refuses [fuel](KartValue::FUEL), tyre pressures and the [final drive](KartValue::FINAL_DRIVE),
+    /// each unless the server leaves it free. A final drive that is held already has no effect
+    /// meanwhile. Karts that a script has spawned take everything.
     pub fn set_kart_value(&mut self, kart: i32, value: KartValue, amount: f32) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe { (self.api.set_kart_value)(self.script, kart, value, amount) })

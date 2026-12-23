@@ -343,6 +343,7 @@ Read, in `0xcf6b0`, `0xd40b0` and `0x28e40`:
 - It opens only from the pit screens. Loading, saving and changing single values are the same in every kind of session.
 - With a fixed setup the player can still load any setup, but `0x28e40` then puts the server's values back, but for those that stay free. The rows of fixed values are off. The choice of the tyre type is off without `allow_tyres_change`, **but that of the set stays on**: another set of the same type is always allowed.
 - Another tyre type takes the type's first set and its default pressures.
+- **Brake bias and radiator cover stay free while driving**: `0x91b20`, which handles their keys, doesn't read `0x67BA40` or `0x67BA44` (no reference to either in it). Only the garage and `0x28e40` keep to the fixed values.
 - "Reset" makes any set new (492), with a fixed setup too. The button is missing where sets are limited.
 - Saving (`0xc7760`) under a name that is taken asks first (`0xd1a30`). The loaded setup then has the new name.
 
