@@ -1,15 +1,17 @@
-//! What the hook for players and the server hook share: loading and calling scripts, and the way
-//! into the game.
+//! What the hook for players and the server hook share: loading and calling scripts, the way
+//! into the game, and reading a kart and the track there.
 
 pub mod ansi;
 pub mod bytes;
 pub mod channel;
 pub mod game;
 pub mod guard;
+pub mod kart;
 pub mod limit;
 pub mod log;
 pub mod results;
 pub mod scripts;
+pub mod track;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
