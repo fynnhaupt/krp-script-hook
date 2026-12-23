@@ -331,7 +331,7 @@ impl Context {
     /// tells when it changes.
     ///
     /// There is none until the player has joined, for a moment after that, and once the player has
-    /// left.
+    /// left or the server script has stopped. When the event starts again, the server sends them anew.
     pub fn state(&self, key: &str) -> Option<Vec<u8>> {
         let mut value = vec![0; 1024];
         loop {

@@ -90,14 +90,16 @@
 //!
 //! - Messages arrive complete, once each, and in the order they were sent, also on a bad
 //!   connection. They wait for the next frame on the other side.
-//! - Only what is still on its way when the player leaves, loses the connection or loads again for a
-//!   [restart of the event](Context::restart_event) is lost, without an error for the sender. If
+//! - Only what is still waiting or on its way is lost without an error for the sender, when the player
+//!   leaves, loses the connection or loads again for a
+//!   [restart of the event](Context::restart_event), or when one of the two scripts stops. If
 //!   something must not get lost, let the counterpart answer it.
 //! - A name has at most 64 bytes and the data 256 KiB. Turning values into bytes is up to the
 //!   scripts. The name of the scripts themselves may have at most 100 bytes.
 //! - A message of up to 800 bytes goes at once. A larger one goes bit by bit, 256 KiB in about 17
-//!   seconds, and what the script sends after it waits behind it. Other scripts can still send, but
-//!   only one large message at a time goes to each player.
+//!   seconds, or in some minutes while other scripts send as much as they can. What the script sends
+//!   after it waits behind it, and also behind [shared state](#shared-state) that is not sent yet.
+//!   Other scripts can still send, but only one large message at a time goes to each player.
 //! - All scripts together can send 16 KiB at once to each player, and then 16 KiB per second,
 //!   because the connection is shared with laps and session states. A message counts with its data,
 //!   both names and about 40 bytes more. A player's scripts have the same to the server. Large
@@ -142,7 +144,7 @@
 //! - A key has at most 64 bytes. All values of a script for all players may have 64 KiB together,
 //!   and so may those for each player. Each counts with its key and 64 bytes more.
 //! - Values share the limit of the messages, but wait instead of giving an error: 64 KiB take about
-//!   4 seconds.
+//!   4 seconds if nothing else is sent.
 //! - The values for all stay until the script changes them or stops, also when
 //!   [the event starts again](Context::restart_event). Those for a player end when the player
 //!   leaves, and a restart of the event counts as that too.
@@ -320,8 +322,9 @@ impl Context {
     ///
     /// If nobody runs the counterpart, or if the name or the data is too long. Also if one of the
     /// players can't get it, mostly because the scripts have sent too much to this player in a short
-    /// time, or because the player's krp-script-hook is too old for more than 800 bytes: the error names those, and all others get the message. So don't send it to all again. If
-    /// you have to know who gets it, use [`send_message_to`](Self::send_message_to) for each.
+    /// time, or because the player's krp-script-hook is too old for more than 800 bytes. The error
+    /// names those, and all others get the message, so don't send it to all again. If you have to
+    /// know who gets it, use [`send_message_to`](Self::send_message_to) for each.
     pub fn send_message(&mut self, name: &str, data: &[u8]) -> Result<()> {
         // SAFETY: on the main thread, and name and data live until the call returns.
         self.check(unsafe {

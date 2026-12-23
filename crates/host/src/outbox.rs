@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::channel::{Kind, MOST_DATA, MOST_PACKET, PART, Packet};
-use crate::limit::Limit;
+use crate::limit::{Limit, PER_PACKET};
 
 /// What waits leaves this much of what may go at once to small messages.
 const LEFT_FREE: usize = 8 * 1024;
@@ -49,6 +49,8 @@ enum Item {
 struct Queue {
     script: String,
     items: VecDeque<Item>,
+    /// The keys of the values among them
+    keys: BTreeSet<String>,
     /// What its messages count
     waiting: usize,
 }
@@ -104,12 +106,14 @@ impl Outbox {
         script: &str,
         name: &str,
         data: &Rc<[u8]>,
-        packet: usize,
+        packet: Option<usize>,
     ) -> Sending {
         let waiting = self.queues.iter().find(|queue| queue.script == script);
-        if waiting.is_none() && data.len() <= MOST_DATA {
+        if waiting.is_none()
+            && let Some(packet) = packet
+        {
             let is_turn = !self.queues.is_empty() && self.is_turn(now);
-            let reserved = if is_turn { MOST_PACKET + 32 } else { 0 };
+            let reserved = if is_turn { MOST_PACKET + PER_PACKET } else { 0 };
             return if self.limit.has_room(now, packet + reserved) && self.limit.take(now, packet) {
                 Sending::Now
             } else {
@@ -132,17 +136,21 @@ impl Outbox {
     /// The value under a key has changed, or is gone.
     pub fn state(&mut self, now: Instant, script: &str, key: &str, is_there: bool) {
         let is_known = self.known.contains(&(script.into(), key.into()));
-        let is_this = |item: &Item| matches!(item, Item::State { key: waiting } if waiting == key);
         if !is_there && !is_known {
             // The other side has never heard of it, and doesn't have to
-            if let Some(queue) = self.queues.iter_mut().find(|queue| queue.script == script) {
+            let mut queues = self.queues.iter_mut();
+            if let Some(queue) = queues.find(|queue| queue.script == script)
+                && queue.keys.remove(key)
+            {
+                let is_this =
+                    |item: &Item| matches!(item, Item::State { key: waiting } if waiting == key);
                 queue.items.retain(|item| !is_this(item));
             }
             self.drop_empty();
             return;
         }
         let queue = self.queue(now, script);
-        if !queue.items.iter().any(is_this) {
+        if queue.keys.insert(key.into()) {
             queue.items.push_back(Item::State { key: key.into() });
         }
     }
@@ -156,6 +164,7 @@ impl Outbox {
             self.queues.push_back(Queue {
                 script: script.into(),
                 items: VecDeque::new(),
+                keys: BTreeSet::new(),
                 waiting: 0,
             });
             self.queues.len() - 1
@@ -254,6 +263,7 @@ impl Outbox {
             let counts = match queue.items.pop_front() {
                 Some(Item::Message { data, .. }) => data.len() + PER_MESSAGE,
                 Some(Item::State { key }) => {
+                    queue.keys.remove(&key);
                     let known = (queue.script.clone(), key);
                     if matches!(sent.packet, Packet::Cleared { .. }) {
                         self.known.remove(&known);
@@ -321,7 +331,7 @@ mod tests {
 
         fn message(&mut self, script: &str, name: &str, size: usize) -> Sending {
             let data: Rc<[u8]> = (0..size).map(|place| (place * 7 / 3) as u8).collect();
-            let packet = 4 + 1 + script.len() + 1 + name.len() + 2 + size;
+            let packet = (size <= 800).then_some(8 + script.len() + name.len() + size);
             let sending = self.outbox.message(self.now, script, name, &data, packet);
             if sending == Sending::Now {
                 self.arrived.push(format!("{script} {name} {size}"));

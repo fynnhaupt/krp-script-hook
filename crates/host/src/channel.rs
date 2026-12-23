@@ -26,7 +26,7 @@ pub const VERSION: i32 = 2;
 pub const FIRST_VERSION: i32 = 1;
 
 /// Whether the other side takes shared state and what goes in [parts](Packet::Part).
-pub fn takes_parts(version: i32) -> bool {
+pub fn knows_state_and_parts(version: i32) -> bool {
     version >= 2
 }
 
@@ -284,11 +284,13 @@ impl Packet {
     }
 }
 
-/// Fails if a script can't send this message.
-pub fn check_message(script: &str, name: &str, size: usize) -> Result<(), String> {
+/// The packet of a message, or `None` if it has to go in parts. Fails if a script can't send it.
+pub fn message(script: &str, name: &str, data: &[u8]) -> Result<Option<Packet>, String> {
     put_script(&mut vec![], script)?;
     put_name(&mut vec![], "message's name", name)?;
-    check_size(size, MOST_MESSAGE)
+    check_size(data.len(), MOST_MESSAGE)?;
+    let is_small = data.len() <= MOST_DATA;
+    Ok(is_small.then(|| Packet::small(Kind::Message, script.into(), name.into(), data.into())))
 }
 
 /// Fails if a script can't have a value under this key.

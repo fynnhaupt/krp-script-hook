@@ -746,8 +746,9 @@ pub enum Event {
     Chat(ChatLine),
     /// A value of the [server script's state](crate::server#shared-state) is another one now, or
     /// gone: [`Context::state`](crate::Context::state) gives it. Comes for each value that the
-    /// server had set before the player joined, too, and for all of them when the player leaves.
-    /// Only the server script's counterpart gets it.
+    /// server had set before the player joined, too, and for all of them when the server
+    /// script stops, the event starts again or the player leaves. Only the server script's
+    /// counterpart gets it.
     StateChanged {
         /// The name of the value.
         key: Text<65>,

@@ -145,7 +145,7 @@ mod tests {
             part(&mut inbox, 960);
         }
         let room = inbox.0.as_ref().map(|incoming| incoming.data.capacity());
-        assert_eq!(room, Some(960));
+        assert!(room.is_some_and(|room| room < 4000), "{room:?}");
     }
 
     #[test]

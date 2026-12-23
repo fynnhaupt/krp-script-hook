@@ -10,7 +10,7 @@ use std::ffi::c_int;
 use std::rc::Rc;
 use std::time::Instant;
 
-use krp_script_hook_host::channel::{self, Kind, Packet, Permission};
+use krp_script_hook_host::channel::{self, Packet, Permission};
 use krp_script_hook_host::inbox::Inbox;
 use krp_script_hook_host::outbox::{Outbox, Sending};
 use krp_script_hook_host::scripts;
@@ -165,12 +165,12 @@ impl Link {
         if !self.counterparts.contains(script) {
             return Err(format!("the server doesn't run {script}"));
         }
-        if packet.is_none() && !channel::takes_parts(server) {
-            return Err(
-                "the server's krp-server is too old for a message of more than 800 bytes".into(),
-            );
+        if packet.is_none() && !channel::knows_state_and_parts(server) {
+            return Err(format!(
+                "the server's krp-server is too old for a message of more than {} bytes",
+                channel::MOST_DATA
+            ));
         }
-        let packet = packet.unwrap_or(0);
         match self.outbox.message(now, script, name, &data.into(), packet) {
             Sending::Now => Ok(true),
             Sending::Waits => Ok(false),
@@ -259,13 +259,14 @@ fn tell_changes() -> bool {
     let changes = LINK.with_borrow_mut(|link| link.changes(scripts::running()));
     for change in changes {
         if matches!(change, Packet::Hello { .. })
-            && !channel::takes_parts(SERVER_CHANNEL.get())
+            && !channel::knows_state_and_parts(SERVER_CHANNEL.get())
             && scripts::has_scripts()
         {
-            log::warning(
+            log::warning(format!(
                 "this server has an older version of krp-server: scripts get no shared state here, \
-                 and can't send messages of more than 800 bytes",
-            );
+                 and can't send messages of more than {} bytes",
+                channel::MOST_DATA
+            ));
         }
         match change.to_server() {
             Ok(data) if !transmit(&data) => {
@@ -323,13 +324,9 @@ fn transmit(data: &[u8]) -> bool {
 /// Sends a message of a script to the server script of the same name.
 pub fn send(id: ScriptId, name: String, data: Vec<u8>) -> Result<(), Refusal> {
     let script = scripts::name(id);
-    channel::check_message(&script, &name, data.len()).map_err(Refusal::Failed)?;
-    let packet = if data.len() <= channel::MOST_DATA {
-        let packet = Packet::small(Kind::Message, script.clone(), name.clone(), data.clone());
-        Some(packet.to_server().map_err(Refusal::Failed)?)
-    } else {
-        None
-    };
+    let packet = channel::message(&script, &name, &data)
+        .and_then(|packet| packet.map(|packet| packet.to_server()).transpose())
+        .map_err(Refusal::Failed)?;
     if state::connection() != Connection::Joined {
         return Err("the player is not on a server".into());
     }
@@ -348,6 +345,8 @@ pub fn send(id: ScriptId, name: String, data: Vec<u8>) -> Result<(), Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use krp_script_hook_host::channel::Kind;
+
     use super::*;
 
     fn runs(script: &str) -> Packet {
