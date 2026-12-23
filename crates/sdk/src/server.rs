@@ -173,7 +173,7 @@ use std::path::PathBuf;
 use crate::context::{ask, check, fill, text};
 use crate::{
     Ground, KartState, Lap, Log, Offence, Pose, Result, Segment, Session, SessionKind, Standing,
-    TrackInfo, TrackPosition, Vec3,
+    TrackInfo, TrackPosition, Vec3, Weather,
 };
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
@@ -406,9 +406,9 @@ impl Context {
     /// The version of krp-script-hook that this player has, whether or not a counterpart runs there.
     ///
     /// The player's hook tells it a moment after [`Event::PlayerJoined`]. If there is still none after
-    /// a second or two, the player has no hook, or one from before it told its version. If
-    /// [the scripts of players are off](crate#on-a-server), there is never one. Like all that comes
-    /// from a player, it can be made up.
+    /// a second or two, the player has no hook, or one from before it told its version. The first
+    /// versions that told it did so only where [scripts of players are allowed](crate#on-a-server).
+    /// Like all that comes from a player, it can be made up.
     pub fn hook_version(&self, player: PlayerId) -> Option<HookVersion> {
         // SAFETY: on the main thread, with a place for the answer.
         ask(|out| unsafe { (self.api.hook_version)(self.script, player, out) })
@@ -694,6 +694,74 @@ impl Context {
     /// The middle of each place of the starting grid, the pole first, facing as its kart does.
     pub fn grid(&self) -> Vec<Pose> {
         self.list(self.api.grid)
+    }
+}
+
+/// # Weather and the ground
+///
+/// All drivers get what is changed here while they drive, without a new start of the event. Each
+/// change to the ground reaches a player within seconds; rubber and marbles as soon as he is on the track.
+impl Context {
+    /// How wet the track is as a whole, from `0` to `1`. [`ground`](Self::ground) tells it for a place,
+    /// which karts may have driven dry.
+    pub fn track_wetness(&self) -> Option<f32> {
+        self.ask(self.api.track_wetness)
+    }
+
+    /// Makes the whole track as wet as this, from `0` to `1`. The dry line that the karts have made is
+    /// gone with it.
+    ///
+    /// From then on the game goes on by itself: in rain the track gets wetter, from dry to wet in
+    /// about 20 minutes, and otherwise it dries, in some hours. Water changes the grip at once, but not
+    /// the tyres, which each driver has to choose in the pit.
+    ///
+    /// While another script [holds the weather](Self::hold_weather), this fails with
+    /// [`Error::Taken`](crate::Error::Taken).
+    pub fn set_track_wetness(&mut self, wetness: f32) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.set_track_wetness)(self.script, wetness) })
+    }
+
+    /// Puts the ground back to what the track came with: the rubber on the line, and the marbles
+    /// beside it go. The track stays as wet as it is, and soft ground as it was driven. A server that has
+    /// the dynamic surface switched off has neither rubber nor marbles, so nothing happens there.
+    pub fn reset_track_surface(&mut self) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.reset_track_surface)(self.script) })
+    }
+
+    /// Changes the weather of the running event until [`release_weather`](Self::release_weather), also
+    /// for its next sessions. Every part of it can be changed again at any time.
+    ///
+    /// The first script that holds the weather keeps it until it releases it or stops, or another event
+    /// starts; for others this fails with [`Error::Taken`](crate::Error::Taken). An event that starts
+    /// again gets the weather of its settings, so hold it anew at [`Event::EventStarted`] if it should
+    /// stay.
+    ///
+    /// The track is as wet as given here at first, and then goes on as described for
+    /// [`set_track_wetness`](Self::set_track_wetness). It is set again only when that number changes.
+    ///
+    /// What a player gets depends on krp-script-hook in his game:
+    ///
+    /// - With it he has it all within about two seconds, also where the server
+    ///   [forbids scripts of players](crate#on-a-server): sky, light, temperatures, wind and
+    ///   the density of the air. Another sky makes his game stand still for about 0.1 seconds.
+    /// - Without it, or with a version older than this function, only the wet track is there at once. The
+    ///   sky, the wind and the air stay as they were until the next session begins. So for a fair
+    ///   race, change them between two sessions, or only the wetness.
+    ///
+    /// Who joins later has the weather of that moment in both cases. A script in a player's game can hold
+    /// a weather of its own there, which goes first.
+    pub fn hold_weather(&mut self, weather: &Weather) -> Result<()> {
+        // SAFETY: on the main thread, and the weather lives until the call returns.
+        self.check(unsafe { (self.api.hold_weather)(self.script, weather) })
+    }
+
+    /// Brings the server's own weather back, if this script holds another, and makes the track as wet as
+    /// it was before.
+    pub fn release_weather(&mut self) {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.release_weather)(self.script) };
     }
 }
 

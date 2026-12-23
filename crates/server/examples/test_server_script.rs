@@ -11,7 +11,9 @@ use std::fs;
 use krp_script_hook_sdk::server::{
     Context, Event, EventPlan, EventWeather, Player, PlayerId, Rules, Script, StartKind,
 };
-use krp_script_hook_sdk::{Conditions, Error, Offence, Result, SessionKind, Vec3, server_script};
+use krp_script_hook_sdk::{
+    Conditions, Error, Offence, Result, SessionKind, Vec3, Weather, server_script,
+};
 
 use stream::{Check, Stream};
 
@@ -197,6 +199,22 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
         "last" => context.drop_to_last(number(rest), Offence::TOO_SLOW),
         "disqualify" => context.disqualify(number(rest)),
         "start" => context.start_session(session_kind(rest)),
+        "wet" => context.set_track_wetness(rest.parse().unwrap_or(f32::NAN)),
+        "clean" => context.reset_track_surface(),
+        // The sky, and if given the wetness, the wind and the temperature of the air
+        "weather" => {
+            let numbers: Vec<f32> = rest.split(' ').flat_map(str::parse).collect();
+            let given = |index: usize| numbers.get(index).copied();
+            let mut weather = Weather::new(Conditions(given(0).unwrap_or(-1.0) as i32));
+            weather.wetness = given(1).unwrap_or(weather.wetness);
+            weather.wind_speed = given(2).unwrap_or(0.0);
+            weather.air_temperature = given(3).unwrap_or(weather.air_temperature);
+            context.hold_weather(&weather)
+        }
+        "release" => {
+            context.release_weather();
+            Ok(())
+        }
         "restart" => {
             let parts = rest.split_whitespace();
             context.restart_event(&parts.fold(EventPlan::new(), planned))
@@ -275,6 +293,7 @@ impl Script for TestScript {
                 "name" => log.warning(context.name()),
                 "read" => read(context),
                 "track" => read_track(context),
+                "wetness" => log.info(format!("wetness {:?}", context.track_wetness())),
                 command => match act(context, command) {
                     Some(result) => log.info(format!("{command}: {result:?}")),
                     None => misbehave(command),

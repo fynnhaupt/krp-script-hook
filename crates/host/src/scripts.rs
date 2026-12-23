@@ -400,6 +400,46 @@ pub fn answer(id: ScriptId, run: impl FnOnce(&mut Host) -> Result<(), (Status, S
     result.unwrap_or(abi::FAILED)
 }
 
+/// Why a script doesn't get what it wants.
+#[derive(Debug, PartialEq)]
+pub enum Refusal {
+    /// This script has it
+    Taken(ScriptId),
+    Failed(String),
+}
+
+impl From<&str> for Refusal {
+    fn from(text: &str) -> Self {
+        Self::Failed(text.to_owned())
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Self::Failed(text)
+    }
+}
+
+/// The error for what another script has.
+pub fn taken(host: &Host, owner: ScriptId) -> (Status, String) {
+    let owner = host.script(owner).map(|script| script.name.clone());
+    (abi::TAKEN, owner.unwrap_or_default())
+}
+
+/// Does something for a script. The game tells the hook at once what that causes, and may crash,
+/// so the state of the scripts must not be borrowed meanwhile.
+pub fn attempt<E: Into<Refusal>>(id: ScriptId, action: impl FnOnce() -> Result<(), E>) -> Status {
+    let result = ask(Err(Refusal::from("the hook failed")), || {
+        action().map_err(Into::into)
+    });
+    answer(id, |host| {
+        result.map_err(|refusal| match refusal {
+            Refusal::Taken(owner) => taken(host, owner),
+            Refusal::Failed(reason) => (abi::FAILED, reason),
+        })
+    })
+}
+
 /// Copies a text of a script into its buffer.
 ///
 /// # Safety

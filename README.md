@@ -80,7 +80,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do. [`free_camera`](crates/sdk/examples/free_camera.rs), for example, flies around the track, hides the game's dash and names meanwhile, and saves screenshots. [`boosts`](crates/sdk/examples/boosts.rs) lays boost strips and soft areas on the track that push and brake the kart, and [`tuning`](crates/sdk/examples/tuning.rs) changes its power, grip and gravity and lets it drive through walls and other karts. [`inspector`](crates/sdk/examples/inspector.rs) logs what a script can know, such as what the karts touch, which parts come off, and the state of the tyres.
 
-A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings, setups and karts, down to the throttle and the ground under each wheel. It knows the track with its centre line, checkpoints, pit stalls and grid. It can write to players, kick or ban them, give a driver a time penalty, drop one to the last place or disqualify him, start a session, restart the event on another track, in other weather or with other sessions and rules, and end the server. The results of a session stay readable while the event goes on.
+A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings, setups and karts, down to the throttle and the ground under each wheel. It knows the track with its centre line, checkpoints, pit stalls and grid. It can write to players, kick or ban them, give a driver a time penalty, drop one to the last place or disqualify him, start a session, change the weather and the wetness of the track while drivers are on it, restart the event on another track, in other weather or with other sessions and rules, and end the server. The results of a session stay readable while the event goes on.
 
 A server script and a script of the same name in the players' games can send each other messages, for example to show a text of the server on the players' screens. Both have to lie in a folder with that name, one in the server's `scripts` folder and one in the game's:
 
@@ -93,6 +93,8 @@ fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) { /* ... *
 ```
 
 A message has a name of up to 64 bytes and up to 256 KiB of data. Large ones are sent bit by bit, 16 KiB per second. Messages arrive once each and in order while the player stays connected, and what can't be sent gives an error. What a player's game sends can be forged, so a server script has to check it. That goes for the state of a kart too.
+
+A weather that a server script changes shows at once for players who have the hook, also with `--no-player-scripts`. The others drive on the wet track at once too, but see the new sky from the next session on.
 
 For what holds until it changes, such as a score, a server script shares a value. Who joins later gets it too:
 
@@ -117,6 +119,7 @@ Examples:
 - [`server_sprint_cup`](crates/sdk/examples/server_sprint_cup.rs): gives the event a short qualifying and a short race, and keeps the points of an evening
 - [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties and ban from the chat, and keeps a list of the banned
 - [`server_track_limits`](crates/sdk/examples/server_track_limits.rs): warns drivers who leave the track with all four wheels
+- [`server_showers`](crates/sdk/examples/server_showers.rs): lets a shower pass over the track every quarter of an hour
 - [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts and the best lap on the players' screens and tell the server who has seen them
 
 ## Crates

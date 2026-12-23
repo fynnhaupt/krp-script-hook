@@ -14,11 +14,12 @@ use krp_script_hook_host::channel::{self, Kind, Packet};
 use krp_script_hook_host::inbox::Inbox;
 use krp_script_hook_host::limit::Limit;
 use krp_script_hook_host::outbox::{Outbox, Sending};
+use krp_script_hook_host::weather::Record;
 use krp_script_hook_host::{game, log, scripts};
 use krp_script_hook_sdk::server::abi::{Bytes, Call, Message, ScriptId, Str};
 use krp_script_hook_sdk::server::{Event, HookVersion, Player, PlayerId};
 
-use crate::{packets, players, state};
+use crate::{packets, players, state, weather};
 
 /// Engine call: reads what a client has sent
 const READ: c_int = 800;
@@ -41,6 +42,8 @@ struct Guest {
     is_flooding: bool,
     /// The log says that the hook is older
     is_known_as_old: bool,
+    /// The weather that the hook was told last
+    weather: Option<Record>,
 }
 
 impl Default for Guest {
@@ -56,6 +59,7 @@ impl Default for Guest {
             stopped: vec![],
             is_flooding: false,
             is_known_as_old: false,
+            weather: None,
         }
     }
 }
@@ -177,8 +181,11 @@ impl Guests {
                 }
                 false
             }
-            // Only the server has state
-            Packet::State { .. } | Packet::Cleared { .. } | Packet::Part { .. } => false,
+            // Only the server has state and weather
+            Packet::State { .. }
+            | Packet::Cleared { .. }
+            | Packet::Part { .. }
+            | Packet::Weather(_) => false,
         };
         is_news.then_some(packet)
     }
@@ -249,6 +256,17 @@ impl Guests {
         stopped
     }
 
+    /// Whose hooks have to be told this weather.
+    fn without_weather(&self, weather: Record) -> Vec<PlayerId> {
+        let guests = self.0.iter();
+        guests
+            .filter(|(_, guest)| {
+                channel::knows_weather(guest.channel) && guest.weather != Some(weather)
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// A value of a script has changed for one player, or for all. `is_there` tells whether a
     /// player has one now.
     fn change_state(
@@ -290,13 +308,14 @@ pub fn receive(client: c_int) -> bool {
     }
     let player = PlayerId(client);
     // Who hasn't joined can't be told to a script
-    if !crate::allows_player_scripts() || !players::is_joined(player) {
+    if !players::is_joined(player) {
         return true;
     }
+    // A hook says who it is also where scripts are off, as it still gets the weather
+    let is_running = |script: &str| crate::allows_player_scripts() && scripts::is_running(script);
     let data = &data[..(size.max(0) as usize).min(packets::MOST_DATA)];
-    let packet = GUESTS.with_borrow_mut(|guests| {
-        guests.receive(Instant::now(), player, data, scripts::is_running)
-    });
+    let packet =
+        GUESTS.with_borrow_mut(|guests| guests.receive(Instant::now(), player, data, is_running));
     if let Some(packet) = packet
         && let Some(player) = players::joined(player)
     {
@@ -426,6 +445,24 @@ pub fn frame() {
         send_state(player);
         send_waiting(now, player);
     }
+    weather::frame(now);
+    if let Some(weather) = weather::for_players() {
+        send_weather(weather);
+    }
+}
+
+/// Tells the hooks of the players the weather of now. The game itself uses a new one only from the
+/// next session on.
+fn send_weather(weather: Record) {
+    for player in GUESTS.with_borrow(|guests| guests.without_weather(weather)) {
+        if transmit(player, &Packet::Weather(weather)) {
+            GUESTS.with_borrow_mut(|guests| {
+                if let Some(guest) = guests.0.get_mut(&player) {
+                    guest.weather = Some(weather);
+                }
+            });
+        }
+    }
 }
 
 /// Sends a player what waits. The list isn't borrowed while the game sends, as that may crash.
@@ -481,6 +518,8 @@ pub fn send(id: ScriptId, to: Option<PlayerId>, name: String, data: Vec<u8>) -> 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use krp_script_hook_sdk::{Conditions, Weather};
 
     use super::*;
 
@@ -761,6 +800,37 @@ mod tests {
             "it didn't go to the players with these numbers: 11, 13 (the game didn't send it)"
         );
         assert_eq!(ready(&[MAX]).send(|_| true), Ok(()));
+    }
+
+    #[test]
+    fn only_hooks_that_know_the_weather_get_it_and_only_once() {
+        let mut guests = Guests::default();
+        let old = PlayerId(13);
+        for (player, channel) in [(MAX, 3), (ZOE, 9), (old, 2)] {
+            receive(&mut guests, player, &hello(channel));
+        }
+        // One that hasn't said who it is
+        receive(&mut guests, PlayerId(14), &runs("radio"));
+        let [sun, rain] = [Conditions::CLEAR, Conditions::RAIN]
+            .map(|conditions| Record::from(&Weather::new(conditions)));
+        assert_eq!(guests.without_weather(rain), [MAX, ZOE]);
+        guests.0.get_mut(&MAX).unwrap().weather = Some(rain);
+        assert_eq!(guests.without_weather(rain), [ZOE]);
+        assert_eq!(guests.without_weather(sun), [MAX, ZOE]);
+        // The server takes none from a player
+        assert_eq!(receive(&mut guests, MAX, &Packet::Weather(sun)), None);
+        assert_eq!(guests.without_weather(rain), [ZOE]);
+    }
+
+    #[test]
+    fn where_scripts_are_off_a_hook_still_says_who_it_is() {
+        let mut guests = Guests::default();
+        for packet in [hello(3), runs("radio"), message("radio", &[1])] {
+            let data = packet.to_server().unwrap();
+            let news = guests.receive(Instant::now(), MAX, &data, |_| false);
+            assert_eq!(news, None);
+        }
+        assert!(guests.0[&MAX].hook.is_some() && !guests.runs(MAX, "radio"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
 
 use crate::players::Gone;
-use crate::{chat, messages, players, sessions, setups};
+use crate::{chat, messages, players, sessions, setups, weather};
 
 /// Game events; the first argument is mostly the client
 const EVENT_START: c_int = 5;
@@ -108,6 +108,7 @@ pub fn after(id: c_int, a: c_int, result: c_int) {
     match id {
         EVENT_START if result == 0 => {
             start();
+            weather::start_event();
             scripts::event_later(Event::EventStarted);
         }
         // Otherwise the game refuses the player

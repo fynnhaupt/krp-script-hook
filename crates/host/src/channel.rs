@@ -15,19 +15,25 @@
 use krp_script_hook_sdk::server::HookVersion;
 
 use crate::bytes;
+use crate::weather::Record;
 
 /// The kind of all data between the hooks. The game's own go from 1 to 20 to a player, and from 0 to
 /// 3 to the server.
 pub const KIND: i32 = 0x4B52;
 
 /// The version of the channel, which goes up when a packet is added.
-pub const VERSION: i32 = 2;
+pub const VERSION: i32 = 3;
 /// That of a hook that says nothing about it.
 pub const FIRST_VERSION: i32 = 1;
 
 /// Whether the other side takes shared state and what goes in [parts](Packet::Part).
 pub fn knows_state_and_parts(version: i32) -> bool {
     version >= 2
+}
+
+/// Whether the other side knows the [weather](Packet::Weather) of a server.
+pub fn knows_weather(version: i32) -> bool {
+    version >= 3
 }
 
 /// Whether the server lets its players run scripts. Sent to each of them before they have loaded.
@@ -99,8 +105,8 @@ impl Kind {
     const STATE: u8 = 1;
 }
 
-/// What both sides send each other about a script, which goes by its name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What both sides send each other, mostly about a script, which goes by its name.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Packet {
     /// The script runs on the sender's side. The server says it only in answer to a player.
     Runs { script: String },
@@ -132,6 +138,9 @@ pub enum Packet {
     },
     /// The next [`PART`] bytes, or what is left.
     Part { data: Vec<u8> },
+    /// The weather of the running session is this from now on. Only from the server, and whether or not
+    /// it lets its players run scripts.
+    Weather(Record),
 }
 
 impl Packet {
@@ -143,6 +152,7 @@ impl Packet {
     const CLEARED: i32 = 7;
     const START: i32 = 8;
     const PART: i32 = 9;
+    const WEATHER: i32 = 10;
 
     /// The packet with a small message, or a small value under its key.
     pub fn small(kind: Kind, script: String, name: String, data: Vec<u8>) -> Self {
@@ -209,6 +219,10 @@ impl Packet {
                 content.extend(data);
                 Self::PART
             }
+            Self::Weather(record) => {
+                content.extend(record.encode());
+                Self::WEATHER
+            }
         };
         Ok((number, content))
     }
@@ -265,6 +279,9 @@ impl Packet {
                 (1..=PART)
                     .contains(&data.len())
                     .then(|| Self::Part { data: data.into() })?
+            }
+            Self::WEATHER => {
+                Self::Weather(Record::decode(rest.split_off(..Record::SIZE)?.as_array()?)?)
             }
             _ => return None,
         };
@@ -371,6 +388,8 @@ fn take_text(rest: &mut &[u8], most: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use krp_script_hook_sdk::{Conditions, Weather};
+
     use super::*;
 
     fn message(name: &str, data: &[u8]) -> Packet {
@@ -403,6 +422,9 @@ mod tests {
         assert_eq!(large, b"\x08\0\0\0\0\x05radio\x03map\xe8\x03\0\0");
         let part = Packet::Part { data: vec![7, 8] }.to_server().unwrap();
         assert_eq!(part, b"\x09\0\0\0\x07\x08");
+        let record = Record::from(&Weather::new(Conditions::RAIN));
+        let weather = Packet::Weather(record).to_server().unwrap();
+        assert_eq!(weather, [&[10, 0, 0, 0][..], &record.encode()].concat());
     }
 
     #[test]
@@ -417,7 +439,7 @@ mod tests {
 
     #[test]
     fn the_version_of_the_server_comes_with_the_permission() {
-        assert_eq!(Permission::version(&Permission::Allowed.encode()), 2);
+        assert_eq!(Permission::version(&Permission::Allowed.encode()), 3);
         assert_eq!(Permission::version(&[1, 0, 0, 0, 1, 0, 0, 0]), 1);
         assert_eq!(Permission::version(&[9, 0]), 1);
     }
@@ -461,6 +483,7 @@ mod tests {
             start(Kind::Message, 262_144),
             Packet::Part { data: vec![7; 960] },
             Packet::Part { data: vec![7] },
+            Packet::Weather(Record::from(&Weather::new(Conditions::RAIN))),
         ] {
             let sent = packet.to_server().unwrap();
             assert_eq!(Packet::from_player(&sent), Some(packet));
@@ -506,6 +529,7 @@ mod tests {
         let too_long_name = [&[4, 0, 0, 0, 1, b's', 65][..], &[b'n'; 65], &[0, 0]].concat();
         let too_much_data = [&[4, 0, 0, 0, 1, b's', 0, 0x21, 3][..], &[0; 801]].concat();
         let too_long_script = [&[2, 0, 0, 0, 101][..], &[b's'; 101]].concat();
+        let rain = Record::from(&Weather::new(Conditions::RAIN)).encode();
         for wrong in [
             &longer[..],
             &too_long_name,
@@ -522,8 +546,12 @@ mod tests {
             // Parts with nothing and with too much
             &[9, 0, 0, 0],
             &[&[9, 0, 0, 0][..], &[1; 961]].concat(),
+            // Weather that is cut short, that has something behind it, and with a density of 0
+            &[&[10, 0, 0, 0][..], &rain[..23]].concat(),
+            &[&[10, 0, 0, 0][..], &rain, &[0]].concat(),
+            &[&[10, 0, 0, 0][..], &rain[..12], &[0; 4], &rain[16..]].concat(),
             // A number that doesn't exist, one that is negative, and a text that isn't UTF-8
-            &[10, 0, 0, 0, 1, b's'],
+            &[11, 0, 0, 0, 1, b's'],
             &[0xFF, 0xFF, 0xFF, 0xFF, 1, b's'],
             &[2, 0, 0, 0, 2, 0xC3, 0x28],
             &[0xFF; 1000],
@@ -534,8 +562,8 @@ mod tests {
 
     #[test]
     fn a_permission_has_its_place_in_the_packet() {
-        assert_eq!(Permission::Allowed.encode(), [2, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(Permission::Forbidden.encode(), [2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(Permission::Allowed.encode(), [3, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(Permission::Forbidden.encode(), [3, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

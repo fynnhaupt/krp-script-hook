@@ -334,6 +334,13 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("start FINAL", "no server"),
         ("start HEAT", "HEAT can't be started"),
         ("restart essay rain", "no server"),
+        ("wet 0.5", "no server"),
+        ("wet 1.5", "1.5 is not from 0 to 1"),
+        ("wet nan", "NaN is not from 0 to 1"),
+        ("clean", "no server"),
+        ("weather 2", "no server"),
+        ("weather 3", "there is no Conditions(3)"),
+        ("weather 2 1 51", "51 is not from 0 to 50"),
         ("restart name=Cup race=5 rules=no_aids", "no server"),
     ] {
         server.command("lost", command);
@@ -354,6 +361,11 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     assert_eq!(logged("lost").pop().unwrap(), "runs 11: false");
     server.command("lost", "away 11");
     assert_eq!(logged("lost").pop().unwrap(), "away 11: false");
+    server.command("lost", "wetness\nrelease");
+    assert_eq!(
+        logged("lost").split_off(logged("lost").len() - 2),
+        ["wetness None", "release: Ok(())"]
+    );
     server.command("lost", "hook 11");
     assert_eq!(logged("lost").pop().unwrap(), "hook 11: None");
 }
