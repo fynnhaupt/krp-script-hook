@@ -700,7 +700,7 @@ impl Context {
 /// # Weather and the ground
 ///
 /// All drivers get what is changed here while they drive, without a new start of the event. Each
-/// change to the ground reaches a player within about two seconds.
+/// change to the ground reaches a player within seconds; rubber and marbles as soon as he is on the track.
 impl Context {
     /// How wet the track is as a whole, from `0` to `1`. [`ground`](Self::ground) tells it for a place,
     /// which karts may have driven dry.
@@ -740,7 +740,7 @@ impl Context {
     ///
     /// What a player gets depends on krp-script-hook in his game:
     ///
-    /// - With it he has it all within a second, also where the server
+    /// - With it he has it all within about two seconds, also where the server
     ///   [forbids scripts of players](crate#on-a-server): sky, light, temperatures, wind and
     ///   the density of the air. Another sky makes his game stand still for about 0.1 seconds.
     /// - Without it, or with a version older than this function, only the wet track is there at once. The

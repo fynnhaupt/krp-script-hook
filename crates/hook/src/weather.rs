@@ -51,8 +51,6 @@ struct HeldWeather {
     /// What the game had in each of the records that have `record` now
     before: Vec<(*mut Record, Record)>,
     wetness_before: f32,
-    /// How wet the track was made last, by the script or by a server elsewhere
-    on_track: f32,
 }
 
 impl HeldWeather {
@@ -68,15 +66,16 @@ impl HeldWeather {
         self.before.push((place, record));
     }
 
-    /// Notes how wet somebody else's server has made the track. Nothing else changes that in the
-    /// player's world, and what doesn't change isn't sent again.
-    fn note_wetness(&mut self, now: f32) {
-        /// Far less than rain or sun changes at a time
-        const TOLERANCE: f32 = 1e-4;
-        if (now - self.on_track).abs() > TOLERANCE {
+    /// Notes how wet somebody else's server has made the track, which nothing else changes in the
+    /// player's world. Returns true if it did.
+    fn note_wetness(&mut self, now: f32) -> bool {
+        /// Far more than a wetness changes on its way through the engine
+        const TOLERANCE: f32 = 1e-6;
+        let is_other = (now - self.wetness).abs() > TOLERANCE;
+        if is_other {
             self.wetness_before = now;
-            self.on_track = now;
         }
+        is_other
     }
 
     /// Notes what the records of the current session have, unless it is the script's.
@@ -261,11 +260,10 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
             held.record = record;
             // The track goes on drying in the meantime, and keeps its dry line
             let is_other = held.wetness != weather.wetness;
-            held.wetness = weather.wetness;
-            if is_other {
+            if is_other && !has_server() {
                 held.note_wetness(exact_wetness());
-                held.on_track = weather.wetness;
             }
+            held.wetness = weather.wetness;
             Ok(is_other.then_some(weather.wetness))
         }
         None => {
@@ -275,7 +273,6 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
                 wetness: weather.wetness,
                 before: vec![],
                 wetness_before: exact_wetness(),
-                on_track: weather.wetness,
             };
             new.note_current();
             new.record = record;
@@ -569,22 +566,20 @@ pub fn frame(elapsed: f32) {
         }
     }
     follow_server();
-    // The next session of an event starts with weather of its own, and a server may change it
+    // The next session of an event starts with weather of its own, and a server may change it. One
+    // elsewhere also goes on sending how wet its track is
     let is_other = |held: &mut HeldWeather| {
         // SAFETY: static data.
         let now = unsafe { record()?.read() };
         let is_elsewhere = !has_server();
-        if is_elsewhere {
-            held.note_wetness(exact_wetness());
-        }
+        let is_wetness_other = is_elsewhere && held.note_wetness(exact_wetness());
         if now == held.record {
-            return None;
+            return is_wetness_other.then_some((held.record, held.wetness));
         }
         held.note_current();
         if !is_elsewhere && now.conditions == Conditions::RAIN.0 {
             held.wetness_before = 1.0;
         }
-        held.on_track = held.wetness;
         Some((held.record, held.wetness))
     };
     let wanted = WEATHER.with_borrow_mut(|held| held.as_mut().and_then(is_other));
@@ -615,14 +610,11 @@ mod tests {
             wetness: 1.0,
             before: vec![],
             wetness_before: 0.25,
-            on_track: 1.0,
         };
-        held.note_wetness(0.999_999);
+        assert!(!held.note_wetness(1.0));
         assert_eq!(held.wetness_before, 0.25);
-        // The server sends a drying track, and then goes on
-        held.note_wetness(0.5);
-        held.note_wetness(0.499);
-        assert_eq!((held.wetness_before, held.on_track), (0.499, 0.499));
+        assert!(held.note_wetness(0.5));
+        assert_eq!(held.wetness_before, 0.5);
     }
 
     #[test]
