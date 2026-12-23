@@ -373,7 +373,7 @@ unsafe extern "C" fn api_track_wetness(_id: ScriptId, out: *mut f32) -> Status {
 }
 
 unsafe extern "C" fn api_set_track_wetness(id: ScriptId, wetness: f32) -> Status {
-    attempt(id, || weather::set_track_wetness(wetness))
+    attempt(id, || weather::set_track_wetness(id, wetness))
 }
 
 unsafe extern "C" fn api_reset_track_surface(id: ScriptId) -> Status {

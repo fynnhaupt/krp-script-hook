@@ -714,14 +714,17 @@ impl Context {
     /// From then on the game goes on by itself: in rain the track gets wetter, from dry to wet in
     /// about 20 minutes, and otherwise it dries, in some hours. Water changes the grip at once, but not
     /// the tyres, which each driver has to choose in the pit.
+    ///
+    /// While another script [holds the weather](Self::hold_weather), this fails with
+    /// [`Error::Taken`](crate::Error::Taken).
     pub fn set_track_wetness(&mut self, wetness: f32) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.set_track_wetness)(self.script, wetness) })
     }
 
-    /// Puts the ground back to what the track came with: the rubber on the line, the marbles beside it
-    /// and the ruts in soft ground go. The track stays as wet as it is. It is what the game does for
-    /// `!track reset` in the chat, without a poll.
+    /// Puts the ground back to what the track came with: the rubber on the line, and the marbles
+    /// beside it go. The track stays as wet as it is, and soft ground as it was driven. A server that has
+    /// the dynamic surface switched off has neither rubber nor marbles, so nothing happens there.
     pub fn reset_track_surface(&mut self) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.reset_track_surface)(self.script) })

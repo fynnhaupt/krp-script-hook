@@ -19,13 +19,9 @@ const RECORDS: usize = 0x562F90;
 /// What the game sends of it: the records, and the number that picks the sky
 const SENT_SIZE: c_int = 100;
 /// The session message with the weather
-const WEATHER: c_int = 8;
-/// How wet the whole track is, as a share of `i32::MAX`
-const WETNESS: usize = 0x961010;
-/// Engine calls that put something back to what the track came with: rubber, marbles, and the
-/// height of soft ground
-const RESETS: [c_int; 3] = [317, 327, 349];
-const WORLD: c_int = 2;
+const WEATHER_MESSAGE: c_int = 8;
+/// Engine calls that put something back to what the track came with: rubber and marbles
+const RESETS: [c_int; 2] = [317, 327];
 
 /// A script may change the weather in every frame, but the players share the connection with laps
 /// and messages.
@@ -66,6 +62,14 @@ fn has_event() -> bool {
     sessions::event_kind() != EventKind::NONE
 }
 
+fn require_event() -> Result<(), Refusal> {
+    if has_event() {
+        Ok(())
+    } else {
+        Err("there is no server".into())
+    }
+}
+
 fn session() -> i32 {
     sessions::current().map_or(0, |now| now.session)
 }
@@ -89,41 +93,42 @@ fn set(records: &Records) {
 
 fn wetness() -> f32 {
     // SAFETY: static data; the callers have an event.
-    let wetness: i32 = unsafe { game::read(WETNESS) };
-    (f64::from(wetness) / f64::from(i32::MAX)) as f32
+    unsafe { SERVER.wetness() }
 }
 
 pub fn track_wetness() -> Option<f32> {
     has_event().then(wetness)
 }
 
-pub fn set_track_wetness(to: f32) -> Result<(), Refusal> {
+pub fn set_track_wetness(script: ScriptId, to: f32) -> Result<(), Refusal> {
     check_range(to, 0.0..=1.0)?;
-    if !has_event() {
-        return Err("there is no server".into());
-    }
+    require_event()?;
+    HELD.with_borrow_mut(|held| match held {
+        Some(held) if held.script != script => Err(Refusal::Taken(held.script)),
+        Some(held) => {
+            held.wetness = to;
+            Ok(())
+        }
+        None => Ok(()),
+    })?;
     // SAFETY: the server has an event, on the main thread.
     unsafe { SERVER.set_wetness(to) };
     Ok(())
 }
 
-/// Does what the command `!track reset` does.
+/// Does what the command `!track reset` does, except for the height of soft ground.
 pub fn reset_track_surface() -> Result<(), Refusal> {
-    if !has_event() {
-        return Err("there is no server".into());
-    }
+    require_event()?;
     for reset in RESETS {
         // SAFETY: the engine calls take the world, which has the track of the event.
-        unsafe { game::engine()(reset, WORLD) };
+        unsafe { game::engine()(reset, SERVER.world) };
     }
     Ok(())
 }
 
 pub fn hold(script: ScriptId, weather: &Weather) -> Result<(), Refusal> {
     check(weather)?;
-    if !has_event() {
-        return Err("there is no server".into());
-    }
+    require_event()?;
     let gets_wetness = HELD.with_borrow_mut(|held| match held {
         Some(held) if held.script != script => Err(Refusal::Taken(held.script)),
         // The track goes on drying in the meantime, and keeps its dry line
@@ -181,7 +186,7 @@ pub fn frame(now: Instant) {
     // SAFETY: the game sends the same bytes from the same place.
     unsafe {
         let data = (game::base() + RECORDS) as *const u8;
-        game::engine()(MESSAGE as c_int, WEATHER, 0, data, SENT_SIZE);
+        game::engine()(MESSAGE as c_int, WEATHER_MESSAGE, 0, data, SENT_SIZE);
     }
     TOLD.set(Some(Told { records, at: now }));
 }

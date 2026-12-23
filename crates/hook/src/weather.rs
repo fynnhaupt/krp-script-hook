@@ -13,10 +13,8 @@ use crate::vehicle::{self, Refusal};
 
 const SERVER_STATE: usize = 0x9954A4;
 
-/// How wet the whole track is in the player's world, and the same as a share of `i32::MAX`, which is
-/// newer by up to a frame.
+/// How wet the whole track is in the player's world, as the game last read it for a frame.
 const WETNESS: usize = 0x95AEBC;
-const EXACT_WETNESS: usize = 0x95AEB0;
 const TRACK_ID: usize = 0x67B900;
 const TRACK_LAYOUT: usize = 0x67B920;
 
@@ -71,7 +69,7 @@ impl HeldWeather {
     fn note_wetness(&mut self, now: f32) -> bool {
         /// Far more than a wetness changes on its way through the engine
         const TOLERANCE: f32 = 1e-6;
-        let is_other = (now - self.wetness).abs() > TOLERANCE;
+        let is_other = (now - marked(self.wetness)).abs() > TOLERANCE;
         if is_other {
             self.wetness_before = now;
         }
@@ -166,10 +164,21 @@ fn wetness() -> f32 {
     unsafe { game::read(WETNESS) }
 }
 
+/// The same as it is right now, which can be newer.
 fn exact_wetness() -> f32 {
     // SAFETY: static data.
-    let wetness: i32 = unsafe { game::read(EXACT_WETNESS) };
-    (f64::from(wetness) / f64::from(i32::MAX)) as f32
+    unsafe { CLIENT.wetness() }
+}
+
+/// What a script's wetness becomes in the player's world on somebody else's server: too little off to
+/// matter, but the server's own wetness can be told from it, also a full or a dry one.
+fn marked(wetness: f32) -> f32 {
+    const MARK: f32 = 1e-5;
+    if wetness < 0.5 {
+        wetness + MARK
+    } else {
+        wetness - MARK
+    }
 }
 
 /// Copies the weather of now to the sessions that come next.
@@ -232,6 +241,18 @@ fn switch(to: Record, wetness: Option<f32>) {
     }
 }
 
+/// Switches to what a script holds.
+fn switch_to_held(to: Record, wetness: Option<f32>) {
+    let mark = |wetness| {
+        if has_server() {
+            wetness
+        } else {
+            marked(wetness)
+        }
+    };
+    switch(to, wetness.map(mark));
+}
+
 pub fn weather() -> Option<Weather> {
     let record = record()?;
     // SAFETY: static data.
@@ -281,7 +302,7 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
         }
     })?;
     if now != record || wetness.is_some() {
-        switch(record, wetness);
+        switch_to_held(record, wetness);
     }
     Ok(())
 }
@@ -584,7 +605,7 @@ pub fn frame(elapsed: f32) {
     };
     let wanted = WEATHER.with_borrow_mut(|held| held.as_mut().and_then(is_other));
     if let Some((record, wetness)) = wanted {
-        switch(record, Some(wetness));
+        switch_to_held(record, Some(wetness));
     }
 }
 
@@ -611,10 +632,16 @@ mod tests {
             before: vec![],
             wetness_before: 0.25,
         };
-        assert!(!held.note_wetness(1.0));
+        assert!(!held.note_wetness(marked(1.0)));
         assert_eq!(held.wetness_before, 0.25);
         assert!(held.note_wetness(0.5));
         assert_eq!(held.wetness_before, 0.5);
+        // Also if it is what the script holds
+        for wetness in [1.0, 0.0] {
+            held.wetness = wetness;
+            assert!(held.note_wetness(wetness));
+            assert_eq!(held.wetness_before, wetness);
+        }
     }
 
     #[test]

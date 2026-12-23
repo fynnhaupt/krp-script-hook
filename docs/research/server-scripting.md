@@ -27,7 +27,7 @@ Everything here was done on the main thread, from the detour of the network tick
 | Read the setup of a kart | the entry's copy at [`+0x1864`](#setups), after game event 18 | the player's game sends it, so it can be forged; the player's notes are in it too |
 | Read a session that is over | the [getters](#laps-and-standings) with its session and group | [not every one is still there](#sessions-that-are-over) |
 | Change the weather, make the track wet | [the four records, engine calls 369 and 337, and message 8](#weather-for-everybody) | a player's sky and air need a hook in his game, or the next session |
-| Take rubber, marbles and ruts off the track | [engine calls 317, 327 and 349](#the-ground) with world 2 | the wetness stays |
+| Take rubber and marbles off the track | [engine calls 317 and 327](#the-ground) with world 2 | the wetness stays |
 | Change track, weather, programme or rules | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
 
 ## Players

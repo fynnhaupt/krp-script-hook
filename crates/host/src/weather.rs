@@ -114,7 +114,9 @@ pub fn check_range(value: f32, range: RangeInclusive<f32>) -> Result<(), String>
 #[derive(Clone, Copy)]
 pub struct Side {
     /// The physics world
-    world: c_int,
+    pub world: c_int,
+    /// How wet its whole track is, as a share of `i32::MAX`
+    wetness: usize,
     /// Gives the record of a session of the event
     find_record: usize,
     /// Writes the weather into the results of a session
@@ -123,6 +125,7 @@ pub struct Side {
 
 pub const CLIENT: Side = Side {
     world: 1,
+    wetness: 0x95AEB0,
     find_record: 0x7D510,
     set_session: 0x147D00,
 };
@@ -130,6 +133,7 @@ pub const CLIENT: Side = Side {
 /// Only where the server runs.
 pub const SERVER: Side = Side {
     world: 2,
+    wetness: 0x961010,
     find_record: 0x9AB50,
     set_session: 0x13D900,
 };
@@ -169,6 +173,16 @@ impl Side {
             );
             game::engine()(SET_CONDITIONS, self.world, std::ptr::from_ref(to));
         }
+    }
+
+    /// How wet the whole track is, from 0 to 1.
+    ///
+    /// # Safety
+    /// Only in a hooked game.
+    pub unsafe fn wetness(self) -> f32 {
+        // SAFETY: static data.
+        let wetness: i32 = unsafe { game::read(self.wetness) };
+        (f64::from(wetness) / f64::from(i32::MAX)) as f32
     }
 
     /// Makes the whole track as wet as this, from 0 to 1.

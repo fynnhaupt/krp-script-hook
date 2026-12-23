@@ -177,7 +177,7 @@ impl Context {
     /// here within two seconds, and from then on dries or gets wetter by itself.
     ///
     /// On somebody else's server this changes only the player's own game: the sky, the light, and
-    /// what the player's own kart feels. There the track stays as wet as given here. If a script on the
+    /// what the player's own kart feels. There the track stays as wet as given here, within a hundredth of a percent. If a script on the
     /// server changes the weather meanwhile, the player has that one after the release.
     pub fn hold_weather(&mut self, weather: &Weather) -> Result<()> {
         // SAFETY: on the main thread, and the weather lives until the call returns.
