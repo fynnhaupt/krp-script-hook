@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::data::codes;
 use crate::{
     Conditions, Disqualification, DriverState, Lap, Offence, Pose, SessionKind, SessionState, Text,
@@ -25,7 +27,8 @@ pub struct Player {
     /// The race number, `0` for a spectator.
     pub number: i32,
     /// Watches and doesn't drive. Who joins during a race is a spectator at first, and can become
-    /// a driver later, which gives a [`number`](Self::number). No event tells of that.
+    /// a driver later, which gives a [`number`](Self::number): [`Event::BecameDriver`] tells of
+    /// that.
     pub is_spectator: bool,
     /// The kart is on the track and not in the pit.
     pub on_track: bool,
@@ -36,6 +39,23 @@ pub struct Player {
     /// looks at the own kart in the pit, or watches. A spectator sees the same in both cases, so
     /// this is always `true` for one, as it is for everybody in the first moment after joining.
     pub may_watch: bool,
+}
+
+/// The server itself; see [`Context::server`](super::Context::server).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ServerInfo {
+    /// Its name, as in the list of servers.
+    pub name: Text<128>,
+    /// How many are connected, spectators too. Unlike [`Context::players`](super::Context::players)
+    /// this counts those who are still loading.
+    pub players: i32,
+    /// How many can be, `maxclient` in the server's settings.
+    pub places: i32,
+    /// Players need a password.
+    pub has_password: bool,
+    /// The server was started with `--private`, so it isn't in the public list.
+    pub is_private: bool,
 }
 
 /// A driver in the results. Those who left stay there while they have a lap.
@@ -175,7 +195,7 @@ codes! {
         KICKED = 4,
         /// Kicked by a poll.
         KICKED_BY_POLL = 5,
-        /// Banned by an admin.
+        /// Banned by a script or an admin.
         BANNED = 6,
         /// Banned by a poll.
         BANNED_BY_POLL = 7,
@@ -186,6 +206,24 @@ codes! {
         /// The event starts again. The player is still connected and joins once more, with the
         /// same [`PlayerId`], after pressing "Start".
         RESTART = 100,
+    }
+}
+
+/// The version of a player's krp-script-hook. Later ones are greater.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HookVersion {
+    /// The first number.
+    pub major: u32,
+    /// The second number.
+    pub minor: u32,
+    /// The third number.
+    pub patch: u32,
+}
+
+impl fmt::Display for HookVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
 
@@ -274,11 +312,19 @@ pub enum Event {
     /// more, and then [`PlayerLeft`](Self::PlayerLeft) follows. Comes exactly once after each
     /// [`CounterpartStarted`](Self::CounterpartStarted).
     CounterpartStopped(Player),
+    /// A driver has left the pit and is on the track.
+    DroveOut(Player),
+    /// A driver's kart isn't on the track any more: back in the pit, disqualified in a race, taken
+    /// off as another session began, or gone, and then [`PlayerLeft`](Self::PlayerLeft) follows.
+    /// Comes exactly once after each [`DroveOut`](Self::DroveOut), unless the server ends before.
+    WentToPit(Player),
+    /// A spectator has become a driver, and has a race number from now on.
+    BecameDriver(Player),
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 12;
+    pub(crate) const COUNT: u32 = 15;
 }
 
 #[cfg(test)]

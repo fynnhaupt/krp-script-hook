@@ -274,14 +274,23 @@ fn a_message_that_is_too_long_is_refused() {
     host::start_all();
     for (name, size, reason) in [
         (65, 1, "the message's name has 65 bytes, more than 64"),
-        (1, 801, "the message has 801 bytes, more than 800"),
-        (64, 800, "the player is not on a server"),
+        (1, 262_145, "the message has 262145 bytes, more than 262144"),
+        (64, 262_144, "the player is not on a server"),
     ] {
         let line = format!("send {} {}", "n".repeat(name), "x".repeat(size));
         game.command("chatty", &line);
         let answer = logged("chatty").pop().unwrap();
         assert!(answer.contains(reason), "{answer}");
     }
+}
+
+#[test]
+fn without_a_server_there_is_no_state() {
+    let game = Game::new("no-state");
+    game.install("asker", &built("test_script"));
+    host::start_all();
+    game.command("asker", "state score");
+    assert_eq!(logged("asker"), ["score is None"]);
 }
 
 #[test]

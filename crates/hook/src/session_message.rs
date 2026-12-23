@@ -33,6 +33,7 @@ pub fn receive() {
     let content = &message[HEAD..size];
     if sub == Permission::NUMBER {
         permission::receive(content);
+        messages::receive_permission(content);
     } else {
         messages::receive(sub, content);
     }

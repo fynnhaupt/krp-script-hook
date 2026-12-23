@@ -8,9 +8,9 @@ fn name() -> String {
     format!("{:x<64}", "stream")
 }
 
-/// The largest data that a message can have, different for each number.
-fn data(index: u32) -> Vec<u8> {
-    let rest = (4..800).map(|place| (index * 31 + place * 7) as u8);
+/// Data of a size, different for each number. The largest that goes in one packet has 800 bytes.
+fn data(index: u32, size: usize) -> Vec<u8> {
+    let rest = (4..size as u32).map(|place| (index * 31 + place * 7) as u8);
     index.to_le_bytes().into_iter().chain(rest).collect()
 }
 
@@ -18,14 +18,16 @@ fn data(index: u32) -> Vec<u8> {
 pub struct Stream {
     next: u32,
     count: u32,
+    size: usize,
     has_waited: bool,
 }
 
 impl Stream {
-    pub fn new(count: u32) -> Self {
+    pub fn new(count: u32, size: usize) -> Self {
         Self {
             next: 0,
             count,
+            size,
             has_waited: false,
         }
     }
@@ -33,7 +35,7 @@ impl Stream {
     /// Sends what can go now. Returns whether all of it is sent.
     pub fn send(&mut self, log: Log, mut send: impl FnMut(&str, &[u8]) -> Result<()>) -> bool {
         while self.next < self.count {
-            if let Err(error) = send(&name(), &data(self.next)) {
+            if let Err(error) = send(&name(), &data(self.next, self.size)) {
                 if !std::mem::replace(&mut self.has_waited, true) {
                     log.info(format!("stream waits: {error}"));
                 }
@@ -61,9 +63,9 @@ impl Check {
         if content.starts_with(&[0; 4]) {
             self.received = 0;
         }
-        if content == data(self.received) {
+        if content == data(self.received, content.len()) {
             self.received += 1;
-            if self.received.is_multiple_of(100) {
+            if self.received.is_multiple_of(100) || content.len() > 800 {
                 log.info(format!("{} of a stream", self.received));
             }
         } else {

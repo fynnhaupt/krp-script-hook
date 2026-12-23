@@ -7,7 +7,7 @@ use krp_script_hook_host::scripts::{
     self, Host, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, copy,
     give, give_list, with,
 };
-use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, ScriptId, Status, Str};
+use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
     Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
     GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartLook, KartPart,
@@ -139,6 +139,7 @@ static API: Api = Api {
     hold_paints: api_hold_paints,
     release_paints: api_release_paints,
     send_message: api_send_message,
+    state: api_state,
     hold_hud: api_hold_hud,
     release_hud: api_release_hud,
     hold_view_value: api_hold_view_value,
@@ -681,6 +682,25 @@ unsafe extern "C" fn api_send_message(id: ScriptId, name: Str, data: Bytes) -> S
     attempt(id, || unsafe {
         messages::send(id, name.read(), data.read())
     })
+}
+
+unsafe extern "C" fn api_state(
+    id: ScriptId,
+    key: Str,
+    buffer: *mut u8,
+    room: usize,
+    size: *mut usize,
+) -> Status {
+    // SAFETY: the script passes a valid text.
+    let Some(value) = ask(None, || messages::state(id, &unsafe { key.read() })) else {
+        return NOTHING;
+    };
+    // SAFETY: the script passes a buffer with this much room, and a place for the size.
+    unsafe {
+        std::ptr::copy_nonoverlapping(value.as_ptr(), buffer, value.len().min(room));
+        size.write(value.len());
+    }
+    OK
 }
 
 unsafe extern "C" fn api_save_replay(id: ScriptId, path: Str, part: *const TimeSpan) -> Status {

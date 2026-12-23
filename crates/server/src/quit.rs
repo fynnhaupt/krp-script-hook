@@ -7,16 +7,12 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WAIT_TIMEOUT};
+use krp_server_hook::button::press_quit;
+use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::Threading::{GetProcessId, TerminateProcess, WaitForSingleObject};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetDlgItem, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
-};
 use windows_sys::core::BOOL;
 
-/// The server's `Quit` button
-const QUIT: i32 = 1;
 /// How long the server may take to end, or to have its window
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -68,33 +64,4 @@ unsafe extern "system" fn on_end(_event: u32) -> BOOL {
         }
     }
     1
-}
-
-struct Search {
-    process: u32,
-    is_pressed: bool,
-}
-
-/// Returns whether the server had the button.
-fn press_quit(process: u32) -> bool {
-    let mut search = Search {
-        process,
-        is_pressed: false,
-    };
-    // SAFETY: the function gets its own search, which lives until the call returns.
-    unsafe { EnumWindows(Some(press_in), &raw mut search as LPARAM) };
-    search.is_pressed
-}
-
-unsafe extern "system" fn press_in(window: HWND, search: LPARAM) -> BOOL {
-    // SAFETY: `press_quit` passes its search.
-    unsafe {
-        let search = &mut *(search as *mut Search);
-        let mut process = 0;
-        GetWindowThreadProcessId(window, &mut process);
-        if process == search.process && !GetDlgItem(window, QUIT).is_null() {
-            search.is_pressed = PostMessageW(window, WM_COMMAND, QUIT as usize, 0) != 0;
-        }
-        !search.is_pressed as BOOL
-    }
 }

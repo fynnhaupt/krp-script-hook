@@ -157,7 +157,7 @@ A result holds up to five penalties. A sixth offence disqualifies the kart (reas
 | `5` | rolling start: corridor crossing | see above | 3 (observed) or 10 s, given when the race starts |
 | `6` | rolling start: overtaking | see above | 10 s per kart |
 
-Penalty types: `0` time in **seconds**, `1` drop to last; its value counts such drops in the session, and the kart dropped later is placed further back. Time penalties are added to the race time when the classification is made; they do not change the lap times.
+Penalty types: `0` time in **seconds**, `1` drop to last; its value counts such drops in the session, and the kart dropped later is placed further back. **A drop counts only between two karts without a completed lap** (`0x14c620`, read); from the first lap on it changes nothing. Time penalties are added to the race time when the classification is made; they do not change the lap times.
 
 Kart state and reason of a disqualification:
 
