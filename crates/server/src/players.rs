@@ -27,6 +27,15 @@ const CLIENT_SIZE: usize = 4568;
 const CLIENT_COUNT: usize = 0x9A22A0;
 /// In a connection: the network address
 const ADDRESS: usize = 0x8;
+/// The level of the player's rights: 0, or 2 for an admin
+const LEVEL: usize = 0x4C;
+/// Whether the player may vote in the game's own poll, and the vote
+const MAY_VOTE: usize = 0x10E4;
+const VOTE: usize = 0x10E8;
+const NO: i32 = 1;
+const YES: i32 = 2;
+/// The state of the delivery of client messages that must arrive
+const DELIVERY: usize = 0x10F0;
 pub const ADDRESS_SIZE: usize = 40;
 /// The state of a connection in the session; before it the player is still loading
 const IN_SESSION: i32 = 4;
@@ -197,8 +206,44 @@ pub fn on_track() -> Option<Player> {
 
 /// The network address of a client as the game keeps it. Zeros until he has been let in.
 pub fn address(id: PlayerId) -> Option<[u8; ADDRESS_SIZE]> {
-    let client = clients().find(|client| client.id() == id && client.state() != 0)?;
-    client.0[ADDRESS..ADDRESS + ADDRESS_SIZE].try_into().ok()
+    client(id)?.0[ADDRESS..ADDRESS + ADDRESS_SIZE]
+        .try_into()
+        .ok()
+}
+
+fn client(id: PlayerId) -> Option<Client<'static>> {
+    clients().find(|client| client.id() == id && client.state() != 0)
+}
+
+/// The level of a player's rights.
+pub fn level(id: PlayerId) -> i32 {
+    client(id).map_or(0, |client| int(client.0, LEVEL))
+}
+
+/// Changes the level on the server alone. Returns the state of the delivery to this player.
+pub fn set_level(id: PlayerId, level: i32) -> Option<*mut u8> {
+    let place = client(id)?.0.as_ptr().cast_mut();
+    // SAFETY: static data that can be written, in the record of a player who is there. The slice is
+    // gone, and this is the main thread.
+    unsafe {
+        place.add(LEVEL).cast::<i32>().write_unaligned(level);
+        Some(place.add(DELIVERY))
+    }
+}
+
+/// The votes in the game's own poll as the engine counts them: for it and against it.
+pub fn votes() -> (u32, u32) {
+    count_votes(clients())
+}
+
+fn count_votes<'a>(clients: impl Iterator<Item = Client<'a>>) -> (u32, u32) {
+    clients
+        .filter(|client| client.state() == IN_SESSION && int(client.0, MAY_VOTE) != 0)
+        .fold((0, 0), |(yes, no), client| match int(client.0, VOTE) {
+            YES => (yes + 1, no),
+            NO => (yes, no + 1),
+            _ => (yes, no),
+        })
 }
 
 /// Whom the scripts know, as they are now.
@@ -495,6 +540,26 @@ mod tests {
             client[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
         client
+    }
+
+    #[test]
+    fn only_votes_of_who_is_there_and_may_vote_count() {
+        let voter = |state, may_vote: i32, vote: i32| {
+            let mut client = client(state, [0.0; 3]);
+            client[MAY_VOTE..MAY_VOTE + 4].copy_from_slice(&may_vote.to_le_bytes());
+            client[VOTE..VOTE + 4].copy_from_slice(&vote.to_le_bytes());
+            client
+        };
+        let voters = [
+            voter(IN_SESSION, 1, YES),
+            voter(IN_SESSION, 1, YES),
+            voter(IN_SESSION, 1, NO),
+            voter(IN_SESSION, 1, 0),
+            voter(IN_SESSION, 0, YES),
+            voter(3, 1, YES),
+        ];
+        let clients = voters.iter().map(|client| Client(client));
+        assert_eq!(count_votes(clients), (2, 1));
     }
 
     #[test]

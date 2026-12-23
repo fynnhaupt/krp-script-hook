@@ -80,7 +80,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do. [`free_camera`](crates/sdk/examples/free_camera.rs), for example, flies around the track, hides the game's dash and names meanwhile, and saves screenshots. [`boosts`](crates/sdk/examples/boosts.rs) lays boost strips and soft areas on the track that push and brake the kart, and [`tuning`](crates/sdk/examples/tuning.rs) changes its power, grip and gravity and lets it drive through walls and other karts. [`inspector`](crates/sdk/examples/inspector.rs) logs what a script can know, such as what the karts touch, which parts come off, and the state of the tyres. [`dashboard`](crates/sdk/examples/dashboard.rs) shows speed, gear, lap time, flags and start lights while driving. [`mascot`](crates/sdk/examples/mascot.rs) puts a cone on the driver's helmet, a blinking lamp on the kart and a marshal beside the track.
 
-A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings, setups and karts, down to the throttle and the ground under each wheel. It knows the track with its centre line, checkpoints, pit stalls and grid. It can write to players, take commands from them, mute, kick or ban them, refuse them before they join, give a driver a time penalty, drop one to the last place or disqualify him, start a session, set the starting grid of a race, change the weather and the wetness of the track while drivers are on it, restart the event on another track, in other weather or with other sessions and rules, and end the server. The results of a session stay readable while the event goes on.
+A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings, setups and karts, down to the throttle and the ground under each wheel. It knows the track with its centre line, checkpoints, pit stalls and grid. It can write to players, take commands from them, let them vote, mute, kick or ban them, make them admins and hear what admins order, refuse them before they join, give a driver a time penalty, drop one to the last place or disqualify him, start a session, set the starting grid of a race, change the weather and the wetness of the track while drivers are on it, restart the event on another track, in other weather or with other sessions and rules, and end the server. The results of a session stay readable while the event goes on.
 
 A server script can register commands that players write into the chat, such as `/penalty 7 5`:
 
@@ -93,6 +93,14 @@ context.register_command(
 ```
 
 Nobody else sees such a line. The server tells the player when he has written it wrong, and `/help` lists the commands of all scripts.
+
+It can also ask all players something. They vote with `/vote 1` in the chat, and the script gets the result:
+
+```rust
+context.start_poll(&Poll::new("Rain in the final?", 30).with("Yes").with("No"))?;
+```
+
+**An admin can crash the games of all players**, because he can start the event again while others drive, and no script can prevent that. So give the right only to people you would hand the server itself; for all else, a command of a script is enough.
 
 A server script and a script of the same name in the players' games can send each other messages, for example to show a text of the server on the players' screens. Both have to lie in a folder with that name, one in the server's `scripts` folder and one in the game's:
 
@@ -129,6 +137,7 @@ Examples:
 - [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers the command `/best` with their best lap
 - [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final, once nobody drives or watches
 - [`server_sprint_cup`](crates/sdk/examples/server_sprint_cup.rs): gives the event a short qualifying and a short race whose first four start in reverse order, and keeps the points of an evening
+- [`server_votes`](crates/sdk/examples/server_votes.rs): lets the players vote on starting the session once more, and stops votes to remove somebody
 - [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties, mute and ban with commands in the chat, and keeps a list of the banned
 - [`server_track_limits`](crates/sdk/examples/server_track_limits.rs): warns drivers who leave the track with all four wheels
 - [`server_showers`](crates/sdk/examples/server_showers.rs): lets a shower pass over the track every quarter of an hour

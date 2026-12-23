@@ -10,7 +10,7 @@ use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::server::abi::{self, ArgumentKind, Call, Str};
 use krp_script_hook_sdk::server::{Player, PlayerId};
 
-use crate::{chat, players};
+use crate::{chat, players, polls};
 
 /// The server hook's own command
 const HELP: &str = "help";
@@ -149,8 +149,8 @@ impl Commands {
     fn register(&mut self, name: &str, command: Command) -> Result<(), Refusal> {
         command.check(name)?;
         let name = name.to_ascii_lowercase();
-        if name == HELP {
-            return Err(format!("/{HELP} is krp-server's own command").into());
+        if [HELP, polls::VOTE].contains(&name.as_str()) {
+            return Err(format!("/{name} is krp-server's own command").into());
         }
         if let Some(known) = self.0.get(&name)
             && known.owner != command.owner
@@ -192,6 +192,9 @@ impl Commands {
             let mut answer = vec![command.usage(&name)];
             answer.extend(Some(command.help.clone()).filter(|help| !help.is_empty()));
             return answer;
+        }
+        if name == polls::VOTE {
+            return polls::help();
         }
         if !name.is_empty() && name != HELP {
             return vec![unknown(&name)];
@@ -297,7 +300,7 @@ pub fn leave(player: PlayerId) {
 /// Takes a line that a player has written to everybody, if it is a command. Returns whether it is:
 /// nobody else must see it then.
 pub fn take(player: PlayerId, line: &str) -> bool {
-    if COMMANDS.with_borrow(|commands| commands.0.is_empty()) {
+    if COMMANDS.with_borrow(|commands| commands.0.is_empty()) && !polls::takes_votes() {
         return false;
     }
     let Some(line) = behind_slash(line) else {
@@ -334,13 +337,17 @@ pub fn run_later(player: Player, line: String) {
 }
 
 fn run(player: Player, line: &str) {
-    match COMMANDS.with_borrow(|commands| commands.read(line)) {
-        Ok(written) => call(player, &written),
-        Err(answers) => {
-            for answer in answers {
-                chat::answer(player.id, &answer);
-            }
+    let (name, rest) = split_word(line);
+    let answers = if name.eq_ignore_ascii_case(polls::VOTE) {
+        polls::vote(player.id, rest)
+    } else {
+        match COMMANDS.with_borrow(|commands| commands.read(line)) {
+            Ok(written) => return call(player, &written),
+            Err(answers) => answers,
         }
+    };
+    for answer in answers {
+        chat::answer(player.id, &answer);
     }
 }
 
@@ -468,6 +475,7 @@ mod tests {
         let about = ["Write /penalty <driver> <why> [note]", "Does something"];
         assert_eq!(answers("help penalty"), about);
         assert_eq!(answers("help /Penalty please"), about);
+        assert_eq!(answers("help vote")[0], "Write /vote <number>");
         assert_eq!(answers("help x"), ["There is no command /x. Write /help"]);
     }
 
@@ -515,7 +523,9 @@ mod tests {
             assert!(fails("best", vec![word(name)]).contains("is not 1 to 20 letters"));
         }
         assert!(fails("best", vec![argument("a", ArgumentKind(3))]).contains("ArgumentKind(3)"));
-        assert!(fails("Help", vec![]).contains("krp-server's own"));
+        for own in ["Help", "vote"] {
+            assert!(fails(own, vec![]).contains("krp-server's own"));
+        }
         assert!(fails("best", vec![word("a"), word("a")]).contains("two arguments"));
         assert!(fails("best", vec![text("a"), word("b")]).contains("nothing can follow"));
         assert!(fails("best", vec![optional(word("a")), word("b")]).contains("only optional"));

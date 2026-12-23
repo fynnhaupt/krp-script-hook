@@ -1,5 +1,6 @@
 use std::fmt;
 
+use super::poll::{Order, PollState};
 use super::programme::{Rules, StartKind};
 use crate::data::codes;
 use crate::{
@@ -469,11 +470,44 @@ pub enum Event {
     /// to one player, and takes what starts with `!` as a command of its own. With `!` it
     /// ignores what it doesn't know, so let a line that is only for scripts start with that.
     OperatorLine(Text<300>),
+    /// The [poll](super#polls) of this script has ended: its time is up, or
+    /// [`Context::end_poll`](super::Context::end_poll) ended it. Comes only to this script, and not
+    /// after [`Context::cancel_poll`](super::Context::cancel_poll).
+    PollEnded(PollState),
+    /// A player has started one of the [game's own polls](super#polls).
+    GamePollStarted {
+        /// Who.
+        player: Player,
+        /// What happens if it is approved.
+        order: Order,
+    },
+    /// One of the [game's own polls](super#polls) has ended. Comes exactly once after each
+    /// [`GamePollStarted`](Self::GamePollStarted), unless the server ends before. If it is approved,
+    /// the game does what it is about at the same moment.
+    GamePollEnded {
+        /// What it was about, with the players as they were at its start.
+        order: Order,
+        /// Votes for it.
+        yes: u32,
+        /// Votes against it.
+        no: u32,
+        /// Enough were for it. Always `false` if the event started again during the poll or a script
+        /// [stopped](super::Context::stop_game_poll) it.
+        is_approved: bool,
+    },
+    /// An [admin](super#admins) orders something. The game does it at the same moment, without asking
+    /// the scripts, or ignores it if it isn't possible.
+    AdminOrder {
+        /// The admin.
+        player: Player,
+        /// What.
+        order: Order,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 17;
+    pub(crate) const COUNT: u32 = 21;
 }
 
 #[cfg(test)]
