@@ -55,6 +55,8 @@ krp-server.exe <server folder> [--port <port>] [--private] [--no-player-scripts]
 
 ## Write a script
 
+The [wiki](https://github.com/fynnhaupt/krp-script-hook/wiki) explains the whole SDK, from the first script to races on a server.
+
 ```rust
 use krp_script_hook_sdk::{Color, Context, Result, Script, script};
 
