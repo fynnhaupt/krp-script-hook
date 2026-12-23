@@ -4,8 +4,8 @@ use std::ffi::c_int;
 
 use krp_script_hook_host::results::Current;
 use krp_script_hook_host::{game, penalties};
-use krp_script_hook_sdk::Offence;
 use krp_script_hook_sdk::server::Penalty;
+use krp_script_hook_sdk::{DriverState, Offence};
 
 use crate::sessions;
 
@@ -75,9 +75,19 @@ pub fn all(number: i32) -> Vec<Penalty> {
         .collect()
 }
 
+fn check(state: DriverState, count: i32, offence: Offence) -> Result<(), String> {
+    penalties::check(state, count, offence).map_err(|error| {
+        if state == DriverState::RACING && count >= penalties::MOST {
+            format!("{error}: use disqualify for that")
+        } else {
+            error
+        }
+    })
+}
+
 fn check_driver(number: i32, offence: Offence) -> Result<(), String> {
     let (now, state) = sessions::in_race(number, "get a penalty")?;
-    penalties::check(state, count(now, number), offence)
+    check(state, count(now, number), offence)
 }
 
 pub fn give(number: i32, offence: Offence, seconds: u32) -> Result<(), String> {
@@ -97,6 +107,14 @@ pub fn drop_to_last(number: i32, offence: Offence) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sixth_penalty_is_a_disqualification() {
+        let error = check(DriverState::RACING, 5, Offence::CUTTING).unwrap_err();
+        assert!(error.contains("use disqualify"), "{error}");
+        let error = check(DriverState::RETIRED, 0, Offence::CUTTING).unwrap_err();
+        assert!(!error.contains("use disqualify"), "{error}");
+    }
 
     #[test]
     fn a_penalty_has_a_time_or_the_last_place() {

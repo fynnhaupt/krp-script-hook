@@ -6,7 +6,9 @@ use std::ffi::c_int;
 use krp_script_hook_host::bytes::{int, text};
 use krp_script_hook_host::game;
 use krp_script_hook_host::places::Stall;
-use krp_script_hook_host::results::{self, Current, MOST_KARTS, SERVER};
+use krp_script_hook_host::results::{
+    self, Current, ENTRIES, ENTRY_COUNT, ENTRY_SIZE, MOST_KARTS, SERVER,
+};
 use krp_script_hook_sdk::server::Driver;
 use krp_script_hook_sdk::{DriverState, EventKind, Lap, Session, SessionKind, Standing};
 
@@ -19,10 +21,6 @@ const SERVER_TIME: usize = 0x562F80;
 /// Gives the race number at a place of the starting grid, and whether that driver had left
 const GRID_PLACE: usize = 0x13DE80;
 
-/// In the event: the drivers of the results
-const ENTRY_COUNT: usize = 0x2874;
-const ENTRIES: usize = 0x2878;
-const ENTRY_SIZE: usize = 576;
 /// In the event: the last session that the server's settings let it run (`pause_session`), or 0
 const LAST_SESSION: usize = 0x320;
 

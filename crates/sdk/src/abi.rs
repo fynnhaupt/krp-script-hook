@@ -737,13 +737,15 @@ pub struct Api {
     pub send_script_message_to:
         unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
     /// Lets a spawned kart take part in the session.
-    pub enter_session: unsafe extern "C" fn(ScriptId, kart: i32, name: Str, number: i32) -> Status,
+    pub enter_session:
+        unsafe extern "C" fn(ScriptId, kart: i32, name: Str, race_number: i32) -> Status,
     /// Takes it out again.
     pub leave_session: unsafe extern "C" fn(ScriptId, kart: i32),
     /// Gives a driver a time penalty, by race number.
-    pub give_penalty: unsafe extern "C" fn(ScriptId, number: i32, Offence, seconds: u32) -> Status,
+    pub give_penalty:
+        unsafe extern "C" fn(ScriptId, race_number: i32, Offence, seconds: u32) -> Status,
     /// Puts a driver to the last place, by race number.
-    pub drop_to_last: unsafe extern "C" fn(ScriptId, number: i32, Offence) -> Status,
+    pub drop_to_last: unsafe extern "C" fn(ScriptId, race_number: i32, Offence) -> Status,
 }
 
 impl std::fmt::Debug for Api {

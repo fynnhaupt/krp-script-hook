@@ -1,6 +1,6 @@
 //! F9 in a test session starts a race over three laps against three karts of the script. They are in
-//! the standings with laps and times, and whoever drives into one of them from behind gets a penalty
-//! of five seconds. F9 again ends the race.
+//! the standings with laps and times, and if the player drives into one of them from behind, he gets
+//! a penalty of five seconds. F9 again ends the race.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example rivals`, and copy
 //! `target\release\examples\rivals.dll` to `scripts\rivals\rivals.dll` in the game's folder.

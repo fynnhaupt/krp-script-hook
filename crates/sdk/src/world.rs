@@ -446,8 +446,9 @@ impl SpawnedKart {
 
     /// Lets it take part in the session with a name and a race number that no other driver has.
     /// From then on it is in [`Context::standings`] and [`Context::drivers`], and its laps, splits
-    /// and penalties count and come as events like those of a player. The laps go by the game's rules: over the finish line, both splits, the speed trap
-    /// and all checkpoints, or the lap has no time, and in a race a penalty.
+    /// and penalties count and come as events like those of a player. The laps go by the game's
+    /// rules: over the finish line, both splits, the speed trap and all checkpoints, or the lap has
+    /// no time, and in a race a penalty.
     ///
     /// By its race number it is found only in the results: everything about the kart itself, such
     /// as [`Context::kart_state`], still takes its [number](Self::number), and it is in neither
@@ -460,8 +461,13 @@ impl SpawnedKart {
     /// put it on the next place of [`Context::grid`] yourself. Nothing judges its start.
     ///
     /// In a race, the first to complete the laps wins: the others finish when they cross the line
-    /// next. Nothing of it gets into the player's profile, and the game leaves out its automatic
-    /// export of the results while such a kart takes part.
+    /// next. If the winner leaves the session before anybody else has finished, the race goes on.
+    /// The game itself waits only for the player: once he is out of the race, no lap counts any
+    /// more, and a timed session ends when he has finished his last lap, also for a kart that still
+    /// drives one.
+    ///
+    /// Nothing of it gets into the player's profile, and the game leaves out its automatic
+    /// export of the results of a session in which such a kart took part.
     ///
     /// # Errors
     ///

@@ -11,6 +11,10 @@ use krp_script_hook_sdk::{
 use crate::bytes::int;
 use crate::game;
 
+/// In an event: its entries, one for each driver.
+pub const ENTRY_COUNT: usize = 0x2874;
+pub const ENTRIES: usize = 0x2878;
+pub const ENTRY_SIZE: usize = 576;
 /// Finds the record of a session in either event.
 const RECORD: usize = 0x149300;
 /// In the record: the state of the session
@@ -32,6 +36,8 @@ const PENALTY_COUNT: usize = 0x50;
 /// finished the race
 const GRID: usize = 0x24D0;
 const LEADER_HAS_FINISHED: usize = 0x2808;
+/// In a record: the milliseconds since then, which only the server counts
+const SINCE_LEADER: usize = 0x280C;
 
 /// One of the two events, with its getters.
 pub struct Side {
@@ -429,6 +435,25 @@ impl Current {
     pub unsafe fn finish_leader(self) {
         // SAFETY: the session exists.
         unsafe { self.write_record(LEADER_HAS_FINISHED, 1_i32) };
+    }
+
+    /// Lets the race go on as if no leader had finished.
+    ///
+    /// # Safety
+    /// As for [`finish_leader`](Self::finish_leader).
+    pub unsafe fn forget_leader(self) {
+        // SAFETY: the session exists.
+        unsafe {
+            self.write_record(LEADER_HAS_FINISHED, 0_i32);
+            self.write_record(SINCE_LEADER, 0_i32);
+        }
+    }
+
+    /// The race numbers of all who take part.
+    pub fn numbers(self) -> Vec<i32> {
+        // SAFETY: the session exists, and has room for the most karts.
+        let numbers: [i32; MOST_KARTS as usize] = unsafe { self.read_record(KART_NUMBERS) };
+        numbers[..self.count()].to_vec()
     }
 
     /// The race numbers on the starting grid.
