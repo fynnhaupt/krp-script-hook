@@ -242,15 +242,20 @@ fn source(screen: &str, is_alone: bool) -> Result<ReplaySource, Refusal> {
     if state::is_replay(screen) {
         return Err("a replay is open already".into());
     }
+    if state::is_track(screen) {
+        return if is_alone {
+            Ok(ReplaySource::INSTANT)
+        } else {
+            Err("on a server, a replay can only be opened in the pit".into())
+        };
+    }
     // On a server, the chat may come before the names
     let mut names = screen.split('/');
-    match names.next_back() {
-        Some("mtrack" | "mtrackm") if is_alone => Ok(ReplaySource::INSTANT),
-        Some("mtrack" | "mtrackm") => {
-            Err("on a server, a replay can only be opened in the pit".into())
-        }
-        _ if names.any(|name| name == "pit") => Ok(ReplaySource::SESSION),
-        _ => Err("a replay can only be opened on the track or in the pit".into()),
+    names.next_back();
+    if names.any(|name| name == "pit") {
+        Ok(ReplaySource::SESSION)
+    } else {
+        Err("a replay can only be opened on the track or in the pit".into())
     }
 }
 

@@ -213,6 +213,9 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         }),
         Event::CounterpartStarted(player()),
         Event::CounterpartStopped(player()),
+        Event::DroveOut(player()),
+        Event::WentToPit(player()),
+        Event::BecameDriver(player()),
     ];
     for event in events {
         host::event_later(event);
@@ -287,7 +290,10 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     server.install("lost", "test_server_script");
     host::start_all();
     server.command("lost", "read");
-    assert_eq!(logged("lost"), ["session None", "track None", "0 tracks"]);
+    assert_eq!(
+        logged("lost"),
+        ["server None", "session None", "track None", "0 tracks"]
+    );
     for (command, reason) in [
         ("say hello", "no server"),
         ("tell 11 hello", "no server"),
@@ -297,6 +303,11 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("send 11 show hello", "no player with the number 11"),
         ("kick 11", "no player with the number 11"),
         ("disqualify 7", "no server"),
+        ("ban 11", "no player with the number 11"),
+        ("penalty 7 5", "no server"),
+        ("penalty 7 0", "not from 1"),
+        ("last 7", "no server"),
+        ("close", "no server"),
         ("start FINAL", "no server"),
         ("start HEAT", "HEAT can't be started"),
         ("restart essay rain", "no server"),
@@ -309,9 +320,44 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     server.command("lost", &format!("say {}", "x".repeat(100)));
     let answer = logged("lost").pop().unwrap();
     assert!(answer.contains("takes more than 99 bytes"), "{answer}");
-    server.command("lost", &format!("send all show {}", "x".repeat(801)));
+    server.command("lost", &format!("send all show {}", "x".repeat(262_145)));
     let answer = logged("lost").pop().unwrap();
-    assert!(answer.contains("has 801 bytes, more than 800"), "{answer}");
+    assert!(
+        answer.contains("has 262145 bytes, more than 262144"),
+        "{answer}"
+    );
     server.command("lost", "runs 11");
     assert_eq!(logged("lost").pop().unwrap(), "runs 11: false");
+    server.command("lost", "away 11");
+    assert_eq!(logged("lost").pop().unwrap(), "away 11: false");
+    server.command("lost", "hook 11");
+    assert_eq!(logged("lost").pop().unwrap(), "hook 11: None");
+}
+
+#[test]
+fn a_script_can_share_state_before_anybody_is_there() {
+    let server = Server::new("state");
+    server.install("keeper", "test_server_script");
+    host::start_all();
+    let long_key = "k".repeat(65);
+    for (command, answer) in [
+        ("share all score 1".to_owned(), "Ok(())"),
+        ("share all score".to_owned(), "Ok(())"),
+        (format!("share all {long_key} 1"), "the key has 65 bytes"),
+        (
+            format!("share all map {}", "x".repeat(65_536)),
+            "too much shared state for all: the values have 65672 bytes, more than 65536",
+        ),
+        (
+            "share 11 score 1".to_owned(),
+            "no player with the number 11",
+        ),
+        ("unshare all score".to_owned(), "Ok(())"),
+        ("unshare all score".to_owned(), "Ok(())"),
+        ("unshare 11 score".to_owned(), "Ok(())"),
+    ] {
+        server.command("keeper", &command);
+        let logged = logged("keeper").pop().unwrap();
+        assert!(logged.contains(answer), "{logged}");
+    }
 }

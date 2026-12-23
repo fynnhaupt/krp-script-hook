@@ -226,6 +226,9 @@ Runtime check (2026-12-22, `release14`): two games ran at once in test sessions.
 
 - F11 (scan code `0x57`) sends engine call 29 with the folder `scrshots` in the user data folder. The picture is saved at the end of the frame, before the buffer swap (`0x1aac80`, `0x1a7610`), as `screenNNN.jpg` in the window's size. Any folder works. If the window was shown at the start and minimized later, the picture is black (observed). `[screenshot] format` in `core.ini` picks `jpeg` (default) or `tga`.
 - **Don't send engine call 29 in a game that was started minimized**: it ends the game at once, without `Shutdown` for the plugins (observed). The picture size at `0x66B9C8` is `0` then and stays so after the window is restored (observed), so check it first. The picture stays black then too; how to repair both: [frame-order.md](frame-order.md#minimised-and-in-the-background).
+- The game makes the last folder of the path, not those above it, and picks the first free number. With 1,000 pictures in the folder it saves nothing and says nothing (read, `0x1a7610`).
+- In a game started minimized, the hook refused a picture in the pit and on the track by the size at `0x66B9C8`, and the game went on (observed 2026-12-23). In a shown one the pictures were saved, also into a folder in a folder that was missing before.
+- Only one picture a frame: the call notes the folder (`0x621A50`, 272 bytes for the whole path) and sets `0x621A48`, so a second call in the same frame replaces the first (read). The picture has the world, the HUD and what plugins draw, but not what a hook draws over it at the buffer swap.
 - F10 (`0x44`) sends engine call 30 (`0x1a7860`) with `hrsshots`: a TGA in the size from `[hrs]` in `core.ini`, rendered at once.
 
 ## Runtime check
