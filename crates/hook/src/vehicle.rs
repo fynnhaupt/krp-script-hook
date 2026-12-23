@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_int;
 
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, Vec3, WorldValue};
+use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, TorquePoint, Vec3, WorldValue};
 
 use crate::game::{self, EngineCall};
 use crate::{karts, state};
@@ -45,6 +45,7 @@ const LIMITER_COUNT: usize = 0x23C1C;
 const LIMITER: usize = 0x23C20;
 const TORQUE_POINTS: usize = 0x23C40;
 const TORQUE_CURVE: usize = 0x23C48;
+const MOST_TORQUE_POINTS: i32 = 1000;
 const ENGINE_TEMPERATURE: usize = 0x23CF8;
 const WATER_TEMPERATURE: usize = 0x23D20;
 const CYLINDER_TEMPERATURE: usize = 0x23D40;
@@ -130,6 +131,36 @@ impl Vehicle {
         (object != 0).then_some(Self { handle, object })
     }
 
+    /// The description that the game keeps of a kart, which has the same layout, but no bodies.
+    pub fn from_description(handle: i32) -> Option<Self> {
+        const FIND: usize = 0x1C0910;
+        const LIST: usize = 0x96C4C0;
+        // SAFETY: as above; the list is made with the first kart.
+        let object = unsafe {
+            let find: unsafe extern "C" fn(usize, c_int) -> usize =
+                std::mem::transmute(game::base() + FIND);
+            find(game::read(LIST), handle)
+        };
+        (object != 0).then_some(Self { handle, object })
+    }
+
+    /// The torque curve as the hook finds it: with a changed power if a script holds it.
+    pub fn torque_curve(self) -> Vec<TorquePoint> {
+        let count = self.read::<i32>(TORQUE_POINTS).clamp(0, MOST_TORQUE_POINTS) as usize;
+        let curve: usize = self.read(TORQUE_CURVE);
+        let count = if curve == 0 { 0 } else { count };
+        (0..count)
+            .map(|point| {
+                // SAFETY: the list has this many points of an engine speed and a torque.
+                let [speed, torque]: [f32; 2] = unsafe { read(curve + 8 * point) };
+                TorquePoint {
+                    rpm: speed * 60.0,
+                    torque,
+                }
+            })
+            .collect()
+    }
+
     pub fn read<T: Copy>(self, offset: usize) -> T {
         // SAFETY: the object exists, and the offsets of this module lie in it.
         unsafe { read(self.object + offset) }
@@ -140,7 +171,12 @@ impl Vehicle {
         unsafe { write(self.object + offset, value) };
     }
 
-    fn is_simulated(self) -> bool {
+    /// Where it is in memory.
+    pub fn address(self) -> usize {
+        self.object
+    }
+
+    pub fn is_simulated(self) -> bool {
         self.read::<i32>(IS_SIMULATED) != 0
     }
 
@@ -877,7 +913,9 @@ fn changes(what: What, target: Target, amount: f32) -> Vec<(usize, Change)> {
             (at(LIMITER_COUNT), Change::AtLeast(1)),
         ],
         KartValue::POWER => {
-            let points = vehicle.read::<i32>(TORQUE_POINTS).clamp(0, 1000) as usize;
+            let points = vehicle
+                .read::<i32>(TORQUE_POINTS)
+                .clamp(0, MOST_TORQUE_POINTS) as usize;
             let points = if target.curve == 0 { 0 } else { points };
             // Each point is an engine speed and a torque
             (0..points)

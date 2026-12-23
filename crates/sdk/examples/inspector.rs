@@ -14,6 +14,8 @@ use krp_script_hook_sdk::{
 enum Question {
     Karts,
     Kart,
+    Build,
+    Contacts,
     Session,
     Standings,
     Players,
@@ -21,9 +23,11 @@ enum Question {
     Telemetry,
 }
 
-const BUTTONS: [(&str, Question); 7] = [
+const BUTTONS: [(&str, Question); 9] = [
     ("Karts", Question::Karts),
     ("The player's kart", Question::Kart),
+    ("What the kart is built for, and its parts", Question::Build),
+    ("What the karts touch", Question::Contacts),
     ("Session", Question::Session),
     ("Standings and laps", Question::Standings),
     ("Players and drivers", Question::Players),
@@ -68,11 +72,11 @@ fn point(point: Vec3) -> String {
 }
 
 impl Inspector {
-    fn kart(context: &Context) -> Option<String> {
+    fn kart(context: &Context) -> Option<Vec<String>> {
         let number = context.player_kart()?.number;
         let state = context.kart_state(number)?;
         let surfaces = state.wheels.map(|wheel| wheel.surface);
-        Some(format!(
+        let mut lines = vec![format!(
             "{number} at {}, heading {:.1}, {:.2} m/s, steering {:.2}, throttle {:.2}, \
              brake {:.2}, {:.0} rpm, gear {}, fuel {:.3} l, water {:.1} °C, on {surfaces:?}",
             point(state.pose.position),
@@ -85,7 +89,34 @@ impl Inspector {
             state.gear,
             state.fuel,
             state.water_temperature,
-        ))
+        )];
+        lines.extend(state.wheels.iter().map(|wheel| {
+            let [inside, middle, outside] = wheel.tread_temperature;
+            format!(
+                "  tyre at {inside:.0}, {middle:.0} and {outside:.0} °C, {:.0} Pa, camber {:.1}°, \
+                 {:.0} N",
+                wheel.pressure, wheel.camber, wheel.load
+            )
+        }));
+        Some(lines)
+    }
+
+    fn build(context: &Context) -> Option<Vec<String>> {
+        let number = context.player_kart()?.number;
+        let mut lines = vec![format!("{:?}", context.kart_info(number)?)];
+        let curve = context.torque_curve(number);
+        let strongest = curve.iter().max_by(|a, b| a.torque.total_cmp(&b.torque));
+        lines.extend(strongest.map(|point| format!("most torque: {point:?}")));
+        lines.extend(context.bodywork_parts(number).iter().map(|part| {
+            format!(
+                "{} at {}, damage {}, came off: {}",
+                part.name,
+                point(part.pose.position),
+                part.damage,
+                part.came_off
+            )
+        }));
+        Some(lines)
     }
 
     fn track(context: &Context) -> Option<Vec<String>> {
@@ -121,7 +152,14 @@ impl Inspector {
                 .iter()
                 .map(|kart| format!("{kart:?}"))
                 .collect(),
-            Question::Kart => Self::kart(context).into_iter().collect(),
+            Question::Kart => Self::kart(context).unwrap_or_default(),
+            Question::Build => Self::build(context).unwrap_or_default(),
+            Question::Contacts => context
+                .karts()
+                .iter()
+                .flat_map(|kart| context.contacts(kart.number))
+                .map(|contact| format!("{contact:?}"))
+                .collect(),
             Question::Session => {
                 let mut lines = vec![format!(
                     "screen {}, paused: {}, alone: {}",

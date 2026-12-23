@@ -13,7 +13,9 @@ use krp_script_hook_sdk::{
     Telemetry,
 };
 
-use crate::{camera, chat, host, karts, looks, objects, protect, race, state, time, weather};
+use crate::{
+    camera, chat, contacts, host, karts, looks, objects, parts, protect, race, state, time, weather,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Watched {
@@ -83,6 +85,9 @@ pub fn watch() {
         events
     });
     for event in events {
+        host::event(event);
+    }
+    for event in contacts::watch().into_iter().chain(parts::watch()) {
         host::event(event);
     }
     for line in chat::watch() {
@@ -214,6 +219,8 @@ pub extern "C" fn RaceDeinit() {
         race::close();
         weather::close();
         looks::close();
+        contacts::close();
+        parts::close();
         state::close_event();
         WATCHED.take();
         host::event(Event::Closed);

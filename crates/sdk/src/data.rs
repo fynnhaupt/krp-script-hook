@@ -4,7 +4,9 @@
 use std::fmt;
 use std::ops::{Add, Deref, Mul, Sub};
 
+use crate::kart::Contact;
 use crate::session::ChatLine;
+use crate::world::HitKind;
 
 /// A short text in a struct of the interface: UTF-8 that ends at the first zero. Use it like a
 /// `&str`.
@@ -281,6 +283,20 @@ pub struct Wheel {
     pub radius: f32,
     /// Wear of the tread's three zones. `0` for the karts of other players.
     pub wear: [f32; 3],
+    /// Temperature of the tread's three zones, in °C. Only for the player's kart.
+    pub tread_temperature: [f32; 3],
+    /// Temperature inside the tyre, in °C. Only for the player's kart.
+    pub inner_temperature: f32,
+    /// The pressure as it is now, so with a warm tyre more than in the setup, in kPa. Only for the
+    /// player's kart.
+    pub pressure: f32,
+    /// How far it leans against the ground, in degrees; negative if its top leans towards the
+    /// kart. Only for the player's kart.
+    pub camber: f32,
+    /// The load on it as a multiple of a quarter of the kart's weight.
+    pub relative_load: f32,
+    /// What sticks to it, 0 to 1 each: dust, grass and sand. Only for the player's kart.
+    pub dirt: [f32; 3],
 }
 
 /// The state of a kart on the track.
@@ -337,6 +353,11 @@ pub struct KartState {
     pub time: i32,
     /// Front left, front right, rear left, rear right.
     pub wheels: [Wheel; 4],
+    /// How high the chassis is above the ground at the front and at the rear, in metres. Only for
+    /// the player's kart.
+    pub ride_height: [f32; 2],
+    /// How far the chassis bends at each corner, as an angle in radians. In the order of the wheels.
+    pub flex: [f32; 4],
 }
 
 /// The player's kart at one step of the simulation; see
@@ -744,11 +765,34 @@ pub enum Event {
     },
     /// A line appeared in the chat. Those that scripts write or send don't come.
     Chat(ChatLine),
+    /// A kart has begun to touch a wall, an object or another kart, however short it was. Between
+    /// two karts it comes once, and the player's kart is its `number`.
+    ///
+    /// A kart that slides along a wall can bounce off it, and touches it anew each time. While it
+    /// still touches the same thing with one part, hits with another part aren't told.
+    Contact(Contact),
+    /// A kart has stopped touching something, also because one of them has left the track. Always
+    /// follows a [`Contact`](Self::Contact), with the same numbers.
+    ContactEnded {
+        #[allow(missing_docs)]
+        number: i32,
+        /// What it touched.
+        kind: HitKind,
+        /// Which one, as in [`Contact::other`].
+        other: i32,
+    },
+    /// A part has come off a kart; see [`Context::bodywork_parts`](crate::Context::bodywork_parts).
+    PartLost {
+        #[allow(missing_docs)]
+        number: i32,
+        /// The part's name.
+        name: Text<96>,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 16;
+    pub(crate) const COUNT: u32 = 19;
 }
 
 /// A place given along the track.

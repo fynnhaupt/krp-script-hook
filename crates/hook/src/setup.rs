@@ -1,7 +1,7 @@
 //! Reads and changes the setup of the player's kart. The layout of the setup and of the kart's
 //! description is from `docs/research/setup.md`.
 
-use krp_script_hook_sdk::{SetupChange, SetupChoices, SetupItem};
+use krp_script_hook_sdk::{KartInfo, SetupChange, SetupChoices, SetupItem, TorquePoint};
 
 use crate::game;
 use crate::state;
@@ -14,6 +14,8 @@ const GAME_COPY_SIZE: i32 = 708;
 const APPLY: i32 = 488;
 const READ: i32 = 489;
 const DESCRIBE: i32 = 490;
+/// The same as [`DESCRIBE`] for the descriptions that the game keeps of all karts
+const DESCRIBE_OTHER: i32 = 527;
 const BRAKE_BIAS: i32 = 502;
 const RADIATOR_COVER: i32 = 503;
 const SEND: i32 = 860;
@@ -318,6 +320,64 @@ pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
         }
     }
     Ok(())
+}
+
+// ---- What a kart is built for ----
+
+impl Description {
+    fn info(&self) -> KartInfo {
+        const DRIVE: usize = 7444;
+        let speed = |offset: usize| self.float(offset) * 60.0;
+        let limiters = self.int(7452);
+        KartInfo {
+            is_electric: self.int(0) != 0,
+            has_clutch: self.int(DRIVE) != 0,
+            gears: self.int(7440),
+            idle_rpm: speed(7448),
+            shift_rpm: speed(7468),
+            max_rpm: speed(7464),
+            limiter_rpm: if limiters > 0 { speed(7456) } else { 0.0 },
+            best_temperature: self.float(7476),
+            alarm_temperatures: [self.float(7480), self.float(7484)],
+            tank: self
+                .value(
+                    SetupItem::FUEL,
+                    self.count(self.choices(SetupItem::FUEL)) - 1,
+                )
+                .unwrap_or(0.0),
+        }
+    }
+}
+
+/// Reads the description of a kart that is there, if the game has one.
+fn describe(kart: i32) -> Option<Description> {
+    let mut description = Description([0; DESCRIPTION_SIZE]);
+    let out = description.0.as_mut_ptr();
+    // SAFETY: the handle comes from the game, which answers 1 if there is nothing behind it, and
+    // the engine writes a description of this size. Without a record the pressures are for the
+    // tyres on the kart.
+    let failed = unsafe {
+        if kart < 0 {
+            let vehicle = vehicle::find(kart).ok()?;
+            game::engine()(DESCRIBE, vehicle.handle, std::ptr::null::<i32>(), out)
+        } else {
+            game::engine()(DESCRIBE_OTHER, state::description(kart)?, out)
+        }
+    };
+    (failed == 0).then_some(description)
+}
+
+pub fn kart_info(kart: i32) -> Option<KartInfo> {
+    describe(kart).map(|description| description.info())
+}
+
+pub fn torque_curve(kart: i32) -> Vec<TorquePoint> {
+    let vehicle = if kart < 0 {
+        vehicle::find(kart).ok()
+    } else {
+        state::description(kart).and_then(Vehicle::from_description)
+    };
+    vehicle.map(Vehicle::torque_curve).unwrap_or_default()
 }
 
 #[cfg(test)]

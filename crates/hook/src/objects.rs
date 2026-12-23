@@ -26,7 +26,7 @@ const FADE: c_int = 96;
 const SEGMENTS: c_int = 24;
 
 /// The physics world of the player's kart, and in it the spaces.
-const WORLD: usize = 0x95A0A0;
+pub const WORLD: usize = 0x95A0A0;
 const EVERYTHING: usize = 0x48;
 const STATIC: usize = 0x32E0;
 const GROUND: usize = 0x32E8;
@@ -97,7 +97,7 @@ unsafe fn read<T: Copy>(place: usize) -> T {
 }
 
 /// The address of something in the world of the player's kart.
-fn in_world<T: Copy>(offset: usize) -> T {
+pub fn in_world<T: Copy>(offset: usize) -> T {
     // SAFETY: the worlds are static data.
     unsafe { game::read(WORLD + offset) }
 }
@@ -418,6 +418,16 @@ struct Contact {
     sides: [i32; 2],
 }
 
+/// The object of another player's kart in the engine. Only for the hooked game.
+pub fn remote_object(body: i32) -> Option<usize> {
+    // SAFETY: the function looks the handle up and answers null if it isn't there.
+    let object = unsafe {
+        let find: unsafe extern "C" fn(c_int) -> usize = transmute(game::base() + FIND_REMOTE);
+        find(body)
+    };
+    (object != 0).then_some(object)
+}
+
 /// The spaces that tell what was hit.
 struct Spaces {
     kinds: Vec<(usize, HitKind, i32)>,
@@ -438,15 +448,13 @@ impl Spaces {
             }
         }
         for (number, body) in state::remote_bodies() {
-            // SAFETY: the function looks the handle up and answers null if it isn't there; the
-            // object has its space at this place.
-            unsafe {
-                let find: unsafe extern "C" fn(c_int) -> usize =
-                    transmute(game::base() + FIND_REMOTE);
-                let object = find(body);
-                if object != 0 {
-                    kinds.push((read(object + REMOTE_SPACE), HitKind::KART, number));
-                }
+            if let Some(object) = remote_object(body) {
+                // SAFETY: the object has its space at this place.
+                kinds.push((
+                    unsafe { read(object + REMOTE_SPACE) },
+                    HitKind::KART,
+                    number,
+                ));
             }
         }
         Self { kinds }
