@@ -16,7 +16,7 @@ pub const MOST_TEXTS: usize = 16;
 /// The most tones that play at a time.
 pub const MOST_TONES: usize = 8;
 /// The most bytes that a text may have.
-const MOST_TEXT: usize = 200;
+pub const MOST_TEXT: usize = 200;
 
 /// Something that a server can hold in a player's game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

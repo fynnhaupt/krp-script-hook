@@ -22,7 +22,8 @@ use crate::{log, screen, sounds, state, vehicle, view};
 /// this number.
 pub const SERVER: ScriptId = 0;
 
-/// The player reads in the log what the server does, but it can't fill the disk.
+/// The player reads in the log what the server does, but it can't fill the disk. So many lines are
+/// for texts and tones, and as many for the kart and the HUD, so that the first can't hide those.
 const MOST_LINES: u32 = 200;
 /// After this time a change of what is held already is worth another line.
 const LINE_PAUSE: Duration = Duration::from_secs(10);
@@ -37,6 +38,8 @@ const LOUDNESS: f32 = 0.25;
 const FADE: f32 = 0.05;
 
 struct Playing {
+    /// Which of the server's scripts plays it
+    script: u32,
     number: u32,
     tone: Tone,
     until: Instant,
@@ -45,11 +48,14 @@ struct Playing {
 struct Acts {
     held: BTreeMap<Thing, Act>,
     limit: Limit,
-    /// How many lines the log has of it, and when the last one of each thing came
-    lines: u32,
+    /// How many lines the log has of texts and tones, and of the rest
+    lines: [u32; 2],
+    /// When the last line of each thing came
     logged: BTreeMap<Thing, Instant>,
     has_played: bool,
-    tones: Vec<Tone>,
+    tones: Vec<(u32, Tone)>,
+    /// The scripts whose tones end
+    silenced: BTreeSet<u32>,
 }
 
 impl Default for Acts {
@@ -57,12 +63,17 @@ impl Default for Acts {
         Self {
             held: BTreeMap::new(),
             limit: Limit::receiving_acts(),
-            lines: 0,
+            lines: [0; 2],
             logged: BTreeMap::new(),
             has_played: false,
             tones: vec![],
+            silenced: BTreeSet::new(),
         }
     }
+}
+
+fn is_text(thing: &Thing) -> bool {
+    matches!(thing, Thing::Text(_))
 }
 
 fn describe(act: &Act) -> String {
@@ -84,16 +95,21 @@ impl Acts {
             Packet::Release(thing) => {
                 if let Some(act) = self.held.remove(&thing) {
                     self.logged.remove(&thing);
-                    self.log(&format!("no longer {}", describe(&act)));
+                    self.log(is_text(&thing), &format!("no longer {}", describe(&act)));
                 }
             }
-            Packet::Tone(tone) => {
+            Packet::Tone(script, tone) => {
                 if !std::mem::replace(&mut self.has_played, true) {
-                    self.log("plays tones");
+                    self.log(true, "plays tones");
                 }
                 if self.tones.len() < MOST_TONES {
-                    self.tones.push(tone);
+                    self.tones.push((script, tone));
                 }
+            }
+            // Only those that play can end, so more numbers than that don't count
+            Packet::Silence(script) if self.silenced.len() < MOST_TONES => {
+                self.tones.retain(|(owner, _)| *owner != script);
+                self.silenced.insert(script);
             }
             _ => {}
         }
@@ -101,27 +117,32 @@ impl Acts {
 
     fn hold(&mut self, now: Instant, act: Act) {
         let thing = act.thing();
-        let is_text = |thing: &&Thing| matches!(thing, Thing::Text(_));
-        if is_text(&&thing)
+        if is_text(&thing)
             && !self.held.contains_key(&thing)
-            && self.held.keys().filter(is_text).count() >= MOST_TEXTS
+            && self.held.keys().filter(|thing| is_text(thing)).count() >= MOST_TEXTS
         {
             return;
         }
         let logged = self.logged.get(&thing);
         if logged.is_none_or(|last| now >= *last + LINE_PAUSE) {
             self.logged.insert(thing, now);
-            self.log(&describe(&act));
+            self.log(is_text(&thing), &describe(&act));
         }
         self.held.insert(thing, act);
     }
 
-    fn log(&mut self, text: &str) {
-        self.lines += 1;
-        if self.lines <= MOST_LINES {
+    fn log(&mut self, is_text_or_tone: bool, text: &str) {
+        let lines = &mut self.lines[usize::from(is_text_or_tone)];
+        *lines += 1;
+        if *lines <= MOST_LINES {
             log::info(format!("the server {text}"));
-        } else if self.lines == MOST_LINES + 1 {
-            log::warning("the server does more in this game, which is too much for this log");
+        } else if *lines == MOST_LINES + 1 {
+            let what = if is_text_or_tone {
+                "texts and tones"
+            } else {
+                "changes to the kart and the HUD"
+            };
+            log::warning(format!("more {what} of the server are not in this log"));
         }
     }
 }
@@ -155,9 +176,10 @@ pub fn close() {
 
 /// After the scripts, which go first: whatever one of them has let go is the server's again.
 pub fn frame() {
-    let (held, tones) = ACTS.with_borrow_mut(|acts| {
+    let (held, tones, silenced) = ACTS.with_borrow_mut(|acts| {
         let held: Vec<_> = acts.held.values().cloned().collect();
-        (held, std::mem::take(&mut acts.tones))
+        let tones = std::mem::take(&mut acts.tones);
+        (held, tones, std::mem::take(&mut acts.silenced))
     });
     let mut applied = APPLIED.take();
     let now_held = held.iter().map(Act::thing).collect();
@@ -169,7 +191,12 @@ pub fn frame() {
         hold(act);
     }
     let is_over = state::connection() != state::Connection::Joined;
-    applied.play(Instant::now(), &tones, is_over);
+    applied.end_tones(|playing| silenced.contains(&playing.script));
+    if is_over {
+        applied.end_tones(|_| true);
+    } else {
+        applied.play(Instant::now(), &tones);
+    }
     APPLIED.set(applied);
 }
 
@@ -233,22 +260,23 @@ fn sine() -> Vec<f32> {
 }
 
 impl Applied {
-    fn play(&mut self, now: Instant, new: &[Tone], is_over: bool) {
-        self.playing.retain(|playing| {
+    fn end_tones(&mut self, fits: impl Fn(&Playing) -> bool) {
+        for playing in self.playing.extract_if(.., |playing| fits(playing)) {
+            sounds::stop(SERVER, playing.number);
+        }
+    }
+
+    fn play(&mut self, now: Instant, new: &[(u32, Tone)]) {
+        self.end_tones(|playing| playing.until <= now);
+        for playing in &self.playing {
             let left = playing.until.saturating_duration_since(now);
-            let goes_on = !left.is_zero() && !is_over;
-            if goes_on {
-                if left.as_secs_f32() < FADE {
-                    let playback = playback(&playing.tone, left);
-                    sounds::change_playing(SERVER, playing.number, &playback);
-                }
-            } else {
-                sounds::stop(SERVER, playing.number);
+            if left.as_secs_f32() < FADE {
+                let playback = playback(&playing.tone, left);
+                sounds::change_playing(SERVER, playing.number, &playback);
             }
-            goes_on
-        });
-        for tone in new {
-            if self.playing.len() >= MOST_TONES || is_over {
+        }
+        for (script, tone) in new {
+            if self.playing.len() >= MOST_TONES {
                 return;
             }
             if self.sound.is_none() {
@@ -259,6 +287,7 @@ impl Applied {
                 && let Ok(number) = sounds::play(SERVER, sound, &playback(tone, length))
             {
                 self.playing.push(Playing {
+                    script: *script,
                     number,
                     tone: *tone,
                     until: now + length,
@@ -315,9 +344,13 @@ mod tests {
         let tone = Tone::new(440.0, 1.0);
         let later = now + Duration::from_secs(60);
         for _ in 0..100 {
-            acts.receive(later, Packet::Tone(tone), 16);
+            acts.receive(later, Packet::Tone(1, tone), 20);
         }
         assert_eq!(acts.tones.len(), 8);
+        for script in 0..100 {
+            acts.receive(later, Packet::Silence(script), 8);
+        }
+        assert_eq!((acts.tones.len(), acts.silenced.len()), (0, 8));
     }
 
     #[test]
@@ -329,9 +362,9 @@ mod tests {
         };
         hold(&mut acts, 0, 0.5);
         hold(&mut acts, 1, 0.6);
-        assert_eq!(acts.lines, 1);
+        assert_eq!(acts.lines, [1, 0]);
         hold(&mut acts, 11, 0.7);
-        assert_eq!(acts.lines, 2);
+        assert_eq!(acts.lines, [2, 0]);
         // What ends and begins again is always worth a line
         acts.receive(
             start,
@@ -339,7 +372,7 @@ mod tests {
             9,
         );
         hold(&mut acts, 12, 0.7);
-        assert_eq!(acts.lines, 4);
+        assert_eq!(acts.lines, [4, 0]);
     }
 
     #[test]

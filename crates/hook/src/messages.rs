@@ -155,7 +155,9 @@ impl Link {
                 None
             }
             Packet::Weather(record) => Some(News::Weather(record)),
-            Packet::Hold(_) | Packet::Release(_) | Packet::Tone(_) => Some(News::Act(packet)),
+            Packet::Hold(_) | Packet::Release(_) | Packet::Tone(..) | Packet::Silence(_) => {
+                Some(News::Act(packet))
+            }
             _ => None,
         }
     }

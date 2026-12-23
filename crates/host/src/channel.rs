@@ -153,8 +153,10 @@ pub enum Packet {
     Hold(Act),
     /// It doesn't hold this any more. As above.
     Release(Thing),
-    /// The player hears this. As above.
-    Tone(Tone),
+    /// The player hears this, from the script with this number. As above.
+    Tone(u32, Tone),
+    /// The tones of this script end, as it doesn't run any more. As above.
+    Silence(u32),
 }
 
 impl Packet {
@@ -170,6 +172,7 @@ impl Packet {
     const HOLD: i32 = 11;
     const RELEASE: i32 = 12;
     const TONE: i32 = 13;
+    const SILENCE: i32 = 14;
 
     /// The packet with a small message, or a small value under its key.
     pub fn small(kind: Kind, script: String, name: String, data: Vec<u8>) -> Self {
@@ -248,9 +251,14 @@ impl Packet {
                 thing.encode(&mut content);
                 Self::RELEASE
             }
-            Self::Tone(tone) => {
+            Self::Tone(script, tone) => {
+                content.extend(script.to_le_bytes());
                 acts::encode_tone(tone, &mut content)?;
                 Self::TONE
+            }
+            Self::Silence(script) => {
+                content.extend(script.to_le_bytes());
+                Self::SILENCE
             }
         };
         Ok((number, content))
@@ -314,7 +322,11 @@ impl Packet {
             }
             Self::HOLD => Self::Hold(Act::decode(rest)?),
             Self::RELEASE => Self::Release(Thing::decode(rest)?),
-            Self::TONE => Self::Tone(acts::decode_tone(rest)?),
+            Self::TONE => {
+                let script = u32::from_le_bytes(*rest.split_off(..4)?.as_array()?);
+                Self::Tone(script, acts::decode_tone(rest)?)
+            }
+            Self::SILENCE => Self::Silence(u32::from_le_bytes(*rest.split_off(..4)?.as_array()?)),
             _ => return None,
         };
         rest.is_empty().then_some(packet)
@@ -472,8 +484,11 @@ mod tests {
         assert_eq!(hold.to_server().unwrap(), [11, 0, 0, 0, 2, 1, 0, 0, 0]);
         let release = Packet::Release(Thing::KartValue(KartValue::POWER));
         assert_eq!(release.to_server().unwrap(), [12, 0, 0, 0, 1, 102, 0, 0, 0]);
-        let tone = Packet::Tone(TONE).to_server().unwrap();
-        assert_eq!(tone, b"\x0D\0\0\0\0\0\x80\x43\0\0\0\x3F\0\0\x80\x3F");
+        let tone = Packet::Tone(3, TONE).to_server().unwrap();
+        assert_eq!(
+            tone,
+            b"\x0D\0\0\0\x03\0\0\0\0\0\x80\x43\0\0\0\x3F\0\0\x80\x3F"
+        );
     }
 
     #[test]
@@ -535,7 +550,8 @@ mod tests {
             Packet::Weather(Record::from(&Weather::new(Conditions::RAIN))),
             Packet::Hold(Act::KartValue(KartValue::POWER, 0.5)),
             Packet::Release(Thing::Text(7)),
-            Packet::Tone(TONE),
+            Packet::Tone(3, TONE),
+            Packet::Silence(3),
         ] {
             let sent = packet.to_server().unwrap();
             assert_eq!(Packet::from_player(&sent), Some(packet));
@@ -604,9 +620,9 @@ mod tests {
             &[&[10, 0, 0, 0][..], &rain[..12], &[0; 4], &rain[16..]].concat(),
             // Something held with more behind it, and a tone of no length
             &[11, 0, 0, 0, 2, 1, 0, 0, 0, 0],
-            &[&[13, 0, 0, 0, 0, 0, 0x80, 0x43][..], &[0; 8]].concat(),
+            &[&[13, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0x80, 0x43][..], &[0; 8]].concat(),
             // A number that doesn't exist, one that is negative, and a text that isn't UTF-8
-            &[14, 0, 0, 0, 1, b's'],
+            &[15, 0, 0, 0, 1, b's'],
             &[0xFF, 0xFF, 0xFF, 0xFF, 1, b's'],
             &[2, 0, 0, 0, 2, 0xC3, 0x28],
             &[0xFF; 1000],

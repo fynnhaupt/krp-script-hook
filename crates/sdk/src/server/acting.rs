@@ -133,12 +133,14 @@ impl Context {
     }
 
     /// Plays a tone. Up to 8 play at a time for each player. How soon it is heard depends on the
-    /// connection, so tones one after the other can come closer together or further apart.
+    /// connection, so tones one after the other can come closer together or further apart. A tone
+    /// ends early if the script stops.
     ///
     /// # Errors
     ///
     /// Also if too much plays or was sent already, or, for all, if nobody can be reached. For all it
-    /// still goes to everybody else, and the error names who doesn't hear it.
+    /// still goes to everybody else, and the error names who doesn't hear it. Players whose games
+    /// [can't be reached](Self::can_act_on) don't count.
     pub fn play_tone(&mut self, to: Option<PlayerId>, tone: &Tone) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe { (self.api.play_tone)(self.script, target(&to), tone) })

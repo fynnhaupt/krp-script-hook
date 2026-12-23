@@ -432,7 +432,7 @@ unsafe extern "C" fn api_hide_text(id: ScriptId, to: Target, name: Str) {
 unsafe extern "C" fn api_play_tone(id: ScriptId, to: Target, tone: *const Tone) -> Status {
     // SAFETY: the script passes a player or null, and a tone.
     attempt(id, || unsafe {
-        acts::play_tone(to.as_ref().copied(), &*tone)
+        acts::play_tone(id, to.as_ref().copied(), &*tone)
     })
 }
 

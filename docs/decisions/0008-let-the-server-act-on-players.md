@@ -1,8 +1,6 @@
 # Let the server act on players
 
-A server script may do a few things in the game of a player who has the hook, without a script there: show texts, play tones, hold values of the player's own kart, and hide parts of the HUD. The user decided this on 2026-12-23, because otherwise every player has to install a counterpart first, and where scripts of players are forbidden nobody can.
-
-The server gets a fixed list of actions, never a general way in. Each one only shows something or holds something that has a way back, so nothing of it is left after the player has gone.
+A server script may do a few things in the game of a player who has the hook, without a script there: show texts, play tones, hold values of the player's own kart, and hide parts of the HUD. The user decided this on 2026-12-23, because otherwise every player has to install a counterpart first, and where scripts of players are forbidden nobody can. It is a fixed list of actions, never a general way in, and each has a way back, so nothing is left after the player has gone.
 
 ## Considered options
 

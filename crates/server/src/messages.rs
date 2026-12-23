@@ -192,7 +192,8 @@ impl Guests {
             | Packet::Weather(_)
             | Packet::Hold(_)
             | Packet::Release(_)
-            | Packet::Tone(_) => false,
+            | Packet::Tone(..)
+            | Packet::Silence(_) => false,
         };
         is_news.then_some(packet)
     }
@@ -542,28 +543,30 @@ pub fn check_acts(player: PlayerId) -> Result<(), String> {
 }
 
 /// Plays a tone for one player, or for all who can hear it.
-pub fn play_tone(to: Option<PlayerId>, tone: &Tone) -> Result<(), String> {
+pub fn play_tone(script: ScriptId, to: Option<PlayerId>, tone: &Tone) -> Result<(), String> {
     let players: Vec<_> = match to {
         Some(player) => vec![player],
         None => GUESTS.with_borrow(|guests| guests.0.keys().copied().collect()),
     };
     let now = Instant::now();
-    let mut receivers = Receivers::default();
-    for player in players {
-        let plays = with_told(player, |told| {
-            told.play(now, tone, |packet| transmit(player, packet))
-        });
-        match plays {
-            Some(true) => receivers.ready.push(player),
-            Some(false) => receivers.full.push(player),
-            None => {}
-        }
-    }
-    if receivers == Receivers::default() {
+    let tried: Vec<_> = players
+        .into_iter()
+        .filter_map(|player| {
+            let plays = with_told(player, |told| {
+                told.play(now, script, tone, |packet| transmit(player, packet))
+            })?;
+            Some(plays.map_err(|error| format!("player {} doesn't hear it: {error}", player.0)))
+        })
+        .collect();
+    if tried.is_empty() {
         return Err("no player has a krp-script-hook that knows this".into());
     }
-    // It has gone to those who are ready
-    receivers.send(|_| true)
+    let errors: Vec<_> = tried.into_iter().filter_map(Result::err).collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join(", "))
+    }
 }
 
 pub fn runs_counterpart(id: ScriptId, player: PlayerId) -> bool {

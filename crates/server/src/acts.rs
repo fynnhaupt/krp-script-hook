@@ -18,6 +18,8 @@ use krp_script_hook_sdk::{HudPart, KartValue};
 use crate::{messages, players};
 
 const LONGEST_TIME: f32 = 86_400.0;
+/// More than any packet takes, and enough for two of the largest
+const ROOM_FOR_OTHERS: usize = 1024;
 
 /// What a script calls something that it holds. A text has a name of the script's own.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,6 +62,8 @@ struct Acts {
     /// Goes up with each change
     revision: u64,
     last_text: u32,
+    /// The scripts that have stopped, whose tones end. Their numbers don't come again
+    stopped: BTreeSet<ScriptId>,
 }
 
 impl Acts {
@@ -165,8 +169,8 @@ pub struct Told {
     /// So that something that always changes doesn't keep the others waiting
     last: Option<Thing>,
     limit: Limit,
-    /// When each of the tones ends that play now
-    tones: Vec<Instant>,
+    /// The tones that play now: whose, and when each ends
+    tones: Vec<(ScriptId, Instant)>,
 }
 
 impl Default for Told {
@@ -238,20 +242,44 @@ impl Told {
         true
     }
 
-    /// Plays a tone, if there is room for one.
+    /// Plays a tone, or says why not.
     pub fn play(
         &mut self,
         now: Instant,
+        script: ScriptId,
         tone: &Tone,
         mut transmit: impl FnMut(&Packet) -> bool,
-    ) -> bool {
-        self.tones.retain(|end| *end > now);
-        let plays =
-            self.tones.len() < MOST_TONES && self.send(now, &Packet::Tone(*tone), &mut transmit);
-        if plays {
-            self.tones.push(now + Duration::from_secs_f32(tone.seconds));
+    ) -> Result<(), String> {
+        self.tones.retain(|(_, end)| *end > now);
+        if self.tones.len() >= MOST_TONES {
+            return Err(format!("{MOST_TONES} tones play already"));
         }
-        plays
+        // Room for the longest text stays free, so that endless tones don't keep it waiting
+        if !self.limit.has_room(now, ROOM_FOR_OTHERS) {
+            return Err("the scripts have sent too much".into());
+        }
+        if !self.send(now, &Packet::Tone(script, *tone), &mut transmit) {
+            return Err("the game can't send it".into());
+        }
+        let end = now + Duration::from_secs_f32(tone.seconds);
+        self.tones.push((script, end));
+        Ok(())
+    }
+
+    /// Ends the tones of scripts that have stopped.
+    fn silence(
+        &mut self,
+        now: Instant,
+        stopped: &BTreeSet<ScriptId>,
+        mut transmit: impl FnMut(&Packet) -> bool,
+    ) {
+        let playing = self.tones.iter().filter(|(_, end)| *end > now);
+        let scripts: BTreeSet<_> = playing.map(|(script, _)| *script).collect();
+        for script in scripts.intersection(stopped) {
+            if self.send(now, &Packet::Silence(*script), &mut transmit) {
+                self.tones.retain(|(owner, _)| owner != script);
+            }
+        }
     }
 }
 
@@ -274,7 +302,10 @@ fn check_target(to: Option<PlayerId>) -> Result<(), String> {
     }
 }
 
-pub fn show_text(
+/// # Safety
+///
+/// The text must be valid during the call.
+pub unsafe fn show_text(
     script: ScriptId,
     to: Option<PlayerId>,
     name: String,
@@ -287,7 +318,7 @@ pub fn show_text(
         font: text.font,
         align: text.align,
         color: text.color,
-        // SAFETY: the caller has a text of a script, which is valid during the call.
+        // SAFETY: as the caller says.
         text: unsafe { text.text.read() },
     };
     line.check()?;
@@ -329,15 +360,18 @@ pub fn release(script: ScriptId, to: Option<PlayerId>, name: &Name) {
     change(|acts| acts.retain(|held| !held.is(script, to, name)));
 }
 
-pub fn play_tone(to: Option<PlayerId>, tone: &Tone) -> Result<(), Refusal> {
+pub fn play_tone(script: ScriptId, to: Option<PlayerId>, tone: &Tone) -> Result<(), Refusal> {
     acts::check_tone(tone)?;
     check_target(to)?;
-    Ok(messages::play_tone(to, tone)?)
+    Ok(messages::play_tone(script, to, tone)?)
 }
 
 /// A script doesn't run any more.
 pub fn forget(script: ScriptId) {
-    change(|acts| acts.retain(|held| held.script != script));
+    change(|acts| {
+        acts.stopped.insert(script);
+        acts.retain(|held| held.script != script);
+    });
 }
 
 /// A player isn't there any more.
@@ -355,8 +389,12 @@ pub fn tell(
     now: Instant,
     player: PlayerId,
     told: &mut Told,
-    transmit: impl FnMut(&Packet) -> bool,
+    mut transmit: impl FnMut(&Packet) -> bool,
 ) {
+    if !told.tones.is_empty() {
+        let stopped = ACTS.with_borrow(|acts| acts.stopped.clone());
+        told.silence(now, &stopped, &mut transmit);
+    }
     // The list isn't borrowed while the game sends, as that may crash
     let changed = ACTS.with_borrow(|acts| {
         (told.revision != Some(acts.revision)).then(|| (acts.revision, acts.of(player)))
@@ -528,8 +566,40 @@ mod tests {
     fn eight_tones_play_at_a_time() {
         let (mut told, now) = (Told::default(), Instant::now());
         let tone = Tone::new(440.0, 1.0);
-        let played = (0..20).filter(|_| told.play(now, &tone, |_| true)).count();
-        assert_eq!(played, 8);
-        assert!(told.play(now + Duration::from_secs(2), &tone, |_| true));
+        let mut play = |now| told.play(now, 1, &tone, |_| true).is_ok();
+        assert_eq!((0..20).filter(|_| play(now)).count(), 8);
+        assert!(play(now + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn tones_end_with_their_script() {
+        let (mut told, now) = (Told::default(), Instant::now());
+        for script in [1, 1, 2] {
+            let tone = Tone::new(440.0, 5.0);
+            told.play(now, script, &tone, |_| true).unwrap();
+        }
+        let mut sent = vec![];
+        // The game can't send it at first
+        for can_send in [false, true, true] {
+            told.silence(now, &BTreeSet::from([1, 7]), |packet| {
+                sent.push(packet.clone());
+                can_send
+            });
+        }
+        assert_eq!(sent, [Packet::Silence(1), Packet::Silence(1)]);
+        assert_eq!(told.tones.len(), 1);
+    }
+
+    #[test]
+    fn endless_tones_do_not_keep_the_rest_waiting() {
+        let (mut acts, mut told, start) = (Acts::default(), Told::default(), Instant::now());
+        let tone = Tone::new(440.0, 0.02);
+        for frame in 0..1000 {
+            let now = start + Duration::from_millis(5 * frame);
+            let _ = told.play(now, 1, &tone, |_| true);
+        }
+        show(&mut acts, None, "title", &"a".repeat(200)).unwrap();
+        let now = start + Duration::from_secs(5);
+        assert_eq!(update(&mut told, now, &acts).len(), 1);
     }
 }

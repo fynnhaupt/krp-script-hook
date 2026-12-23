@@ -74,6 +74,7 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
 }
 
+/// None has 0: that is the server among the scripts in a player's game.
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 pub fn with<R>(run: impl FnOnce(&mut Host) -> R) -> R {
