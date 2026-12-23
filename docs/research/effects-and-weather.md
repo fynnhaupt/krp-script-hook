@@ -21,7 +21,7 @@ World 1 is the game client's physics world, world 2 the server's. A test session
 | Read the wetness | `float` at `0x95AEBC` (whole track), kart `+0x25B88` (under wheel 0) | observed |
 | Turn rain or drying on or off | the conditions field of world 2's record (engine call 369) | observed |
 | Read rubber, marbles and wetness cell by cell | [grids](#the-grids) of world 1 | rubber observed |
-| Change them | the grids of world 2, directly or with engine calls 320, 330 and 340; world 1 has the change within 3 s | rubber observed |
+| Change them | the grids of world 2, directly or with engine calls 320, 330 and 340; world 1 has the change within 3 s, on a server [only while its player is on the track](server-scripting.md#the-ground) | rubber and marbles observed |
 | Tune smoke, dust, water and sparks | `float`s in the [particle pools](#particles) | `min_slip` of the smoke observed |
 | Change how many drops hit the visor | `float` at `0x408F88`, drops per second at rest | observed |
 | Blank a viewport | engine call 169 `(viewport, 1)`, or the `int` at viewport `+0x8` | field observed |
@@ -32,7 +32,7 @@ What does not work, or not alone:
 - The visor's drops follow the session record, not the worlds: with both worlds set to clear they kept coming (observed).
 - Writing the weather block at `0x410120` changes nothing in the physics by itself: the game copies it to world 1 at session start (`0x85550`).
 - The weather does not change by itself during a session; only the wetness does. A script can [switch it](live-conditions.md#the-complete-weather-switch). There is no time of day: the sun's position is one fixed vector per track (`sun_position` in the `.amb`). A script can [move the sun](live-conditions.md#time-of-day).
-- On someone else's server there is no world 2 in the process (inferred), so a script can't set the weather there. World 1 would only change the player's own physics.
+- On someone else's server there is no world 2 in the process (inferred), so a script can't set the weather there. World 1 only changes the player's own physics. A script on the server can: see [server-scripting.md](server-scripting.md#weather-for-everybody).
 
 ## The weather record
 

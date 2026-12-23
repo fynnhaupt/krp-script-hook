@@ -26,6 +26,8 @@ Everything here was done on the main thread, from the detour of the network tick
 | Start a session | `0x139000(session, 0, server time)` | [only in a race event](#starting-a-session) |
 | Read the setup of a kart | the entry's copy at [`+0x1864`](#setups), after game event 18 | the player's game sends it, so it can be forged; the player's notes are in it too |
 | Read a session that is over | the [getters](#laps-and-standings) with its session and group | [not every one is still there](#sessions-that-are-over) |
+| Change the weather, make the track wet | [the four records, engine calls 369 and 337, and message 8](#weather-for-everybody) | a player's sky and air need a hook in his game, or the next session |
+| Take rubber, marbles and ruts off the track | [engine calls 317, 327 and 349](#the-ground) with world 2 | the wetness stays |
 | Change track, weather, programme or rules | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
 
 ## Players
@@ -280,6 +282,31 @@ No field tells the server that somebody watches, but his camera does. Each clien
 
 **Leaving the server doesn't help**, as the old handle stays in the player's game until it is closed. A guest who was kicked on `essay` joined the same server again on `ring_kartbahn` and crashed at the same place. A fresh game joined `ring_kartbahn` without a crash, and the first game joined `essay` again without one (observed). So the hook refuses the change also with nobody connected. It can't help a player who comes from a track with the file on another server; that he crashes too follows from the above.
 
+## Weather for everybody
+
+A change without a new start of the event, on the server's main thread:
+
+1. Write the [weather record](effects-and-weather.md#the-weather-record) into all four places of the block `0x562F90` (practice, qualifying, warmup, races). The game makes them at event 5 only and reads the one of the session at each session start (`0x9b2f0`), so this holds for the next sessions too (observed), also after the first session began again for an empty server (observed). A new start of the event makes them anew (observed).
+2. Engine call 369 with world 2 and the record, and `0x13d900` for the session's record, as at a session start.
+3. Engine call 337 with world 2 for the [wetness](effects-and-weather.md#whole-track-wetness), if it should change. The players' world 1 has it by itself, with and without the dynamic surface (observed).
+4. Engine call 790 with kind `8` and the 100 bytes of the block. The players' games only copy it to `0x410120`. Who joins later gets it in event 11 anyway (read; a guest who joined then had it all, observed).
+
+What a player has of it:
+
+| | At once | From the next session on |
+| - | ------- | ------------------------ |
+| Wetness | yes | yes |
+| Record of the session in `0x410120` | yes | yes |
+| World 1 (temperatures, density, wind), sky, flags, session record | only if a hook makes the [complete switch](live-conditions.md#the-complete-weather-switch) in his game | yes |
+
+All observed with a guest without a hook, and with one. The wetness goes on by itself on the server, and each change overwrites what a script in a player's game has set in world 1. So a script that wants its own wetness there has to set it again after every one (observed).
+
+### The ground
+
+`!track reset`, by an admin or a poll, is game event 17 with command `4`. It makes the engine calls 317, 327 and 349 with world 2 (`0xb27d0`, read): rubber, marbles and [deformation](effects-and-weather.md#wetness-rubber-marbles-and-deformation) go back to the loaded track. Rubber and marbles did on the server and on a guest (observed); the wetness stayed.
+
+A guest got changes of rubber and marbles only while he was on the track. In the pit his grids kept `0` for 20 s; 6 s after a change on the track he had it (observed).
+
 ## Simulated drivers
 
 For tests of standings with one license:
@@ -368,6 +395,26 @@ Seven starts of a dedicated server with `--private`, a script with test commands
 The guest's game closed three times by the check's own doing: calls of `0xccba0` and of 823 with wrong arguments, and probably the pause menu's callback just as the game was going to the pit itself.
 
 Not covered: a second real driver; a setup that a player changes in the garage by hand; a guest who watches live while only the programme changes, for whom the hook makes the same check as for a track.
+
+### Weather for everybody (2026-12-23, `release14`)
+
+Five runs of a dedicated server with `--private`: two with the new hook in the guest's game, one that forbids scripts of players, one with a guest without a hook, and one with the hook of the version before. Two of them were without the dynamic surface. One guest on the same PC, in the pit and driving. Read in the guest's game: wetness `0x95AEBC`, world 1 from `0x95D438`, sky `0x8F15B4`, and the block `0x410120`.
+
+| Check | Result |
+| ----- | ------ |
+| Wetness 0.6 on the server | `0.6` in the guest's world 1 within 3 s |
+| Rain, 12 °C, 5 m/s, with a hook in the guest's game | conditions `2`, 12 °C and density 1.2214 in world 1, sky `2`, all within 2 s |
+| 30 changes one after the other while he drove | he drove on |
+| The practice ended and the final started | both had the held weather |
+| The guest left and came back | had the held weather when he was in the pit |
+| Release, and a crash of the script | the weather of the settings, on both sides; the wetness too |
+| `772` while the weather was held | the server had the weather of the settings again |
+| A script in the guest's game holds a sky, a wetness and later a density | it kept them through changes on the server and 11 s of the server's drying, and at release had the server's newest weather. The density stayed until its own release |
+| The server forbids scripts of players | the same as with a hook |
+| Guest without a hook, or with an older one | wetness and block at once, world 1 and sky as before; without a hook all after the next session start |
+| 337 without the dynamic surface | works; 317, 327 and 349 do nothing and don't fail |
+
+Not covered: a second real driver, ruts in soft ground, rain on a track with occluders.
 
 ## Unknowns
 
