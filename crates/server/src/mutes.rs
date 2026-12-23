@@ -13,10 +13,15 @@ use crate::{chat, players};
 /// How long a player who goes on writing isn't told again that he is muted
 const PAUSE: Duration = Duration::from_secs(10);
 
+/// Stands for a player without a licence as long as he is there.
+fn unlicensed(player: PlayerId) -> String {
+    format!("number {}", player.0)
+}
+
 /// Names a player also when he comes back. Somebody without a licence gets another number then.
 fn licence(player: &Player) -> String {
     if player.guid.is_empty() {
-        return format!("number {}", player.id.0);
+        return unlicensed(player.id);
     }
     player.guid.to_string()
 }
@@ -56,6 +61,12 @@ impl Mutes {
 
     fn is_muted(&self, player: &Player) -> bool {
         self.muted.contains_key(&licence(player))
+    }
+
+    /// The next player can get the same number.
+    fn leave(&mut self, player: PlayerId) {
+        self.told.remove(&player);
+        self.muted.remove(&unlicensed(player));
     }
 
     /// Whether to tell a player now that he is muted.
@@ -102,7 +113,7 @@ pub fn forget(script: ScriptId) {
 
 /// A player isn't there any more.
 pub fn leave(player: PlayerId) {
-    MUTES.with_borrow_mut(|mutes| mutes.told.remove(&player));
+    MUTES.with_borrow_mut(|mutes| mutes.leave(player));
 }
 
 /// A player writes something. Returns whether nobody must get it.
@@ -165,5 +176,18 @@ mod tests {
             .filter(|now| mutes.tells(PlayerId(11), *now))
             .count();
         assert_eq!(told, 3);
+    }
+
+    #[test]
+    fn a_mute_without_a_licence_ends_when_the_player_leaves() {
+        let player = Player {
+            id: PlayerId(7),
+            ..Player::default()
+        };
+        let mut mutes = Mutes::default();
+        mutes.mute(1, &player);
+        assert!(mutes.is_muted(&player));
+        mutes.leave(player.id);
+        assert!(!mutes.is_muted(&player));
     }
 }
