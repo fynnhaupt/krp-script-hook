@@ -765,6 +765,15 @@ pub enum Event {
     },
     /// A line appeared in the chat. Those that scripts write or send don't come.
     Chat(ChatLine),
+    /// A value of the [server script's state](crate::server#shared-state) is another one now, or
+    /// gone: [`Context::state`](crate::Context::state) gives it. Comes for each value that the
+    /// server had set before the player joined, too, and for all of them when the server
+    /// script stops, the event starts again or the player leaves. Only the server script's
+    /// counterpart gets it.
+    StateChanged {
+        /// The name of the value.
+        key: Text<65>,
+    },
     /// A kart has begun to touch a wall, an object or another kart, however short it was. Between
     /// two karts it comes once, and the player's kart is its `number`.
     ///
@@ -792,7 +801,7 @@ pub enum Event {
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 19;
+    pub(crate) const COUNT: u32 = 20;
 }
 
 /// A place given along the track.

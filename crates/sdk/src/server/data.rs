@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::data::codes;
 use crate::{
     Conditions, Disqualification, DriverState, Lap, Offence, Pose, SessionKind, SessionState, Text,
@@ -96,6 +98,24 @@ pub struct Track {
     pub layout: Text<96>,
     /// The name.
     pub name: Text<128>,
+}
+
+/// A line across the track that a kart must cross on every lap; see
+/// [`Context::checkpoints`](super::Context::checkpoints).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Checkpoint {
+    /// Its left end, seen in driving direction, on the ground. If there is no ground, it has the
+    /// height of the centre line.
+    pub left: Vec3,
+    /// Its right end.
+    pub right: Vec3,
+    /// Where it is along the centre line, in metres, as in
+    /// [`TrackPosition::along`](crate::TrackPosition::along).
+    pub along: f32,
+    /// What it costs in a race to miss it, in milliseconds. The game adds up what was missed in a
+    /// lap and rounds that up to whole seconds.
+    pub penalty: i32,
 }
 
 /// The weather that an event has from its start. Unlike [`Weather`] it has only what the settings
@@ -204,6 +224,24 @@ codes! {
         /// The event starts again. The player is still connected and joins once more, with the
         /// same [`PlayerId`], after pressing "Start".
         RESTART = 100,
+    }
+}
+
+/// The version of a player's krp-script-hook. Later ones are greater.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HookVersion {
+    /// The first number.
+    pub major: u32,
+    /// The second number.
+    pub minor: u32,
+    /// The third number.
+    pub patch: u32,
+}
+
+impl fmt::Display for HookVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
 

@@ -207,6 +207,13 @@ fn number(slot: usize) -> i32 {
     unsafe { game::read(slot + 0xC) }
 }
 
+/// # Safety
+/// The place must be that of a slot.
+unsafe fn is_on_track(slot: usize) -> bool {
+    // SAFETY: guaranteed by the caller; the slots are static data.
+    unsafe { game::read::<i32>(slot + LIVE_BLOCK + 0x14) != 0 }
+}
+
 /// Whether the driver of this slot has left the running session. The game keeps the slot for its
 /// recording.
 pub fn has_left(slot: usize) -> bool {
@@ -260,6 +267,11 @@ pub fn is_replay(screen: &str) -> bool {
     screen.rsplit('/').next() == Some("replay")
 }
 
+/// Whether a screen is the one on which the player drives.
+pub fn is_track(screen: &str) -> bool {
+    matches!(screen.rsplit('/').next(), Some("mtrack" | "mtrackm"))
+}
+
 /// Whether the open screen was opened from another one. Going back from it would end the game or
 /// leave the server otherwise.
 pub fn can_go_back() -> bool {
@@ -306,7 +318,7 @@ pub fn karts() -> Vec<Kart> {
                     number: number(slot),
                     is_player: player == Some(slot),
                     is_connected: is_connected(slot),
-                    on_track: game::read::<i32>(slot + LIVE_BLOCK + 0x14) != 0,
+                    on_track: is_on_track(slot),
                     driver: Text::default(),
                     suit_name: text32(slot + 0x10),
                     kart: text32(slot + 0x30),
@@ -338,6 +350,11 @@ pub fn player_vehicle() -> Option<(i32, i32)> {
     // SAFETY: the slots are static data.
     let vehicle = unsafe { game::read::<i32>(slot + 0x4) };
     (vehicle != 0).then(|| (number(slot), vehicle))
+}
+
+pub fn is_player_on_track() -> bool {
+    // SAFETY: the slots are static data.
+    player_slot().is_some_and(|slot| unsafe { is_on_track(slot) })
 }
 
 /// The number of the player's kart in the network.

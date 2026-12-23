@@ -15,6 +15,10 @@ name = "inspector"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "boosts"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "dashboard"
 crate-type = ["cdylib"]
 
@@ -68,6 +72,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "server_marshal"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "server_track_limits"
 crate-type = ["cdylib"]
 
 [dependencies]
