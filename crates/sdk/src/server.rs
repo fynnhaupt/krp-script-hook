@@ -604,7 +604,8 @@ impl Context {
         self.check(unsafe { (self.api.mute)(self.script, player) })
     }
 
-    /// Lets a player write again whom this script has [muted](Self::mute). Does nothing if it hasn't.
+    /// Lets a player write again whom this script has [muted](Self::mute). Does nothing if it
+    /// hasn't, and fails if the player isn't there.
     pub fn unmute(&mut self, player: PlayerId) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.unmute)(self.script, player) })
@@ -751,7 +752,7 @@ impl Context {
         unsafe { (self.api.runs_counterpart)(self.script, player) }
     }
 
-    /// Sends a script message to everybody who runs the counterpart.
+    /// Sends a [message](self#messages) to everybody who runs the counterpart.
     ///
     /// # Errors
     ///
@@ -767,7 +768,7 @@ impl Context {
         })
     }
 
-    /// Sends a script message to one player.
+    /// Sends a [message](self#messages) to the counterpart of one player.
     ///
     /// # Errors
     ///
@@ -996,8 +997,8 @@ impl Context {
     }
 
     /// Ends the session that runs, and starts this one 5 seconds later: practice, qualifying,
-    /// warmup, prefinal or final. Its length is that in
-    /// [`event_settings`](Self::event_settings).
+    /// warmup, prefinal or final. While the server [waits](SessionKind::WAITING), it starts at once.
+    /// Its length is that in [`event_settings`](Self::event_settings).
     ///
     /// Needs a race event, not a testing day, and at least one driver. With `pause_session` in the
     /// server's settings, later sessions than that can't be started. Drivers on the track are

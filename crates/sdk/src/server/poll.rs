@@ -96,7 +96,8 @@ pub enum Order {
         number: i32,
     },
     /// Puts the ground back to what the track came with, as
-    /// [`Context::reset_track_surface`](super::Context::reset_track_surface) does.
+    /// [`Context::reset_track_surface`](super::Context::reset_track_surface) does. Unlike that, it
+    /// also puts soft ground back.
     ResetTrackSurface,
     /// Starts the event again, with the settings that the admin has chosen. The game does that at
     /// once: [`Event::EventStarted`](super::Event::EventStarted) follows, and whoever was on the track

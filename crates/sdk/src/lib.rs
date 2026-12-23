@@ -42,7 +42,8 @@
 //! The server decides whether scripts of players run. They stop when the player joins one, and start
 //! anew once it has allowed them, usually before the player has loaded. Only a server that was
 //! started with `krp-server.exe` can allow them, and it can forbid them too. On all others they stay
-//! off, also in a session that a player hosts for others. After the player has left they start anew.
+//! off, also in a session that a player hosts for others. If they were off there, they start
+//! anew after the player has left; if they ran, they go on.
 //! Alone, as in a test session, and in the menus they always run.
 //!
 //! So a script can be loaded and unloaded several times while the game runs. What has to last goes

@@ -106,7 +106,7 @@ A script can't change or stop a single line. It can only [mute](#mute-a-player) 
 
 - It goes by the licence, so it holds when the player leaves and comes back. For a player with an empty GUID it ends when the player leaves.
 - It ends with `context.unmute(id)`, or when this script or the server stops. A script can only end it while the player is there.
-- If several scripts have muted a player, each has to end it. `unmute` does nothing if this script hasn't muted the player.
+- If several scripts have muted a player, each has to end it. `unmute` does nothing if this script hasn't muted the player, and fails if the player isn't there.
 - `context.is_muted(id)` tells whether any script has.
 
 ## Kick or ban a player
@@ -232,7 +232,7 @@ An admin is a player with the game's full rights on the server. Somebody becomes
 | `StartSession(SessionKind)` | Starts a session |
 | `ChangeGrid` | Changes the starting grid of a race |
 | `Disqualify { number }` | Disqualifies a driver |
-| `ResetTrackSurface` | Puts the ground back to what the track came with |
+| `ResetTrackSurface` | Puts the ground back to what the track came with, soft ground too |
 | `RestartEvent` | Starts the event again, with the settings that the admin has chosen. `Event::EventStarted` follows, and whoever was on the track or watching has lost the game |
 
 The [game's own polls](Server-Commands-and-Polls#watch-the-games-own-polls) use the same type. It can get new variants, so a `match` needs a `_` arm.

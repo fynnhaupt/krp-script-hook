@@ -330,9 +330,10 @@ fn line(from: Point, to: Point, thickness: f32) -> Option<[Point; 4]> {
 impl Context {
     /// Draws over the picture of this frame, on every screen of the game.
     ///
-    /// Only what [`Script::frame`](crate::Script::frame) and
-    /// [`Script::hotkey`](crate::Script::hotkey) draw shows up; the other callbacks come before
-    /// the frame begins.
+    /// Draw in [`Script::frame`](crate::Script::frame),
+    /// [`Script::hotkey`](crate::Script::hotkey) or
+    /// [`Script::controller_hotkey`](crate::Script::controller_hotkey). What the other callbacks
+    /// draw may not show up, as some of them come before the frame begins.
     pub fn draw(&self) -> Draw<'_> {
         Draw::new(self)
     }

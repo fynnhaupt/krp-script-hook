@@ -116,7 +116,8 @@ impl Context {
     }
 
     /// The path of the open screen, such as `pit/time_trial`; `mtrack` and `mtrackm` are the track,
-    /// `replay` is a replay.
+    /// `replay` is a replay. The path can have more in front, such as `chat/replay` for a replay opened
+    /// from the pit of a server, so compare what comes after the last `/`.
     pub fn screen(&self) -> String {
         text(self.script, self.api.screen)
     }
