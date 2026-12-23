@@ -1,6 +1,6 @@
-//! F9 in a test session starts a race over three laps against three karts of the script. They are in
-//! the standings with laps and times, and if the player drives into one of them from behind, he gets
-//! a penalty of five seconds. F9 again ends the race.
+//! Shift+F9 in a test session starts a race over three laps against three karts of the script. They
+//! are in the standings with laps and times, and if the player drives into one of them from behind,
+//! he gets a penalty of five seconds. Shift+F9 again ends the race.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example rivals`, and copy
 //! `target\release\examples\rivals.dll` to `scripts\rivals\rivals.dll` in the game's folder.
@@ -18,6 +18,9 @@ const RIVALS: [(&str, i32, f32); 3] = [
     ("Lina Late", 903, 0.75),
 ];
 const PENALTY: u32 = 5;
+/// How long the player must keep off a rival before driving into him counts again, in seconds. Karts
+/// that bump lose and find each other many times.
+const APART: f32 = 1.0;
 /// How long a rival stands before he is put back on the line, in seconds
 const PATIENCE: f32 = 3.0;
 
@@ -134,6 +137,8 @@ struct Race {
     rivals: Vec<SpawnedKart>,
     /// How long each of them has been standing, in seconds
     standing: [f32; RIVALS.len()],
+    /// How long ago the player touched each of them, in seconds
+    apart: [f32; RIVALS.len()],
 }
 
 #[derive(Default)]
@@ -141,8 +146,6 @@ struct Rivals {
     /// The race was asked for and hasn't begun
     is_wanted: bool,
     race: Option<Race>,
-    /// The rival that the player touches
-    touched: Option<i32>,
 }
 
 /// Puts the rivals behind the player on the grid and enters them.
@@ -164,6 +167,7 @@ fn line_up(context: &mut Context) -> Result<Race> {
         line: Line::of_track(context),
         rivals,
         standing: [0.0; RIVALS.len()],
+        apart: [APART; RIVALS.len()],
     })
 }
 
@@ -210,33 +214,39 @@ impl Rivals {
     }
 
     /// A penalty for each time that the player drives into a rival who is ahead.
-    fn judge(&mut self, context: &mut Context) -> Result<()> {
-        let (Some(race), Some(player)) = (&self.race, context.player_kart()) else {
-            return Ok(());
+    fn judge(&mut self, context: &mut Context) {
+        let (Some(race), Some(player)) = (&mut self.race, context.player_kart()) else {
+            return;
         };
         let Some(state) = context.kart_state(player.number) else {
-            return Ok(());
+            return;
         };
-        let touched = context
-            .contacts(player.number)
-            .iter()
-            .filter(|contact| contact.kind == HitKind::KART)
-            .map(|contact| contact.other)
-            .find(|kart| race.rivals.iter().any(|rival| rival.number() == *kart));
-        let is_new = touched.is_some() && self.touched != touched;
-        self.touched = touched;
         let is_running = context
             .session()
             .is_some_and(|session| session.state == SessionState::RUNNING);
-        let is_ahead = touched
-            .and_then(|kart| context.kart_state(kart))
-            .is_some_and(|rival| {
+        let contacts = context.contacts(player.number);
+        for (kart, apart) in race.rivals.iter().zip(&mut race.apart) {
+            let number = kart.number();
+            let is_touched = contacts
+                .iter()
+                .any(|contact| contact.kind == HitKind::KART && contact.other == number);
+            if !is_touched {
+                *apart += context.elapsed();
+                continue;
+            }
+            let is_new = std::mem::take(apart) >= APART;
+            let is_ahead = context.kart_state(number).is_some_and(|rival| {
                 (rival.pose.position - state.pose.position).dot(state.pose.forward) > 0.8
             });
-        if is_new && is_ahead && is_running {
-            context.give_penalty(player.number, Offence::CUTTING, PENALTY)?;
+            if is_new
+                && is_ahead
+                && is_running
+                && let Err(error) = context.give_penalty(player.number, Offence::CUTTING, PENALTY)
+            {
+                // As after the fifth one
+                context.log().info(format!("no penalty: {error}"));
+            }
         }
-        Ok(())
     }
 
     fn end(&mut self, context: &mut Context) {
@@ -247,7 +257,10 @@ impl Rivals {
 
 impl Script for Rivals {
     fn load(context: &mut Context) -> Result<Self> {
-        context.register_hotkey(Key::F9)?;
+        context.register_hotkey(Hotkey {
+            shift: true,
+            ..Hotkey::new(Key::F9)
+        })?;
         Ok(Self::default())
     }
 
@@ -262,9 +275,10 @@ impl Script for Rivals {
     }
 
     fn frame(&mut self, context: &mut Context) {
-        if let Err(error) = self.drive(context).and_then(|()| self.judge(context)) {
+        if let Err(error) = self.drive(context) {
             context.log().error(error.to_string());
         }
+        self.judge(context);
     }
 
     fn event(&mut self, context: &mut Context, event: &Event) {
