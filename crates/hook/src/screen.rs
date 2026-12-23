@@ -24,6 +24,8 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<[u8; 4]>,
+    /// Goes up when the pixels change
+    pub version: u32,
 }
 
 /// A [`Shape`] with a text of its own.
@@ -263,6 +265,7 @@ pub fn add_image(
             width,
             height,
             pixels,
+            version: 0,
         };
         screen.images.insert((script, number), image);
         ImageInfo {
@@ -271,6 +274,25 @@ pub fn add_image(
             height,
         }
     }))
+}
+
+/// Replaces the pixels of a picture.
+pub fn update_image(script: ScriptId, number: u32, pixels: Vec<[u8; 4]>) -> Result<(), String> {
+    with(|screen| {
+        let image = screen.images.get_mut(&(script, number));
+        let image = image.ok_or("the picture is gone")?;
+        if pixels.len() != image.pixels.len() {
+            return Err(format!(
+                "a picture of {} x {} doesn't have {} pixels",
+                image.width,
+                image.height,
+                pixels.len()
+            ));
+        }
+        image.pixels = pixels;
+        image.version = image.version.wrapping_add(1);
+        Ok(())
+    })
 }
 
 pub fn free_image(script: ScriptId, number: u32) {
@@ -319,6 +341,18 @@ mod tests {
         assert_eq!(pixels(20.0, 0.5), (10, 1.0));
         let (size, stretch) = pixels(200.0, 2.0);
         assert_eq!(size as f32 * stretch, 400.0);
+    }
+
+    #[test]
+    fn new_pixels_must_be_as_many() {
+        let image = add_image(3, 2, 1, vec![[0; 4]; 2]).unwrap().image;
+        update_image(3, image, vec![[1; 4], [2; 4]]).unwrap();
+        assert!(update_image(3, image, vec![[3; 4]]).is_err());
+        assert!(update_image(4, image, vec![[3; 4]; 2]).is_err());
+        with_image(3, image, |image| {
+            assert_eq!(image.pixels, [[1; 4], [2; 4]]);
+            assert_eq!(image.version, 1);
+        });
     }
 
     #[test]

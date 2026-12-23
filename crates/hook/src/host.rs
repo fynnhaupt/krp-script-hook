@@ -11,16 +11,18 @@ use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, Scrip
 use krp_script_hook_sdk::{
     Aid, BodyworkPart, Button, Camera, ChatLine, Color, Contact, Control, Driver, Event, Focus,
     Font, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartInfo,
-    KartLook, KartPart, KartState, KartValue, Key, Lap, Light, Mouse, ObjectShape, Playback,
-    Player, Pose, RayHit, Replay, Segment, Session, SessionPlan, SetupChange, SetupChoices,
-    SetupItem, Shape, SoundGroup, Standing, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
-    TrackPosition, Vec3, ViewValue, Weather, WorldShape, WorldValue, server,
+    KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light, Mount, Mouse,
+    ObjectShape, Playback, Player, Pose, RayHit, Replay, Segment, Session, SessionPlan,
+    SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry, Text, TimeSpan,
+    TorquePoint, TrackInfo, TrackPosition, Vec3, ViewValue, Weather, WorldShape, WorldValue,
+    server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, contacts, forces, hidden, input, karts, log, looks, messages, objects, parts,
-    race, replay, scene, screen, screenshot, setup, sounds, state, time, view, watch, weather,
+    camera, chat, contacts, forces, hidden, input, karts, lamps, log, looks, messages, models,
+    objects, parts, race, replay, scene, screen, screenshot, setup, sounds, state, time, view,
+    watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -159,6 +161,19 @@ static API: Api = Api {
     bodywork_parts: api_bodywork_parts,
     kart_info: api_kart_info,
     torque_curve: api_torque_curve,
+    find_part: api_find_part,
+    show_part: api_show_part,
+    pose_part: api_pose_part,
+    load_animation: api_load_animation,
+    set_animation: api_set_animation,
+    set_texture_frame: api_set_texture_frame,
+    set_glow: api_set_glow,
+    set_paint: api_set_paint,
+    attach_object: api_attach_object,
+    detach_object: api_detach_object,
+    create_lamp: api_create_lamp,
+    set_lamp: api_set_lamp,
+    update_image: api_update_image,
 };
 
 static KIND: Kind = Kind {
@@ -186,6 +201,7 @@ fn forget(id: ScriptId) {
     camera::release(id);
     karts::remove(id);
     objects::remove(id);
+    lamps::remove(id);
     sounds::remove(id);
     vehicle::remove(id);
     forces::remove(id);
@@ -516,9 +532,14 @@ unsafe extern "C" fn api_draw_in_world(
 /// # Safety
 /// The text must be valid.
 unsafe fn in_folder(id: ScriptId, path: Str) -> PathBuf {
-    let folder = with(|host| host.script(id).map(|script| script.folder.clone()));
     // SAFETY: guaranteed by the caller.
-    folder.unwrap_or_default().join(unsafe { path.read() })
+    folder(id).join(unsafe { path.read() })
+}
+
+/// The script's folder. Only inside [`ask`], as above.
+fn folder(id: ScriptId) -> PathBuf {
+    let folder = with(|host| host.script(id).map(|script| script.folder.clone()));
+    folder.unwrap_or_default()
 }
 
 unsafe extern "C" fn api_load_sound(id: ScriptId, path: Str, out: *mut u32) -> Status {
@@ -844,8 +865,7 @@ unsafe extern "C" fn api_create_object(
     // SAFETY: the script passes a shape with a valid text, a pose and a place for the answer.
     unsafe {
         create(id, out, || {
-            let folder = with(|host| host.script(id).map(|script| script.folder.clone()));
-            objects::create(id, &*shape, &folder.unwrap_or_default(), &*pose)
+            objects::create(id, &*shape, &folder(id), &*pose)
         })
     }
 }
@@ -853,6 +873,122 @@ unsafe extern "C" fn api_create_object(
 unsafe extern "C" fn api_place_object(id: ScriptId, object: u32, pose: *const Pose) {
     // SAFETY: the script passes a pose.
     ask((), || objects::place(id, object, unsafe { &*pose }));
+}
+
+unsafe extern "C" fn api_find_part(id: ScriptId, object: u32, name: Str, out: *mut i32) -> Status {
+    // SAFETY: the script passes a valid text and a place for the answer.
+    unsafe {
+        give(out, || {
+            let name = name.read();
+            models::find_part(id, object, &name)
+        })
+    }
+}
+
+unsafe extern "C" fn api_show_part(id: ScriptId, object: u32, part: i32, is_visible: bool) {
+    ask((), || models::show_part(id, object, part, is_visible));
+}
+
+unsafe extern "C" fn api_pose_part(id: ScriptId, object: u32, part: i32, pose: *const Pose) {
+    ask((), || {
+        // SAFETY: the script passes a pose.
+        models::pose_part(id, object, part, unsafe { &*pose });
+    });
+}
+
+unsafe extern "C" fn api_load_animation(id: ScriptId, object: u32, path: Str) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a valid text.
+        let path = unsafe { path.read() };
+        models::load_animation(id, object, &path, &folder(id))
+    })
+}
+
+unsafe extern "C" fn api_set_animation(
+    id: ScriptId,
+    object: u32,
+    name: Str,
+    position: f32,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a valid text.
+        let name = unsafe { name.read() };
+        models::set_animation(id, object, &name, position)
+    })
+}
+
+unsafe extern "C" fn api_set_texture_frame(
+    id: ScriptId,
+    object: u32,
+    texture: Str,
+    frame: u32,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a valid text.
+        let texture = unsafe { texture.read() };
+        models::set_texture_frame(id, object, &texture, frame)
+    })
+}
+
+unsafe extern "C" fn api_set_glow(id: ScriptId, object: u32, texture: Str, color: Color) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a valid text.
+        let texture = unsafe { texture.read() };
+        models::set_glow(id, object, &texture, color)
+    })
+}
+
+unsafe extern "C" fn api_set_paint(id: ScriptId, object: u32, path: Str) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a valid text.
+        let path = unsafe { in_folder(id, path) };
+        models::set_paint(id, object, &path)
+    })
+}
+
+unsafe extern "C" fn api_attach_object(
+    id: ScriptId,
+    object: u32,
+    kart: i32,
+    mount: Mount,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        objects::attach(id, object, kart, mount, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_detach_object(id: ScriptId, object: u32) {
+    ask((), || objects::detach(id, object));
+}
+
+unsafe extern "C" fn api_create_lamp(
+    id: ScriptId,
+    light: *const LampLight,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a light and a place for the answer.
+    unsafe { create(id, out, || lamps::create(id, &*light)) }
+}
+
+unsafe extern "C" fn api_set_lamp(id: ScriptId, lamp: u32, light: *const LampLight) {
+    // SAFETY: the script passes a light.
+    ask((), || lamps::set(id, lamp, unsafe { &*light }));
+}
+
+unsafe extern "C" fn api_update_image(
+    id: ScriptId,
+    image: u32,
+    pixels: *const [u8; 4],
+    count: usize,
+) -> Status {
+    attempt(id, || {
+        // Copied before the pictures are borrowed, which a crash here would leave borrowed
+        // SAFETY: the script passes as many pixels as it says.
+        let pixels = unsafe { std::slice::from_raw_parts(pixels, count) }.to_vec();
+        screen::update_image(id, image, pixels).map_err(Refusal::Failed)
+    })
 }
 
 unsafe extern "C" fn api_fade_object(id: ScriptId, object: u32, opacity: f32) {
@@ -865,6 +1001,7 @@ unsafe extern "C" fn api_fade_object(id: ScriptId, object: u32, opacity: f32) {
 unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
     ask((), || {
         objects::free(id, object);
+        lamps::free(id, object);
         karts::free(id, object);
         sounds::free(id, object);
     });

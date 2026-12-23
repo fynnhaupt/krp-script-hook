@@ -362,6 +362,9 @@ light0
 - `attenuationfactor` *a*: full strength up to √*a* metres, then falling as *a* / distance², and nothing from 16 · √*a* metres on (`0x2a7670`, read; used for the track's static objects). With 40 that is 6.3 m and 101 m. Colours may be above 1.
 - Karts and models take the light at once, the track's static objects (walls, fences, boards) only after the next call 73.
 - **The ground of stock tracks takes no light from lamps.** On `essay`, `genk`, `lonato` and `zuera` road and grass stayed black under a lamp that lit the kart, on `essay` even with a colour of 60 (observed). So lamps don't make a stock track drivable at night: leave enough ambient light or sun. Only the project's own test track had a lit road; its ground is probably built differently (inferred).
+- **To move a lamp, write its record**; there is no call for the place of one (read). 60 bytes: `+0` in use, `+4` type, `+8` position, `+20` 1 / *a*, `+24` direction *towards* the lamp, `+36` colour, `+48` and `+52` cosine of half the inner and outer angle, `+56` falloff. 182 takes the first record that is not in use, and 183 clears it.
+- **Record 0 must stay free for the sun.** The renderer takes the direction of all shadows from it at a fixed address (`0x2b4f40`, `0x2a2d80`, `0x2a7bb0`; read), whatever light it holds. When the plugin callback `RaceEvent` comes, the sun doesn't exist yet, so 182 gives out number 0. Create a second light then and free the first; the loader (`0x176b0`) leaves the others alone (observed).
+- 73 leaves the light of a lamp on the static objects until the next 73. So the hook switches the lamps of scripts off (`+0`) while 73 runs: they light karts and models only.
 - A strip is lit as a whole by the lamps near it.
 - **185 frees the list but not the lights** (`0x2a7600`). After 185 and 73 all still shone; after 183 and 73 they were gone (both observed). Remove each light with 183 first, or its place among the 100 is lost. The set's record is at `0x96F440` + 24 · n: count at `+4`, pointer to the list at `+8`.
 - On the test track, at night (71 and 181 almost black), a lamp 4 m up with the values above took the lower part of the picture from 4, 4, 6 to 77, 74, 70; daylight gives 93, 93, 92. Road and lines are clear around the lamp and dark beyond. Colour 1, 0.9, 0.7 with an `attenuationfactor` of 15 is weak.
@@ -408,6 +411,10 @@ The racing line is the set in `0x8F1694`; `0x1b7c0(on)` shows and hides it with 
 | 218–222, 227 | `0x27f810`, `0x27fb60`, `0x27fbc0`, `0x27ff50`, `0x27ffd0`, `0x27feb0` | `(out, size)` create; `(set, model, file)`, `(set, model, file, name)`, `(set, model, loaded model)` add; `(set, model, visible)`; `(set)` free | Shadow sets: the meshes that cast a kart's shadow |
 | 223–226, 228 | `0x27f8d0`, `0x27fc30`, `0x27fc90`, `0x280030`, `0x27ff00` | the same without the visible call | The same for the soft shadow below the kart (`ambientshadow` in the `gfx.cfg` files) |
 | 229–232 | `0x2a0350`, `0x2a06e0`, `0x2a0780`, `0x2a0750` | create, set, free, one value | Glows around lights; no caller, 184 uses the functions itself |
+
+A model's shadow set (read): 218 with a size (the game takes `512` for karts, from `0x66C4A8`), then 219 with the model and the file that it is from, which is loaded a second time and whose objects follow those of the model by their names, also in a clip. It follows the model's place, hiding and opacity. 222 frees it, and has to come before 92.
+
+**An ordinary model casts a wrong shadow** (observed): it has the complementary colour of its textures, light blue under an orange cone and green under a magenta flag. Of a marshal, whose mesh is bent by bones, most was missing. Karts have models of their own for it (`*_s.edf`), so a script would need one too.
 
 ### 2D drawing and widget events (233–247)
 
@@ -519,6 +526,17 @@ Runtime check (2026-12-22, `release14`) of the wet look on `essay`, wetness 1 th
 | 166 with a normal and with a mirrored camera | Black; the normal picture flipped, without a differing pixel |
 
 A second, independent check gave the same results for 217, 168 and 166. A mirrored camera without 166 is black as well.
+
+Runtime check (2026-12-23, `release14`) of lamps from the hook, on `essay` with the light of midnight:
+
+| Tried | Observed |
+| ----- | -------- |
+| Point light with colour 4 and *a* of 4 beside a cone, a hay bale and the kart | All three lit from its side; road and walls stayed dark |
+| Its record rewritten as a spot of 30° from above | The cone and the bale lit, the kart and a helmet 1 m beside them dark |
+| Lamp near a wall, then 73 with the lamp switched off meanwhile | The wall stayed dark, the kart was lit |
+| 218 and 219 for a cone, a hay bale and a marshal in the sun; 222 | Coloured shadows, see [above](#labels-reflections-shadows-glows-204232); gone |
+| Lamps created in `RaceEvent`, in a test session and twice in a replay file | The sun got record 0 and the lamps 1 and 2. The lamps lit the kart and a cone. The kart's shadow lay as without lamps, also after they were freed |
+| The script stopped with two lamps and a kart | The numbers of lights and models went back |
 
 Not covered:
 

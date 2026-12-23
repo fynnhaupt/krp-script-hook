@@ -633,6 +633,15 @@ pub fn sounds() -> Vec<(i32, usize)> {
     })
 }
 
+/// The address of a spawned kart's models.
+pub fn block(kart: i32) -> Option<usize> {
+    SPAWNED.with_borrow_mut(|karts| {
+        let mut alive = karts.iter_mut().filter(|kart| kart.script != NOBODY);
+        let own = alive.find(|own| kart_number(own.number) == kart)?;
+        Some(own.model.as_mut()?.model.pointer() as usize)
+    })
+}
+
 /// The engine's handle for a kart that this script has spawned.
 fn own(script: ScriptId, kart: i32) -> Option<c_int> {
     SPAWNED.with_borrow(|karts| {

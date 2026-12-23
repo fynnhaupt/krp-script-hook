@@ -15,6 +15,7 @@ use crate::data::{
 use crate::draw::{Color, Font, ImageInfo, Shape};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
 use crate::kart::{BodyworkPart, Contact, KartInfo, TorquePoint};
+use crate::object::{LampLight, Mount};
 use crate::replay::{Replay, TimeSpan};
 use crate::session::{ChatLine, Light, SessionPlan, Weather};
 use crate::sound::{GameSound, Playback, SoundGroup};
@@ -34,7 +35,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 14,
+    minor: 15,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -547,6 +548,36 @@ pub struct Api {
     /// The torque of a kart's engine.
     pub torque_curve:
         unsafe extern "C" fn(ScriptId, number: i32, out: *mut TorquePoint, room: usize) -> usize,
+    /// Finds a part of an object by its name, or returns [`NOTHING`].
+    pub find_part: unsafe extern "C" fn(ScriptId, object: u32, name: Str, out: *mut i32) -> Status,
+    /// Shows or hides a part of an object.
+    pub show_part: unsafe extern "C" fn(ScriptId, object: u32, part: i32, is_visible: bool),
+    /// Moves and turns a part of an object.
+    pub pose_part: unsafe extern "C" fn(ScriptId, object: u32, part: i32, *const Pose),
+    /// Adds the animations of a file to an object.
+    pub load_animation: unsafe extern "C" fn(ScriptId, object: u32, path: Str) -> Status,
+    /// Shows a moment of an animation.
+    pub set_animation:
+        unsafe extern "C" fn(ScriptId, object: u32, name: Str, position: f32) -> Status,
+    /// Shows a frame of a texture.
+    pub set_texture_frame:
+        unsafe extern "C" fn(ScriptId, object: u32, texture: Str, frame: u32) -> Status,
+    /// Adds light of its own to a texture.
+    pub set_glow: unsafe extern "C" fn(ScriptId, object: u32, texture: Str, Color) -> Status,
+    /// Puts a paint file on an object.
+    pub set_paint: unsafe extern "C" fn(ScriptId, object: u32, path: Str) -> Status,
+    /// Fixes an object to a kart.
+    pub attach_object:
+        unsafe extern "C" fn(ScriptId, object: u32, kart: i32, Mount, pose: *const Pose) -> Status,
+    /// Takes an object off its kart.
+    pub detach_object: unsafe extern "C" fn(ScriptId, object: u32),
+    /// Makes a lamp and gives its number, which is never `0`. `free_object` frees it.
+    pub create_lamp: unsafe extern "C" fn(ScriptId, *const LampLight, out: *mut u32) -> Status,
+    /// Changes a lamp.
+    pub set_lamp: unsafe extern "C" fn(ScriptId, lamp: u32, *const LampLight),
+    /// Replaces the pixels of a picture, as many as it has.
+    pub update_image:
+        unsafe extern "C" fn(ScriptId, image: u32, pixels: *const [u8; 4], count: usize) -> Status,
 }
 
 impl std::fmt::Debug for Api {

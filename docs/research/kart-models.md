@@ -265,6 +265,23 @@ No game function is needed (observed):
 
 He is white and has no shadow (observed). Move the position in 133 every frame to play the clip.
 
+## Places on a kart
+
+Where something is that shall sit on a kart, right before engine call 66, when the game has posed all karts:
+
+| Place | How |
+| ----- | --- |
+| Kart | The chassis model's matrix (`+284` in the model), moved back by the offset at `0x004` of the block |
+| Wheel | The matrix of the tyre model. It turns with the wheel |
+| Steering wheel | 124 on the chassis model with the node at `0x098` |
+| Helmet | 124 on the helmet model with object `1`, then the model's matrix. The helmet hangs on the driver's head, and only 124 or drawing works its place out |
+
+- Axes (observed on one or more karts of every make): the helmet's `x` goes to the crown, `y` to the right, `z` to the back. The steering wheel's `x` goes to its top, `y` to the driver, `z` to the left, but not in `r_ekart`. All four wheels have `x` along the axle to the right.
+- The helmet's origin is in the neck, 0.24 m below the crown.
+- The numbers of the models change when the game loads the kart anew, so read them from the block in every frame.
+- In the cockpit the game hides the helmet in one viewport with 94 (`+6400` in the model). Give what sits on it the same value.
+- The flag `0x100` at `+272` of a model is set while 93 hides it.
+
 ## How the game does it
 
 | Kart | Function | How |
@@ -413,6 +430,15 @@ Five games with the [probe](../../crates/probe), alone, on the test track and on
 | Left the session with a kart alive | the program ended without an error (the probe's sessions end with the program) |
 
 The number of models was read from the first `int` behind the pointer at `0x975990`.
+
+Check of the [places on a kart](#places-on-a-kart) (2026-12-23, `release14`), with cones that the hook put there:
+
+| Check | Result |
+| ----- | ------ |
+| Cones on helmet and steering wheel of `c_kf1` and spawned `b_kz1`, `l_kz1`, `ms_kz1`, `t_kz1`, `c_mini60`, `r_ekart`, `b_2015_kz1` | in the same place and direction on all, but for the steering wheel of `r_ekart` |
+| Matrices after 66, three times while the kart accelerated in a curve | cone and kart fitted to 2 µm, cone and wheel too |
+| To the pit and back; the kart loaded anew as `b_kz1`; an instant replay | cones still in their places |
+| `+6400` of the helmet in the cockpit and behind the kart | `1`, `0` |
 
 Not covered: the dash of an own block, sounds of an own block, replay, race and pit screens, sessions with other players, rain, VR, lost and damaged parts, wing and front brakes, mods, how smooth it looks in motion. `0x65e60` was checked in [live-swaps.md](live-swaps.md#runtime-check), `0x64df0` only through it. The blurred rims at high wheel speed were posed, but made no difference that could be judged in the picture.
 
