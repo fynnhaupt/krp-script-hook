@@ -395,7 +395,7 @@ For a pair, friction is `sqrt(f1 * f2)`, a limit on the force rather than a coef
 
 ### Current contacts
 
-The world keeps up to 20 pairs of things that touch, 160 bytes each, from world `+0x60`. Read them there between two steps, such as once per frame. The entry is in use while the `int` at `0x14` isn't `0`.
+The world keeps up to 20 pairs of things that touch, 160 bytes each, from world `+0x60`. Read them there between two steps, such as once per frame. The two touch while the `int` at `0x14` isn't `0`; the entry stays taken for longer, see the first moment below.
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
@@ -411,6 +411,29 @@ The world keeps up to 20 pairs of things that touch, 160 bytes each, from world 
 | `0x4C`, `0x74` | 40 bytes each | the first moment of the contact, for each reader of 417, until it is read |
 
 Kinds: `0x1000` body and `0x2000` wheel of a kart simulated here, `0x4000` and `0x8000` of another player's kart; the owner is the vehicle, which starts with its handle. `0x40` walls, `0x80` a track object; for the object the owner is the world and the index is that of the placed object.
+
+The user data of the sides lie at fixed places, so a side can be told from its address alone, without reading it (derived). That matters because an entry can stay after its vehicle is gone: if nothing in the world is simulated, a step doesn't renew the list (`0x1e8530`, read).
+
+| Side | Place of the user data |
+| ---- | ---------------------- |
+| Kart simulated here | vehicle `+0x37BB0` the body, `+0x25D38` + `0x868` × index the wheels |
+| Another player's kart | its object `+0x37E80` the body, `+0x26008` + `0x868` × index the wheels |
+| Part of a kart's bodywork | its part record `+0x358`. The kart simulated here has the records at `[vehicle + 0x23320]`, their count at `+0x23318`; another player's at `[object + 0x235F0]`, count at `+0x235E8`; see [Damage](physics.md#damage) |
+| Walls | world `+0x3360` |
+| Track object | `[world + 0x32D0]` + 64 × index + `0x28`; there are as many as the `int` at world `+0x32C4` says |
+
+The front bumper is what hits a wall first, so without the parts a script misses most crashes (observed). A part that came off keeps its user data. Then the `int` at `+0x610` of its record isn't `0`, and what it touches is no longer up to the kart, except for the hit that broke it.
+
+**The first moment** of a contact, in the 40 bytes for each reader:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x0` | `int` | `1` until the reader has fetched it |
+| `0x4`, `0x8` | `int` | the two materials |
+| `0xC`, `0x18` | 3 `float` | position, normal |
+| `0x24` | `float` | speed along the normal |
+
+The step in which the contact begins writes it, if the flag is `0` (`0x1e69c0`), and only 417 of that reader clears it. An entry is given to another pair only when its steps, its points and both flags are `0`; the same pair gets its old entry and id again (`0x1e6c70`). Reader `1` fetches only while the track is drawn (`0x121100`, `0x56390`), which comes after engine call 868. So a script that looks at 868 sees every contact since the last picture in the 40 bytes at `0x74`, also one that began and ended between two frames, and takes nothing away (observed, see [below](#runtime-check-contacts-2026-12-23-release14)). While the track isn't drawn, as in the pit, an old first moment stays (read).
 
 Engine call 417 `0x1e6db0` `(world, out contacts, out int count, max, reader)` gives the same list plus contacts that began and ended since that reader's last call. **Scripts should not call it for worlds 1 and 2:** there are only two readers, and the game uses both. In world 1, the client tick reads as `0`, and every frame as `1` for the sounds of contacts (`0x56390`). A contact that a script fetches first is no longer new for the game. An entry is 60 bytes:
 
@@ -510,6 +533,23 @@ Alone in a test session, on the test track (`krptest`) and on `hoddesdon`, with 
 Scaled time, boxes across events and collisions with a spawned kart were checked in [live-conditions.md](live-conditions.md#time), [lifetimes.md](lifetimes.md#runtime-check-2026-12-22-release14) and [spawning-karts.md](spawning-karts.md#collisions).
 
 Not covered: sessions with more than one player ([simulated](two-clients.md#contacts) later), height field tracks, other vehicle types, and whether a moved model looks right.
+
+## Runtime check: contacts (2026-12-23, `release14`)
+
+Method: test sessions on `krptest` and `essay`, window minimized, karts `c_kf1` and `b_kz1`. A script read the lists at engine call 868 in every frame and made karts drive into things at 4 to 12 m/s. Two other drivers were [simulated](two-clients.md#simulating-other-drivers).
+
+| Check | Observed |
+| ----- | -------- |
+| Wall at 5 m/s | first moment with −4.77 m/s in the frame of the hit, normal (−1, 0, 0), away from the wall. One frame later its flag was `0`. The contact lasted 24 frames |
+| Wall at 12 m/s | the bumper came off in the first frame of the hit, whose first moment was still there with −11.44 m/s; the nose hit 22 ms later with −6.41 m/s |
+| Wall with frames of 500 ms | two of four hits had begun and ended inside one frame (`0` steps); their first moments were there with −4.80 and −4.83 m/s |
+| Sliding along a wall | one entry for 41 frames |
+| Three placed objects on `essay`, of the types `0`, `1` and `2` | kind `0x80`, with the index of the placed object |
+| Spawned kart, simulated kart | one contact with the player's, whichever drove into the other |
+| Simulated kart into a wall | in the contact list, also while the player was in the pit |
+| Two simulated karts | only in the hit records, −5.00 m/s; closed one second after the last touch |
+
+Not covered: two real players, contacts in the rain, more than 20 contacts at once.
 
 ## Unknowns
 

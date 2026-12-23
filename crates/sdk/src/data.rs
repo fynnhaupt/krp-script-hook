@@ -4,7 +4,9 @@
 use std::fmt;
 use std::ops::{Add, Deref, Mul, Sub};
 
+use crate::kart::Contact;
 use crate::session::ChatLine;
+use crate::world::HitKind;
 
 /// A short text in a struct of the interface: UTF-8 that ends at the first zero. Use it like a
 /// `&str`.
@@ -262,7 +264,7 @@ pub struct Wheel {
     pub on_ground: bool,
     /// What it stands on.
     pub surface: Surface,
-    /// How wet the ground is there, 0 to 1. Only for the player's kart.
+    /// How wet the ground is there, 0 to 1.
     pub wetness: f32,
     /// The load on it, in newtons. Only for the player's kart.
     pub load: f32,
@@ -270,26 +272,39 @@ pub struct Wheel {
     pub contact: Vec3,
     /// Where the ground's surface points there.
     pub normal: Vec3,
-    /// Its place and direction. `0` for the karts of other players.
+    /// Its place and direction.
     pub pose: Pose,
     /// Slip along the wheel, as a multiple of where the tyre grips best.
     pub slip_ratio: f32,
     /// Slip to the side, as a multiple of where the tyre grips best.
     pub slip_angle: f32,
-    /// How fast it turns, in radians per second. For the karts of other players only the front
-    /// wheels have it.
+    /// How fast it turns, in radians per second.
     pub angular_speed: f32,
-    /// Its radius under load, in metres. Only for the player's kart.
+    /// Its radius under load, in metres. For the karts of other players the one without load.
     pub radius: f32,
     /// Wear of the tread's three zones. `0` for the karts of other players.
     pub wear: [f32; 3],
+    /// Temperature of the tread's three zones, in °C. Only for the player's kart.
+    pub tread_temperature: [f32; 3],
+    /// Temperature inside the tyre, in °C. Only for the player's kart.
+    pub inner_temperature: f32,
+    /// The pressure as it is now, so with a warm tyre more than in the setup, in kPa. Only for the
+    /// player's kart.
+    pub pressure: f32,
+    /// How far it leans against the ground, in degrees; negative if its top leans towards the
+    /// kart. Only for the player's kart.
+    pub camber: f32,
+    /// The load on it as a multiple of a quarter of the kart's weight.
+    pub relative_load: f32,
+    /// What sticks to it, 0 to 1 each: dust, grass and sand. Only for the player's kart.
+    pub dirt: [f32; 3],
 }
 
 /// The state of a kart on the track.
 ///
 /// The game knows less about other players' karts and karts in a replay: fields marked "only for
-/// the player's kart" are `0` for them. What a server knows is told at
-/// [`server::Context::kart_state`](crate::server::Context::kart_state).
+/// the player's kart" are `0` for them, but a spawned kart has these too. What a server knows is
+/// told at [`server::Context::kart_state`](crate::server::Context::kart_state).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KartState {
@@ -322,7 +337,9 @@ pub struct KartState {
     pub gear: i32,
     /// The engine doesn't run.
     pub is_stalled: bool,
-    /// The driver is tucked in.
+    /// The driver is tucked in. He does that while [`TUCK`](crate::Control::TUCK) is on, but starts
+    /// only with the wheel almost straight, the head turned to neither side and no gesture going
+    /// on. Never where the server forbids tucking.
     pub is_tucked: bool,
     /// In litres. Only for the player's kart.
     pub fuel: f32,
@@ -340,6 +357,11 @@ pub struct KartState {
     pub time: i32,
     /// Front left, front right, rear left, rear right.
     pub wheels: [Wheel; 4],
+    /// How high the chassis is above the ground at the front and at the rear, in metres. Only for
+    /// the player's kart.
+    pub ride_height: [f32; 2],
+    /// How far the chassis bends at each corner, as an angle in radians. In the order of the wheels.
+    pub flex: [f32; 4],
 }
 
 /// The player's kart at one step of the simulation; see
@@ -756,11 +778,37 @@ pub enum Event {
         /// The name of the value.
         key: Text<65>,
     },
+    /// A kart has begun to touch a wall, an object or another kart, however short it was. Between
+    /// two karts it comes once, and the player's kart is its `number`.
+    ///
+    /// A kart that slides along a wall can bounce off it, and touches it anew each time. While it
+    /// still touches the same thing with one part, hits with another part aren't told. Nor is,
+    /// while the game draws no track, as in the pit, a hit shorter than a frame if the same two hit
+    /// each other before. While the player watches a replay, contacts aren't told either.
+    Contact(Contact),
+    /// A kart has stopped touching something, also because one of them has left the track. Always
+    /// follows a [`Contact`](Self::Contact), with the same numbers. Doesn't come if the event
+    /// closes meanwhile.
+    ContactEnded {
+        #[allow(missing_docs)]
+        number: i32,
+        /// What it touched.
+        kind: HitKind,
+        /// Which one, as in [`Contact::other`].
+        other: i32,
+    },
+    /// A part has come off a kart; see [`Context::bodywork_parts`](crate::Context::bodywork_parts).
+    PartLost {
+        #[allow(missing_docs)]
+        number: i32,
+        /// The part's name.
+        name: Text<96>,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 17;
+    pub(crate) const COUNT: u32 = 20;
 }
 
 /// A place given along the track.

@@ -2,7 +2,7 @@
 //! of a client hold, and what the entries of the server hold. See `docs/research/vehicle.md`, "The
 //! 512 struct".
 
-use krp_script_hook_sdk::{KartState, Pose, Surface, Vec3, Wheel};
+use krp_script_hook_sdk::{BodyworkPart, KartState, Pose, Surface, Vec3, Wheel};
 
 use crate::bytes;
 
@@ -43,6 +43,11 @@ impl Block {
             angular_speed: self.float(wheel + 0x8C),
             radius: self.float(wheel + 0x94),
             wear: [0xAC, 0xB0, 0xB4].map(|zone| self.float(wheel + zone)),
+            camber: self.float(0x1438 + 20 * index),
+            relative_load: self.float(wheel + 0x7C),
+            dirt: [0x9C, 0xA0, 0xA4].map(|kind| self.float(wheel + kind)),
+            // Only the vehicle itself has the others, see `Tyres`
+            ..Wheel::default()
         }
     }
 
@@ -71,7 +76,47 @@ impl Block {
             distance: self.float(0x139C),
             time: self.int(0x13A4),
             wheels: [0, 1, 2, 3].map(|index| self.wheel(index)),
+            ride_height: [0x1484, 0x1488].map(|end| self.float(end)),
+            flex: [0xE4, 0xE8, 0xEC, 0xF0].map(|corner| self.float(corner)),
         })
+    }
+
+    /// The parts of the bodywork. Nothing if the kart isn't on the track.
+    pub fn parts(&self) -> Option<Vec<BodyworkPart>> {
+        const FIRST: usize = 0x490;
+        const SIZE: usize = 244;
+        const MOST: i32 = 15;
+        const WORST_DAMAGE: i32 = 3;
+        let part = |index: usize| {
+            let part = FIRST + SIZE * index;
+            let came_off = self.int(part + 0x6C) != 0;
+            BodyworkPart {
+                name: bytes::text(&self.0[part..part + 0x64]),
+                damage: self.int(part + 0x68).clamp(0, WORST_DAMAGE),
+                came_off,
+                pose: self.pose(part + if came_off { 0x70 } else { 0xB0 }),
+            }
+        };
+        let count = self.int(0x48C).clamp(0, MOST) as usize;
+        (self.int(0x14) != 0).then(|| (0..count).map(part).collect())
+    }
+}
+
+pub const TYRES_SIZE: usize = 164;
+
+/// The tyres of a vehicle as engine call 491 gives them. See `docs/research/vehicle.md`, "Reading
+/// tyres and fuel".
+pub struct Tyres(pub [u8; TYRES_SIZE]);
+
+impl Tyres {
+    pub fn add_to(&self, wheels: &mut [Wheel; 4]) {
+        for (index, wheel) in wheels.iter_mut().enumerate() {
+            let float = |offset: usize| bytes::float(&self.0, offset + 4 * index);
+            wheel.tread_temperature =
+                [0, 4, 8].map(|zone| bytes::float(&self.0, 0x14 + 12 * index + zone));
+            wheel.inner_temperature = float(0x74);
+            wheel.pressure = float(0x84);
+        }
     }
 }
 
@@ -102,6 +147,9 @@ mod tests {
         }
         put(0xA4, 100_f32.to_le_bytes());
         put(0xB8, 3_i32.to_le_bytes());
+        put(0x1438 + 20 * 2, (-1.5_f32).to_le_bytes());
+        put(0x1488, 0.04_f32.to_le_bytes());
+        put(0xF0, 0.25_f32.to_le_bytes());
         // The surface under the last wheel
         put(0xF4 + 3 * 188 + 4, 6_i32.to_le_bytes());
         let state = block.decode().unwrap();
@@ -109,5 +157,62 @@ mod tests {
         assert_eq!(state.pose.heading(), 90.0);
         assert_eq!((state.rpm, state.gear), (6000.0, 3));
         assert_eq!(state.wheels.map(|wheel| wheel.surface.0), [0, 0, 0, 6]);
+        assert_eq!(
+            state.wheels.map(|wheel| wheel.camber),
+            [0.0, 0.0, -1.5, 0.0]
+        );
+        assert_eq!(state.ride_height, [0.0, 0.04]);
+        assert_eq!(state.flex, [0.0, 0.0, 0.0, 0.25]);
+    }
+
+    #[test]
+    fn decodes_the_parts() {
+        let mut block = Block([0; BLOCK_SIZE]);
+        assert!(block.parts().is_none());
+        let mut put = |offset: usize, bytes: &[u8]| {
+            block.0[offset..offset + bytes.len()].copy_from_slice(bytes);
+        };
+        put(0x14, &1_i32.to_le_bytes());
+        put(0x48C, &2_i32.to_le_bytes());
+        put(0x490, b"fbumper");
+        // Heights of the first part in its place, and of the second where it lies
+        put(0x490 + 0xB0 + 28, &0.2_f32.to_le_bytes());
+        put(0x584, b"rbumper");
+        put(0x584 + 0x68, &99_i32.to_le_bytes());
+        put(0x584 + 0x6C, &1_i32.to_le_bytes());
+        put(0x584 + 0x70 + 28, &0.1_f32.to_le_bytes());
+        let parts = block.parts().unwrap();
+        let seen: Vec<_> = parts
+            .iter()
+            .map(|part| {
+                (
+                    &*part.name,
+                    part.damage,
+                    part.came_off,
+                    part.pose.position.y,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [("fbumper", 0, false, 0.2), ("rbumper", 3, true, 0.1)]
+        );
+
+        // As many as the game has room for, whatever it says
+        block.0[0x48C..0x490].copy_from_slice(&1000_i32.to_le_bytes());
+        assert_eq!(block.parts().unwrap().len(), 15);
+    }
+
+    #[test]
+    fn adds_what_only_the_vehicle_knows_of_its_tyres() {
+        let mut tyres = Tyres([0; TYRES_SIZE]);
+        for (index, value) in tyres.0.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *value = (index as f32).to_le_bytes();
+        }
+        let mut wheels = [Wheel::default(); 4];
+        tyres.add_to(&mut wheels);
+        let last = wheels[3];
+        assert_eq!(last.tread_temperature, [14.0, 15.0, 16.0]);
+        assert_eq!((last.inner_temperature, last.pressure), (32.0, 36.0));
     }
 }
