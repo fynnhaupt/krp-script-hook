@@ -17,7 +17,7 @@ use crate::{
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 6 };
+pub const VERSION: Version = Version { major: 0, minor: 7 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
