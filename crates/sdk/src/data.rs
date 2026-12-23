@@ -264,7 +264,7 @@ pub struct Wheel {
     pub on_ground: bool,
     /// What it stands on.
     pub surface: Surface,
-    /// How wet the ground is there, 0 to 1. Only for the player's kart.
+    /// How wet the ground is there, 0 to 1.
     pub wetness: f32,
     /// The load on it, in newtons. Only for the player's kart.
     pub load: f32,
