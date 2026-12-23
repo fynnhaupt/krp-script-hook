@@ -14,6 +14,8 @@ use crate::players::{self, GUID_SIZE};
 const DISQUALIFY: usize = 0x131790;
 const START_SESSION: usize = 0x139000;
 const SERVER_TIME: usize = 0x562F80;
+/// Gives the race number at a place of the starting grid, and whether that driver had left
+const GRID_PLACE: usize = 0x13DE80;
 
 /// In the event: the drivers of the results
 const ENTRY_COUNT: usize = 0x2874;
@@ -60,6 +62,71 @@ pub fn standings() -> Vec<Standing> {
     with_karts().map(Current::standings).unwrap_or_default()
 }
 
+/// A session of the event that has karts, also one that is over.
+fn session_of(kind: SessionKind, group: i32) -> Option<Current> {
+    if event_kind() == EventKind::NONE {
+        return None;
+    }
+    // SAFETY: the server has an event, and every event of a server has sessions.
+    unsafe { SERVER.session(kind, group) }
+}
+
+pub fn standings_of(kind: SessionKind, group: i32) -> Vec<Standing> {
+    let Some(session) = session_of(kind, group) else {
+        return vec![];
+    };
+    let runs = current().is_some_and(|now| (now.kind(), now.group) == (kind, group));
+    let mut standings = session.standings();
+    if !runs {
+        // The game tells where the kart is now
+        for standing in &mut standings {
+            standing.in_pit = false;
+        }
+    }
+    standings
+}
+
+pub fn laps_of(kind: SessionKind, group: i32, number: i32) -> Vec<Lap> {
+    session_of(kind, group)
+        .map(|session| session.laps(number))
+        .unwrap_or_default()
+}
+
+/// The race that runs, if it knows karts.
+pub fn race() -> Option<Current> {
+    with_karts().filter(|now| now.kind().is_race())
+}
+
+pub fn starting_grid() -> Vec<i32> {
+    let Some(now) = race() else {
+        return vec![];
+    };
+    (0..MOST_KARTS)
+        .map_while(|place| {
+            let (mut number, mut had_left) = (0, 0);
+            // SAFETY: the function has this signature and checks the place. The session exists.
+            let failed = unsafe {
+                let ask: unsafe extern "C" fn(
+                    c_int,
+                    c_int,
+                    c_int,
+                    *mut c_int,
+                    *mut c_int,
+                ) -> c_int = std::mem::transmute(game::base() + GRID_PLACE);
+                ask(
+                    now.session,
+                    now.group,
+                    place,
+                    &raw mut number,
+                    &raw mut had_left,
+                ) != 0
+            };
+            // Those who had left are the last ones
+            (!failed && had_left == 0 && number > 0).then_some(number)
+        })
+        .collect()
+}
+
 fn driver(entry: &[u8]) -> Driver {
     Driver {
         number: int(entry, 0xC4),
@@ -67,6 +134,8 @@ fn driver(entry: &[u8]) -> Driver {
         guid: players::guid(&entry[0xA8..0xA8 + GUID_SIZE]),
         kart: text(&entry[0x28..0x68]),
         is_connected: int(entry, 0xC8) == 0,
+        kart_short: text(&entry[0x68..0x88]),
+        categories: text(&entry[0x88..0xA8]),
     }
 }
 
@@ -253,6 +322,8 @@ mod tests {
         let mut entry = vec![0; ENTRY_SIZE];
         entry[..4].copy_from_slice(b"Eva\0");
         entry[0x28..0x2C].copy_from_slice(b"KZ2\0");
+        entry[0x68..0x6C].copy_from_slice(b"KZ\0\0");
+        entry[0x88..0x8C].copy_from_slice(b"A/B\0");
         entry[0xA8] = 0xAB;
         entry[0xC4] = 12;
         assert!(driver(&entry).is_connected);
@@ -261,6 +332,7 @@ mod tests {
         assert_eq!((&*driver.name, &*driver.kart), ("Eva", "KZ2"));
         assert_eq!((driver.number, &*driver.guid), (12, "AB"));
         assert!(!driver.is_connected);
+        assert_eq!((&*driver.kart_short, &*driver.categories), ("KZ", "A/B"));
     }
 
     /// Stall 0 of the test track.

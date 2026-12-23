@@ -216,6 +216,7 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         Event::DroveOut(player()),
         Event::WentToPit(player()),
         Event::BecameDriver(player()),
+        Event::SetupChanged { number: 7 },
     ];
     for event in events {
         host::event_later(event);
@@ -292,8 +293,17 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     server.command("lost", "read");
     assert_eq!(
         logged("lost"),
-        ["server None", "session None", "track None", "0 tracks"]
+        [
+            "server None",
+            "session None",
+            "track None",
+            "None",
+            "grid []",
+            "0 tracks"
+        ]
     );
+    server.command("lost", "results QUALIFYING 1");
+    assert_eq!(logged("lost").pop().unwrap(), "QUALIFYING 1: 0 standings");
     for (command, reason) in [
         ("say hello", "no server"),
         ("tell 11 hello", "no server"),
@@ -311,6 +321,7 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("start FINAL", "no server"),
         ("start HEAT", "HEAT can't be started"),
         ("restart essay rain", "no server"),
+        ("restart name=Cup race=5 rules=no_aids", "no server"),
     ] {
         server.command("lost", command);
         let answer = logged("lost").pop().unwrap();

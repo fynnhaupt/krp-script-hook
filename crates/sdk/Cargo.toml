@@ -70,6 +70,10 @@ crate-type = ["cdylib"]
 name = "server_marshal"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "server_sprint_cup"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

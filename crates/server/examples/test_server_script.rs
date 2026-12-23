@@ -8,7 +8,7 @@ mod stream;
 use std::fs;
 
 use krp_script_hook_sdk::server::{
-    Context, Event, EventPlan, EventWeather, Player, PlayerId, Script,
+    Context, Event, EventPlan, EventWeather, Player, PlayerId, Rules, Script, StartKind,
 };
 use krp_script_hook_sdk::{Conditions, Error, Offence, Result, SessionKind, server_script};
 
@@ -47,6 +47,8 @@ fn read(context: &Context) {
     log.info(format!("server {:?}", context.server()));
     log.info(format!("session {:?}", context.session()));
     log.info(format!("track {:?}", context.track()));
+    log.info(format!("{:?}", context.event_settings()));
+    log.info(format!("grid {:?}", context.starting_grid()));
     for player in context.players() {
         log.info(format!("{player:?}"));
     }
@@ -58,11 +60,66 @@ fn read(context: &Context) {
         for lap in context.laps(driver.number) {
             log.info(format!("{lap:?}"));
         }
+        for penalty in context.penalties(driver.number) {
+            log.info(format!("{penalty:?}"));
+        }
+        log.info(format!("{:?}", context.setup(driver.number)));
     }
     for standing in context.standings() {
         log.info(format!("{standing:?}"));
     }
     log.info(format!("{} tracks", context.tracks().len()));
+}
+
+fn session_kind(name: &str) -> SessionKind {
+    let kind = SessionKind::ALL
+        .iter()
+        .find(|kind| format!("{kind:?}") == name);
+    *kind.unwrap_or(&SessionKind::WAITING)
+}
+
+/// The results of a session, by its kind and group.
+fn results(context: &Context, session: &str) {
+    let log = context.log();
+    let (kind, group) = session.split_once(' ').unwrap_or((session, "0"));
+    let (kind, group) = (session_kind(kind), group.parse().unwrap_or(0));
+    let standings = context.standings_of(kind, group);
+    log.info(format!("{kind:?} {group}: {} standings", standings.len()));
+    for standing in standings {
+        log.info(format!("{standing:?}"));
+        for lap in context.laps_of(kind, group, standing.number) {
+            log.info(format!("{lap:?}"));
+        }
+    }
+}
+
+/// Adds a part such as `race=5` or `rules=no_aids,no_tucking` to a plan. Anything else is a track.
+fn planned(plan: EventPlan, part: &str) -> EventPlan {
+    let (what, value) = part.split_once('=').unwrap_or((part, ""));
+    let number = value.parse().unwrap_or(0);
+    match what {
+        "rain" => plan.with_weather(EventWeather {
+            temperature: 12,
+            wind_speed: 3,
+            wind_direction: 90,
+            ..EventWeather::new(Conditions::RAIN)
+        }),
+        "name" => plan.with_name(value),
+        "practice" => plan.with_practice(number),
+        "qualifying" => plan.with_qualifying(number),
+        "warmup" => plan.with_warmup(number),
+        "prefinal" => plan.with_prefinal(number),
+        "race" => plan.with_race(number),
+        "warmup_lap" => plan.with_warmup_lap(number != 0),
+        "start" => plan.with_start(StartKind(number)),
+        "rules" => plan.with_rules(Rules {
+            cockpit_only: value.contains("cockpit_only"),
+            no_aids: value.contains("no_aids"),
+            no_tucking: value.contains("no_tucking"),
+            limited_tyre_sets: value.contains("limited_tyre_sets"),
+        }),
+        track => plan.with_track(track, ""),
+    }
 }
 
 /// Does what steers the server.
@@ -92,26 +149,10 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
         }
         "last" => context.drop_to_last(number(rest), Offence::TOO_SLOW),
         "disqualify" => context.disqualify(number(rest)),
-        "start" => {
-            let kind = SessionKind::ALL
-                .iter()
-                .find(|kind| format!("{kind:?}") == rest);
-            context.start_session(*kind.unwrap_or(&SessionKind::WAITING))
-        }
+        "start" => context.start_session(session_kind(rest)),
         "restart" => {
-            let mut plan = EventPlan::new();
-            for part in rest.split_whitespace() {
-                plan = match part {
-                    "rain" => plan.with_weather(EventWeather {
-                        temperature: 12,
-                        wind_speed: 3,
-                        wind_direction: 90,
-                        ..EventWeather::new(Conditions::RAIN)
-                    }),
-                    track => plan.with_track(track, ""),
-                };
-            }
-            context.restart_event(&plan)
+            let parts = rest.split_whitespace();
+            context.restart_event(&parts.fold(EventPlan::new(), planned))
         }
         _ => return None,
     })
@@ -159,6 +200,10 @@ impl Script for TestScript {
             if let Some(player) = command.strip_prefix("away ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {}", context.is_away(player)));
+                continue;
+            }
+            if let Some(session) = command.strip_prefix("results ") {
+                results(context, session);
                 continue;
             }
             match command {

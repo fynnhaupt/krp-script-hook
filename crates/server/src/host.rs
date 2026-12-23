@@ -6,13 +6,13 @@ use krp_script_hook_host::scripts::{
     self, Kind, answer, api_folder, api_last_error, api_log, api_name, ask, give, give_list,
 };
 use krp_script_hook_sdk::abi::{ENTRY as PLAYER_ENTRY, FAILED};
-use krp_script_hook_sdk::server::abi::{self, Api, Bytes, ScriptId, Status, Str};
+use krp_script_hook_sdk::server::abi::{self, Api, Bytes, Plan, ScriptId, Status, Str};
 use krp_script_hook_sdk::server::{
-    Driver, EventWeather, Kart, Player, PlayerId, ServerInfo, Track,
+    Driver, EventPlan, EventSettings, Kart, KartSetup, Penalty, Player, PlayerId, ServerInfo, Track,
 };
 use krp_script_hook_sdk::{Lap, Offence, Session, SessionKind, Standing, TrackInfo};
 
-use crate::{chat, event, messages, penalties, players, server, sessions};
+use crate::{chat, event, messages, penalties, players, server, sessions, setups};
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
 
@@ -45,6 +45,12 @@ static API: Api = Api {
     is_away: api_is_away,
     server: api_server,
     close_server: api_close_server,
+    event_settings: api_event_settings,
+    standings_of: api_standings_of,
+    laps_of: api_laps_of,
+    starting_grid: api_starting_grid,
+    penalties: api_penalties,
+    setup: api_setup,
 };
 
 static KIND: Kind = Kind {
@@ -157,15 +163,73 @@ unsafe extern "C" fn api_start_session(id: ScriptId, kind: SessionKind) -> Statu
     attempt(id, || sessions::start(kind))
 }
 
-unsafe extern "C" fn api_restart_event(
-    id: ScriptId,
-    track: *const Track,
-    weather: *const EventWeather,
-) -> Status {
-    // SAFETY: the script passes null or what the call wants.
-    attempt(id, || unsafe {
-        event::restart(track.as_ref(), weather.as_ref())
-    })
+unsafe extern "C" fn api_restart_event(id: ScriptId, plan: *const Plan) -> Status {
+    // SAFETY: the script passes a plan, whose parts are null or what they say.
+    let plan = unsafe {
+        let plan = &*plan;
+        EventPlan {
+            track: plan.track.as_ref().copied(),
+            weather: plan.weather.as_ref().copied(),
+            name: plan.name.as_ref().copied(),
+            practice: plan.practice.as_ref().copied(),
+            qualifying: plan.qualifying.as_ref().copied(),
+            warmup: plan.warmup.as_ref().copied(),
+            prefinal: plan.prefinal.as_ref().copied(),
+            race: plan.race.as_ref().copied(),
+            warmup_lap: plan.warmup_lap.as_ref().copied(),
+            start: plan.start.as_ref().copied(),
+            rules: plan.rules.as_ref().copied(),
+        }
+    };
+    attempt(id, || event::restart(&plan))
+}
+
+unsafe extern "C" fn api_event_settings(_id: ScriptId, out: *mut EventSettings) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, event::settings) }
+}
+
+unsafe extern "C" fn api_standings_of(
+    _id: ScriptId,
+    kind: SessionKind,
+    group: i32,
+    out: *mut Standing,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, || sessions::standings_of(kind, group)) }
+}
+
+unsafe extern "C" fn api_laps_of(
+    _id: ScriptId,
+    kind: SessionKind,
+    group: i32,
+    number: i32,
+    out: *mut Lap,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, || sessions::laps_of(kind, group, number)) }
+}
+
+unsafe extern "C" fn api_starting_grid(_id: ScriptId, out: *mut i32, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, sessions::starting_grid) }
+}
+
+unsafe extern "C" fn api_penalties(
+    _id: ScriptId,
+    number: i32,
+    out: *mut Penalty,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, || penalties::all(number)) }
+}
+
+unsafe extern "C" fn api_setup(_id: ScriptId, number: i32, out: *mut KartSetup) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || setups::of(number)) }
 }
 
 unsafe extern "C" fn api_give_penalty(
