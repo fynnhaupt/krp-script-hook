@@ -93,7 +93,7 @@ impl Inspector {
         lines.extend(state.wheels.iter().map(|wheel| {
             let [inside, middle, outside] = wheel.tread_temperature;
             format!(
-                "  tyre at {inside:.0}, {middle:.0} and {outside:.0} °C, {:.0} Pa, camber {:.1}°, \
+                "  tyre at {inside:.0}, {middle:.0} and {outside:.0} °C, {:.0} kPa, camber {:.1}°, \
                  {:.0} N",
                 wheel.pressure, wheel.camber, wheel.load
             )

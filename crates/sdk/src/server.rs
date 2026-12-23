@@ -297,10 +297,11 @@ impl Context {
     /// own answer, for the place where the player's game says the kart is.
     ///
     /// Players' games don't send everything. Here these are always `0`: the acceleration, the fuel,
-    /// the temperatures, the engine's damage, the distance and the time, and of a
-    /// [`Wheel`](crate::Wheel) the load and the wear. Its radius is the one without load. Of what is
-    /// sent, much is rounded, such as the throttle to 0.01 and the engine speed to 45 revolutions
-    /// per minute, and the slip of a tyre ends at 10.
+    /// the temperatures, the engine's damage, the distance, the time and the ride height, and of a
+    /// [`Wheel`](crate::Wheel) the load, the wear, the temperatures, the pressure, the camber and
+    /// the dirt. Its radius is the one without load. Of what is sent, much is rounded, such as the
+    /// throttle to 0.01 and the engine speed to 45 revolutions per minute, and the slip of a tyre
+    /// ends at 10.
     pub fn kart_state(&self, number: i32) -> Option<KartState> {
         // SAFETY: on the main thread, with a place for the answer.
         ask(|out| unsafe { (self.api.kart_state)(self.script, number, out) })
