@@ -651,6 +651,7 @@ With the hook's functions for controllers, kart `c_kf1`, on the test track. A te
 - The bindings of the player gave the right inputs: two-way axes, sliders, buttons, hats and keys.
 - A pad that went away and came back kept its id.
 - A force added in 730 reached the motor divided by the max force: 5 of 30 gave `0.167`.
+- With linearity `-0.4` a force of 9.45 of 30 reached the motor as `0.50`, as |f|^(1 + linearity) says. The linearity is at `0xA4` of the control, as a `float`.
 - With the window in the background the game went on sending its own force, which a real device refuses (derived).
 - Pause menu: `0`, stop. Back to the pit: `0`, stop, release. After a script had crashed, the next send, 13 ms later, was the game's own force again.
 

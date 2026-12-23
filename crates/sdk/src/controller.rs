@@ -209,7 +209,7 @@ impl Context {
     /// - What all scripts add together is at most 10, and at most half of what the motor can do.
     ///   More in one call fails.
     /// - It changes by at most 200 per second, so a jolt needs a few frames to build up. It ends at
-    ///   once when no script asks for one any more.
+    ///   once when no script asks for one any more, or when one stops or crashes.
     /// - It ends when the game pauses, its window loses the focus, or the kart leaves the track.
     ///
     /// The menu of a session with other players doesn't pause the game, so there it goes on. And as

@@ -144,9 +144,13 @@ pub fn read() -> Option<ForceFeedback> {
     })
 }
 
-/// Forgets a script that was stopped.
+/// Forgets a script that was stopped or has crashed. Its force must not fade out, so that of the
+/// others has to build up again too.
 pub fn remove(script: ScriptId) {
-    WHEEL.with_borrow_mut(|wheel| wheel.wanted.retain(|(owner, _)| *owner != script));
+    WHEEL.with_borrow_mut(|wheel| {
+        wheel.wanted.retain(|(owner, _)| *owner != script);
+        wheel.end();
+    });
 }
 
 #[cfg(test)]
@@ -205,6 +209,16 @@ mod tests {
         steps(&mut wheel, USUAL, 1);
         wheel.wanted = vec![(1, 10.0)];
         assert_eq!(steps(&mut wheel, USUAL, 1), [2.0]);
+    }
+
+    #[test]
+    fn a_stopped_script_leaves_nothing_even_if_another_goes_on() {
+        WHEEL.with_borrow_mut(|wheel| {
+            wheel.wanted = vec![(1, 10.0), (2, 0.0)];
+            steps(wheel, USUAL, 9);
+        });
+        remove(1);
+        WHEEL.with_borrow_mut(|wheel| assert_eq!(steps(wheel, USUAL, 1), [0.0]));
     }
 
     #[test]
