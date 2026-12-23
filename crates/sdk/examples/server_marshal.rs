@@ -99,7 +99,7 @@ impl Script for Marshal {
             .banned
             .iter()
             .any(|guid| applicant.guid == guid.as_str());
-        is_banned.then_some(Refusal::BANNED)
+        is_banned.then_some(Refusal::BLACKLISTED)
     }
 
     fn event(&mut self, context: &mut Context, event: &Event) {

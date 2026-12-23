@@ -252,10 +252,10 @@ fn the_first_script_that_refuses_decides() {
     assert_eq!(joining::ask(applicant()), None);
     for (word, code, refusal) in [
         ("Zoë", 11, Refusal::NOT_LISTED),
-        ("AB12", 3, Refusal::BANNED),
+        ("AB12", 13, Refusal::SLOTS_BOOKED),
         ("192.0.2.7", 12, Refusal::BLACKLISTED),
-        // Not one of the game's reasons, but not a yes either
-        ("Zoë", 99, Refusal::NOT_LISTED),
+        // Not one of the reasons that the game shows, but not a yes either
+        ("Zoë", 3, Refusal::NOT_LISTED),
     ] {
         server.write("porter", "refuse.txt", &format!("{code} {word}"));
         assert_eq!(joining::ask(applicant()), Some(refusal));
@@ -266,7 +266,7 @@ fn the_first_script_that_refuses_decides() {
     assert_eq!(logged("doorman"), vec![question.clone(); 6]);
     // Those after the one who refuses aren't asked
     assert_eq!(logged("waiter"), vec![question; 2]);
-    assert!(hook_logged("porter refused \"Zoë\": BANNED"));
+    assert!(hook_logged("porter refused \"Zoë\": SLOTS_BOOKED"));
 }
 
 #[test]

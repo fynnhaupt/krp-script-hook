@@ -112,7 +112,8 @@ pub fn refuses(client: i32) -> Option<i32> {
     let id = PlayerId(client);
     let applicant = applicant(id, &login, address_of(id));
     if bans::is_banned(applicant.guid) {
-        return Some(Refusal::BANNED.0);
+        // The game's own number for a banned licence has no text: he would read "Connecting..." for ever
+        return Some(Refusal::BLACKLISTED.0);
     }
     ask(applicant).map(|refusal| refusal.0)
 }

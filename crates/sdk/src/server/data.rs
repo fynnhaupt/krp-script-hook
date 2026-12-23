@@ -64,15 +64,13 @@ codes! {
     /// Why somebody may not join: one of the game's own reasons, which his game shows him. It has
     /// no place for another text.
     Refusal {
-        /// The licence is banned from the server.
-        BANNED = 3,
-        /// The race has started already.
+        /// "Race Already Started".
         RACE_STARTED = 7,
-        /// He isn't on the server's list of those who may join.
+        /// "Not Whitelisted": he isn't on the server's list of those who may join.
         NOT_LISTED = 11,
-        /// He is on the server's list of those who may not.
+        /// "Blacklisted": he is on the server's list of those who may not, or banned.
         BLACKLISTED = 12,
-        /// All places are booked.
+        /// "All slots booked".
         SLOTS_BOOKED = 13,
     }
 }
