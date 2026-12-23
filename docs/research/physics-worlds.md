@@ -412,6 +412,26 @@ The world keeps up to 20 pairs of things that touch, 160 bytes each, from world 
 
 Kinds: `0x1000` body and `0x2000` wheel of a kart simulated here, `0x4000` and `0x8000` of another player's kart; the owner is the vehicle, which starts with its handle. `0x40` walls, `0x80` a track object; for the object the owner is the world and the index is that of the placed object.
 
+The user data of the sides lie at fixed places, so a side can be told from its address alone, without reading it (derived). That matters because an entry can stay after its vehicle is gone: if nothing in the world is simulated, a step doesn't renew the list (`0x1e8530`, read).
+
+| Side | Place of the user data |
+| ---- | ---------------------- |
+| Kart simulated here | vehicle `+0x37BB0` the body, `+0x25D38` + `0x868` × index the wheels |
+| Another player's kart | its object `+0x37E80` the body, `+0x26008` + `0x868` × index the wheels |
+| Walls | world `+0x3360` |
+| Track object | `[world + 0x32D0]` + 64 × index + `0x28`; there are as many as the `int` at world `+0x32C4` says |
+
+**The first moment** of a contact, in the 40 bytes for each reader:
+
+| Offset | Type | Content |
+| ------ | ---- | ------- |
+| `0x0` | `int` | `1` until the reader has fetched it |
+| `0x4`, `0x8` | `int` | the two materials |
+| `0xC`, `0x18` | 3 `float` | position, normal |
+| `0x24` | `float` | speed along the normal |
+
+The step in which the contact begins writes it, if the flag is `0` (`0x1e69c0`), and only 417 of that reader clears it. An entry is given to another pair only when its steps, its points and both flags are `0`; the same pair gets its old entry and id again (`0x1e6c70`). Reader `1` fetches only while the track is drawn (`0x121100`, `0x56390`), which comes after engine call 868. So a script that looks at 868 sees every contact since the last picture in the 40 bytes at `0x74`, also one that began and ended between two frames, and takes nothing away (read; for the check see [below](#runtime-check-contacts-2026-12-23-release14)). In the pit nothing is drawn as the player sees it, so an old first moment can stay there.
+
 Engine call 417 `0x1e6db0` `(world, out contacts, out int count, max, reader)` gives the same list plus contacts that began and ended since that reader's last call. **Scripts should not call it for worlds 1 and 2:** there are only two readers, and the game uses both. In world 1, the client tick reads as `0`, and every frame as `1` for the sounds of contacts (`0x56390`). A contact that a script fetches first is no longer new for the game. An entry is 60 bytes:
 
 | Offset | Type | Content |
