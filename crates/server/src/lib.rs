@@ -14,10 +14,12 @@
 mod bans;
 pub mod button;
 mod chat;
+pub mod commands;
 mod event;
 mod events;
 pub mod host;
 pub mod messages;
+mod mutes;
 mod packets;
 mod penalties;
 mod players;
