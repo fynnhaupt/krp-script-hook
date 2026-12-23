@@ -100,6 +100,24 @@ pub struct Track {
     pub name: Text<128>,
 }
 
+/// A line across the track that a kart must cross on every lap; see
+/// [`Context::checkpoints`](super::Context::checkpoints).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Checkpoint {
+    /// Its left end, seen in driving direction, on the ground. If there is no ground, it has the
+    /// height of the centre line.
+    pub left: Vec3,
+    /// Its right end.
+    pub right: Vec3,
+    /// Where it is along the centre line, in metres, as in
+    /// [`TrackPosition::along`](crate::TrackPosition::along).
+    pub along: f32,
+    /// What it costs in a race to miss it, in milliseconds. The game adds up what was missed in a
+    /// lap and rounds that up to whole seconds.
+    pub penalty: i32,
+}
+
 /// The weather that an event has from its start. Unlike [`Weather`] it has only what the settings
 /// of a server have.
 #[repr(C)]

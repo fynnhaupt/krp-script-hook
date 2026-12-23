@@ -25,6 +25,7 @@ mod server;
 mod sessions;
 pub mod start;
 mod state;
+mod track;
 
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};

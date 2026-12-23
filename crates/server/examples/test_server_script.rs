@@ -11,7 +11,7 @@ use std::fs;
 use krp_script_hook_sdk::server::{
     Context, Event, EventPlan, EventWeather, Player, PlayerId, Script,
 };
-use krp_script_hook_sdk::{Conditions, Error, Offence, Result, SessionKind, server_script};
+use krp_script_hook_sdk::{Conditions, Error, Offence, Result, SessionKind, Vec3, server_script};
 
 use stream::{Check, Stream};
 
@@ -64,6 +64,35 @@ fn read(context: &Context) {
         log.info(format!("{standing:?}"));
     }
     log.info(format!("{} tracks", context.tracks().len()));
+}
+
+/// Asks for the state of a kart, and for what the track knows of its place.
+fn read_kart(context: &Context, number: i32) {
+    let log = context.log();
+    let Some(state) = context.kart_state(number) else {
+        log.info(format!("kart {number} None"));
+        return;
+    };
+    log.info(format!("kart {number} {state:?}"));
+    read_place(context, state.pose.position);
+}
+
+fn read_place(context: &Context, point: Vec3) {
+    let position = context.track_position(point);
+    let pose = position.and_then(|position| context.track_pose(position));
+    let ground = context.ground(point);
+    context.log().info(format!(
+        "place {point:?}: {position:?}, {pose:?}, {ground:?}"
+    ));
+}
+
+/// Asks for all that the track has.
+fn read_track(context: &Context) {
+    let log = context.log();
+    log.info(format!("line {:?}", context.centre_line()));
+    log.info(format!("checkpoints {:?}", context.checkpoints()));
+    log.info(format!("pit {:?}", context.pit_stalls()));
+    log.info(format!("grid {:?}", context.grid()));
 }
 
 /// Does what steers the server.
@@ -185,10 +214,22 @@ impl Script for TestScript {
                 log.info(format!("{command}: {:?}", context.hook_version(player)));
                 continue;
             }
+            if let Some(number) = command.strip_prefix("kart ") {
+                read_kart(context, number.parse().unwrap_or(0));
+                continue;
+            }
+            if let Some(point) = command.strip_prefix("place ") {
+                let numbers: Vec<_> = point.split(' ').flat_map(str::parse).collect();
+                if let [x, y, z] = numbers[..] {
+                    read_place(context, Vec3::new(x, y, z));
+                }
+                continue;
+            }
             match command {
                 "frames" => log.info(format!("{} frames, {:.1} s", self.frames, self.time)),
                 "name" => log.warning(context.name()),
                 "read" => read(context),
+                "track" => read_track(context),
                 command => match act(context, command) {
                     Some(result) => log.info(format!("{command}: {result:?}")),
                     None => misbehave(command),
