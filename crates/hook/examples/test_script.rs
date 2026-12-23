@@ -682,6 +682,32 @@ fn change(context: &mut Context, kart: i32, arguments: &[String]) -> Option<Stri
                 state.gear
             ));
         }
+        "wheels" => {
+            let state = context.kart_state(kart)?;
+            for wheel in state.wheels {
+                context.log().info(format!("{wheel:?}"));
+            }
+            return Some(format!(
+                "ride height {:?} flex {:?}",
+                state.ride_height, state.flex
+            ));
+        }
+        "contacts" => {
+            for contact in context.contacts(kart) {
+                context.log().info(format!("{contact:?}"));
+            }
+            Ok(())
+        }
+        "parts" => {
+            for part in context.bodywork_parts(kart) {
+                context.log().info(format!("{part:?}"));
+            }
+            Ok(())
+        }
+        "info" => {
+            let torque = context.torque_curve(kart);
+            return Some(format!("{:?} {torque:?}", context.kart_info(kart)));
+        }
         "setup" => {
             for item in SetupItem::ALL {
                 let Some(choices) = context.setup_item(kart, *item) else {

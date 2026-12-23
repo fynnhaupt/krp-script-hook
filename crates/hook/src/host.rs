@@ -9,18 +9,18 @@ use krp_script_hook_host::scripts::{
 };
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
-    GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartLook, KartPart,
-    KartState, KartValue, Key, Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit,
-    Replay, Segment, Session, SessionPlan, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup,
-    Standing, Telemetry, Text, TimeSpan, TrackInfo, TrackPosition, Vec3, ViewValue, Weather,
-    WorldShape, WorldValue, server,
+    Aid, BodyworkPart, Button, Camera, ChatLine, Color, Contact, Control, Driver, Event, Focus,
+    Font, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartInfo,
+    KartLook, KartPart, KartState, KartValue, Key, Lap, Light, Mouse, ObjectShape, Playback,
+    Player, Pose, RayHit, Replay, Segment, Session, SessionPlan, SetupChange, SetupChoices,
+    SetupItem, Shape, SoundGroup, Standing, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
+    TrackPosition, Vec3, ViewValue, Weather, WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, forces, hidden, input, karts, log, looks, messages, objects, race, replay, scene,
-    screen, screenshot, setup, sounds, state, time, view, watch, weather,
+    camera, chat, contacts, forces, hidden, input, karts, log, looks, messages, objects, parts,
+    race, replay, scene, screen, screenshot, setup, sounds, state, time, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -155,6 +155,10 @@ static API: Api = Api {
     release_torque: api_release_torque,
     set_control: api_set_control,
     set_aid: api_set_aid,
+    contacts: api_contacts,
+    bodywork_parts: api_bodywork_parts,
+    kart_info: api_kart_info,
+    torque_curve: api_torque_curve,
 };
 
 static KIND: Kind = Kind {
@@ -949,6 +953,7 @@ questions! {
     api_kart_look(kart: i32) -> KartLook = state::kart_look;
     api_recording() -> TimeSpan = replay::recording;
     api_replay() -> Replay = replay::replay;
+    api_kart_info(number: i32) -> KartInfo = setup::kart_info;
 }
 
 lists! {
@@ -960,4 +965,7 @@ lists! {
     api_players() -> Player = state::players;
     api_centre_line() -> Segment = state::centre_line;
     api_cast_ray(from: Vec3, direction: Vec3, length: f32) -> RayHit = objects::cast_ray;
+    api_contacts(number: i32) -> Contact = contacts::contacts;
+    api_bodywork_parts(number: i32) -> BodyworkPart = parts::parts;
+    api_torque_curve(number: i32) -> TorquePoint = setup::torque_curve;
 }

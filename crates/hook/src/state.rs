@@ -8,12 +8,12 @@ use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
 use krp_script_hook_host::bytes::text;
-use krp_script_hook_host::kart::{BLOCK_SIZE, Block};
+use krp_script_hook_host::kart::{BLOCK_SIZE, Block, TYRES_SIZE, Tyres};
 use krp_script_hook_host::results::{self, Current};
 use krp_script_hook_host::track::World;
 use krp_script_hook_sdk::{
-    Driver, EventKind, Ground, Kart, KartLook, KartState, Lap, Player, Pose, Segment, Session,
-    SessionKind, SessionState, Standing, Text, TrackInfo, TrackPosition, Vec3,
+    BodyworkPart, Driver, EventKind, Ground, Kart, KartLook, KartState, Lap, Player, Pose, Segment,
+    Session, SessionKind, SessionState, Standing, Text, TrackInfo, TrackPosition, Vec3,
 };
 
 use crate::{game, karts};
@@ -36,6 +36,8 @@ const SLOT_COUNT: usize = 50;
 const LOCAL_SLOT: usize = 0x67AD10;
 /// In a slot: the copy of the vehicle's state that the game keeps for each kart.
 const LIVE_BLOCK: usize = 0x85A4;
+/// In a slot: the handle of the kart's description.
+const DESCRIPTION: usize = 0x9EBC;
 /// The recorder's table of drivers, the only place with the names of a replay's karts.
 const RECORDED: usize = 0x606568;
 const RECORDED_SIZE: usize = 452;
@@ -49,6 +51,8 @@ const ME: usize = 0x67ACE0;
 const TRACK_ID: usize = 0x67B900;
 const TRACK_LAYOUT: usize = 0x67B920;
 const READ_VEHICLE: c_int = 512;
+const READ_TYRES: c_int = 491;
+const CURRENT_SET: c_int = 0;
 /// The game uses 0 to 2, and reading resets the averages that belong to them.
 const OWN_INDEX: c_int = 3;
 
@@ -439,29 +443,77 @@ pub fn player_state() -> Option<KartState> {
     vehicle_state(player_vehicle()?.1)
 }
 
-fn vehicle_state(vehicle: i32) -> Option<KartState> {
+/// The block of a vehicle that is simulated here.
+fn vehicle_block(vehicle: i32) -> Block {
     let mut block = Block([0; BLOCK_SIZE]);
     // SAFETY: the handle belongs to a vehicle as long as its kart is there, and the engine writes
     // a block of this size.
     unsafe { game::engine()(READ_VEHICLE, vehicle, block.0.as_mut_ptr(), OWN_INDEX) };
-    block.decode()
+    block
 }
 
-pub fn kart_state(race_number: i32) -> Option<KartState> {
+fn vehicle_state(vehicle: i32) -> Option<KartState> {
+    let mut state = vehicle_block(vehicle).decode()?;
+    let mut tyres = Tyres([0; TYRES_SIZE]);
+    // SAFETY: as above, for the set of tyres that is on the kart.
+    unsafe { game::engine()(READ_TYRES, vehicle, tyres.0.as_mut_ptr(), CURRENT_SET) };
+    tyres.add_to(&mut state.wheels);
+    Some(state)
+}
+
+/// Where the state of a kart is best read.
+enum Source {
+    /// From the vehicle that is simulated here
+    Vehicle(i32),
+    Slot(usize),
+}
+
+fn source(race_number: i32) -> Option<Source> {
     if race_number < 0 {
-        return vehicle_state(karts::handle(race_number)?);
+        return karts::handle(race_number).map(Source::Vehicle);
     }
-    let slot = slots().find(|slot| number(*slot) == race_number)?;
+    let slot = slot(race_number)?;
     // A replay shows the player's kart as it was, which only the slot has
     if has_sessions()
         && player_slot() == Some(slot)
         && !is_replay(&screen())
-        && let Some(state) = player_state()
+        && let Some((_, vehicle)) = player_vehicle()
     {
-        return Some(state);
+        return Some(Source::Vehicle(vehicle));
     }
+    Some(Source::Slot(slot))
+}
+
+fn slot_block(slot: usize) -> Block {
     // SAFETY: the slots are static data.
-    Block(unsafe { game::read(slot + LIVE_BLOCK) }).decode()
+    Block(unsafe { game::read(slot + LIVE_BLOCK) })
+}
+
+pub fn kart_state(race_number: i32) -> Option<KartState> {
+    match source(race_number)? {
+        // The slot may have the last state of a kart that has just left the track
+        Source::Vehicle(vehicle) => {
+            vehicle_state(vehicle).or_else(|| slot_block(slot(race_number)?).decode())
+        }
+        Source::Slot(slot) => slot_block(slot).decode(),
+    }
+}
+
+/// The parts of a kart that can be damaged; nothing if it isn't on the track.
+pub fn bodywork_parts(race_number: i32) -> Option<Vec<BodyworkPart>> {
+    match source(race_number)? {
+        Source::Vehicle(vehicle) => vehicle_block(vehicle),
+        Source::Slot(slot) => slot_block(slot),
+    }
+    .parts()
+}
+
+/// The engine's handle for the description of a kart in a slot, which the game has as long as the
+/// kart's models.
+pub fn description(race_number: i32) -> Option<i32> {
+    let slot = slot(race_number).filter(|slot| has_models(*slot))?;
+    // SAFETY: the slots are static data.
+    Some(unsafe { game::read(slot + DESCRIPTION) })
 }
 
 /// The current session, if the event has filled a record of it.

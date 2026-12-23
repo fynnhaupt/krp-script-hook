@@ -14,7 +14,8 @@ use krp_script_hook_sdk::{
 };
 
 use crate::{
-    camera, chat, hidden, host, karts, looks, objects, protect, race, state, time, watch, weather,
+    camera, chat, contacts, hidden, host, karts, looks, objects, parts, protect, race, state, time,
+    watch, weather,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,11 +60,13 @@ impl Watched {
 }
 
 /// For scripts that have just started: tells them of the event if one is open. The next [`watch`]
-/// tells the session and the drivers again.
+/// tells the session, the drivers and what touches again.
 pub fn tell_open() {
     let kind = state::opened();
     if kind != EventKind::NONE {
         WATCHED.take();
+        contacts::close();
+        parts::close();
         host::event(Event::Opened(kind));
     }
 }
@@ -85,6 +88,9 @@ pub fn watch() {
         events
     });
     for event in events {
+        host::event(event);
+    }
+    for event in contacts::watch().into_iter().chain(parts::watch()) {
         host::event(event);
     }
     for line in chat::watch() {
@@ -218,6 +224,8 @@ pub extern "C" fn RaceDeinit() {
         looks::close();
         hidden::close();
         watch::close();
+        contacts::close();
+        parts::close();
         state::close_event();
         WATCHED.take();
         host::event(Event::Closed);
