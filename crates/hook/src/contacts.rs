@@ -267,7 +267,8 @@ impl Sides {
             .flat_map(|(vehicle, side)| unsafe { parts(*vehicle, PLAYER_PARTS, *side) })
             .collect();
         for (number, body) in state::remote_bodies() {
-            let Some(object) = remote_object(body) else {
+            let is_on_track = state::kart_state(number).is_some();
+            let Some(object) = remote_object(body).filter(|_| is_on_track) else {
                 continue;
             };
             let side = Side::Kart(number);
@@ -373,8 +374,7 @@ fn remote_hits() -> Vec<Touch> {
 /// Everything that karts touch, or have touched since the game last drew the track. A part that has
 /// come off counts as long as `loose` hasn't it, for the hit that broke it.
 fn touches(loose: &mut Vec<usize>) -> Vec<Touch> {
-    // A replay of the running session shows the karts elsewhere
-    if !state::has_sessions() || state::is_replay(&state::screen()) {
+    if !state::has_sessions() {
         return vec![];
     }
     let entries: [[u8; CONTACT_SIZE]; CONTACT_COUNT] = in_world(CONTACTS);
@@ -391,8 +391,16 @@ fn touches(loose: &mut Vec<usize>) -> Vec<Touch> {
     touches
 }
 
+/// A replay of the running session shows the karts elsewhere.
+fn is_in_replay() -> bool {
+    state::has_sessions() && state::is_replay(&state::screen())
+}
+
 /// What a kart touches right now.
 pub fn contacts(kart: i32) -> Vec<Contact> {
+    if is_in_replay() {
+        return vec![];
+    }
     let touching = touches(&mut vec![])
         .into_iter()
         .filter(|touch| touch.steps > 0);
@@ -418,6 +426,9 @@ thread_local! {
 
 /// Looks for what has begun and ended. For every frame, after the physics and before the game draws.
 pub fn watch() -> Vec<Event> {
+    if is_in_replay() {
+        return vec![];
+    }
     WATCHED.with_borrow_mut(|(watched, loose)| {
         let now = touches(loose);
         let events = all_changes(watched, &now);

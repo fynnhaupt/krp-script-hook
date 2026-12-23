@@ -395,7 +395,7 @@ For a pair, friction is `sqrt(f1 * f2)`, a limit on the force rather than a coef
 
 ### Current contacts
 
-The world keeps up to 20 pairs of things that touch, 160 bytes each, from world `+0x60`. Read them there between two steps, such as once per frame. The entry is in use while the `int` at `0x14` isn't `0`.
+The world keeps up to 20 pairs of things that touch, 160 bytes each, from world `+0x60`. Read them there between two steps, such as once per frame. The two touch while the `int` at `0x14` isn't `0`; the entry stays taken for longer, see the first moment below.
 
 | Offset | Type | Content |
 | ------ | ---- | ------- |
