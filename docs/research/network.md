@@ -592,6 +592,25 @@ The client gets only a part, 336 bytes in another order (packed by `0x97f10`, ca
 | `0x67BA2C`, `0x67BA30` | dynamic surface off, realistic weather | `0x67BA48` | no tucking |
 | `0x67BA34`, `0x67BA38` | cockpit only, no aids | `0x67BA4C` | session mode |
 
+### What the game makes of the settings
+
+Event 5 (`0xa8de0`) turns them into the [event struct](sessions.md#event-struct), and checks next to nothing: 772 (`0x309e90`) copies any 536 bytes (read).
+
+| Setting | What the game does |
+| ------- | ------------------ |
+| name | copied up to a zero, so it needs one within its 100 bytes |
+| session mode `0x1CC` | `1` and `2` race event, `0` and `3` testing day, `4` challenge. A testing day ignores lengths and start |
+| length in minutes | × 60,000 in 32 bits, which more than 35,791 minutes overflow |
+| in laps `0x1FC` set | race and prefinal are laps. A prefinal of `-1` gets race ÷ 1.5, rounded up (observed: 6 laps gave 4); other negative ones count as `0` |
+| in laps `0` | the race is a share of the usual distance, at least one lap. The prefinal is always laps ÷ 1.5, rounded up, whatever its setting says |
+| quick race `0x1D0` | practice, warmup and prefinal are `0`, whatever their settings say (observed) |
+| start `0x1E8` | `0` by the kart's category, `1` standing, `2` rolling |
+| drivers per series `0x1E0` | `0` gives 36. With more drivers, the timed sessions have two groups |
+| race-over length `0x200` | `0` or less gives 3 |
+| heats, second chance | always `0` |
+
+An event whose sessions all have the length `0` has nothing to start (read).
+
 A script that changes what the player sees or does should respect `0x67BA34`, `0x67BA38` and `0x67BA48`.
 
 ## What the server checks
@@ -679,6 +698,21 @@ A dedicated server with the server hook, started with `--private`, and a guest o
 - **Joining.** 20,000 bytes of state were there before the first message that the server script sent when it heard of the guest, 1.1 s after the pit screen. The same after an event restart.
 - **Forged data.** A guest sent 300 beginnings of a message of 256 KiB, 250 parts, 220 other wrong packets, and 400 times in turn that a script had stopped and begun, all in one frame. The server's memory stayed at 61 MB, and messages still went both ways.
 - **The clocks don't agree at first.** The server's clock `0x9A14BC` and the guest's network time `0xE0700C`, read from outside at the same moment: for the first seconds after joining the guest was 150 ms behind (median, at most 180 ms). Later, and after an event restart, they were equal or one tick of 30 ms apart. The copy of the server's clock in the game module, `0x562F80`, is one more tick behind. So scripts get no common time: right after a join it would be wrong, and on a real connection it [can be off as well](connection-quality.md#the-clock-matters-more-than-the-delay).
+
+## Runtime check: event settings (2026-12-23, `release14`)
+
+A dedicated server with `--private` on `krptest` and one guest on the same PC. A server script restarted the event with other settings (775, 772), and the probe read the guest's copy after he had come back.
+
+| Set on the server | In the guest's game |
+| ----------------- | ------------------- |
+| a name; 7, 6 and 5 minutes; 4 and 5 laps; warm-up lap; rolling start | the same name at `0x5BC1A4`, the same numbers at `0x5BC1A0` + `0x68` to `0x80`, and `1` at `+0x88` and `+0x8C` |
+| all four rules | `1` at `0x67BA34`, `0x67BA38`, `0x67BA3C` and `0x67BA48` |
+| cockpit only and limited tyre sets; standing start without a warm-up lap | `1` only at `0x67BA34` and `0x67BA3C`; `0` at `+0x88` and `+0x8C` |
+| cockpit only and no aids; start by category | `1` only at `0x67BA34` and `0x67BA38`; a rolling start for a KF1 kart |
+
+A testing day took a name and a rule. A quick race with 4 minutes of qualifying and 3 laps kept a practice of 9 minutes in its settings and had none.
+
+Not covered: whether the guest's game then really forbids what the rules forbid; only its copy was read.
 
 ## Unknowns
 

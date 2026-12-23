@@ -486,7 +486,8 @@ impl Context {
 
     /// As [`standings`](Self::standings), of a session of this event by its kind and group, also of
     /// one that is over. Most sessions have only the group `0`: practice, qualifying and warmup get
-    /// a second one when there are more drivers than fit on the track.
+    /// a second one, `1`, when there are more drivers than `series_maxdrivers` in the server's
+    /// settings, which is 36 if not set.
     ///
     /// Empty if the event doesn't have the session or it hasn't begun yet. When a session begins,
     /// its earlier results are gone, and so are those of all sessions that come after it in the
@@ -593,8 +594,8 @@ impl Context {
     }
 
     /// Starts the event again: on another track, in other weather, with another name, programme or
-    /// rules, as the plan says. The results are gone, and all players choose their kart again and have to press "Start"; see
-    /// [`LeaveReason::RESTART`]. What the plan changes stays for later restarts.
+    /// rules, as the plan says. The results are gone, and all players choose their kart again and
+    /// have to press "Start"; see [`LeaveReason::RESTART`]. What the plan changes stays for later restarts.
     ///
     /// The practice, qualifying or warmup, whichever is first, starts by itself as soon as a driver
     /// is there. If the event has only races, it waits for [`start_session`](Self::start_session).

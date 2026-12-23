@@ -233,9 +233,7 @@ fn check_start(
     if event != EventKind::RACE {
         Err("a testing day has only its one session".into())
     } else if length == 0 {
-        Err(format!(
-            "the event has no {kind:?}: its length in server.ini is 0"
-        ))
+        Err(format!("the event has no {kind:?}: its length is 0"))
     } else if !is_allowed {
         // The game would end the session that runs and then not start this one
         Err(format!(

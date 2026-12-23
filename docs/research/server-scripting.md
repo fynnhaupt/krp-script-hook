@@ -24,7 +24,9 @@ Everything here was done on the main thread, from the detour of the network tick
 | See who is away | engine call 801 | the player's game reports it after 300 s without input |
 | Read the server's name and places | engine calls 812 and 821 | |
 | Start a session | `0x139000(session, 0, server time)` | [only in a race event](#starting-a-session) |
-| Change track or weather | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
+| Read the setup of a kart | the entry's copy at [`+0x1864`](#setups), after game event 18 | the player's game sends it, so it can be forged; the player's notes are in it too |
+| Read a session that is over | the [getters](#laps-and-standings) with its session and group | [not every one is still there](#sessions-that-are-over) |
+| Change track, weather, programme or rules | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
 
 ## Players
 
@@ -44,6 +46,7 @@ Everything here was done on the main thread, from the detour of the network tick
 | `+0x234`, `+0x244`, `+0x254` | position x, y, z |
 | `+0x280` | speed in m/s |
 | `+0x210`, 5,716 bytes | the whole 512 struct, see [the state of a kart](#the-state-of-a-kart) |
+| `+0x1864` | the kart's [setup](#setups), 708 bytes |
 | `+0x3114` | on track. Written in each event 7 for connected drivers only, so **for a spectator it is what the last driver with this entry left** (read) |
 
 - **Test `+0x0`, `+0x4` and `+0x224` together.** After a driver had left a testing day, his entry was still in use, with "on track" at `1`; only the pose was no longer valid. After going off track, the last pose stays in place with "valid" at `0`.
@@ -72,6 +75,14 @@ Compared with the guest's own struct while he drove, with `c_kf1` and `b_kz1` (o
 | acceleration, fuel, temperatures, engine damage, distance, time, wheel load, wear | `0` |
 
 "Tucked" is in the packet as well (read), but the guest never tucked in these runs.
+
+### Setups
+
+A client sends the [setup record](setup.md#setup-record) with engine call 860 when the player leaves the garage with "Done" (`0xccba0`) and when a session begins (`0x84c20`). The server keeps it, raises event 18 with the entity id, and its handler (`0xb2950`) copies the 708 bytes to `+0x1864` of the entry (read).
+
+All 51 numbers were the same as the guest's own at `0x66C8A0`: after joining, and after a change of the sixth one there and back (observed). The game doesn't compare a new setup with the one before (read); the hook does, and tells scripts only of another one.
+
+**The record holds the player's notes** behind the 51 numbers. They are his own: don't pass them on. What the numbers mean depends on the kart's file, which the server doesn't read, so it can't tell more than the indexes.
 
 ### The track
 
@@ -104,6 +115,17 @@ They agree with the live feed, which cuts to whole milliseconds:
 - **In session `0` of a race event, don't ask for karts**: that session has no data, and [some getters crash](result-exports.md#getters) (read).
 - The standings are sorted by the next event 7, not at once: right after a disqualification the old order was still there.
 - Each new session starts with empty results. The earlier ones stay readable under their session number (read).
+
+### Sessions that are over
+
+The records of earlier sessions stay in the event struct, so all getters answer for them too (observed: the qualifying during the prefinal and the final, the prefinal during the final).
+
+- **Starting a session clears its own record and those of all later ones** (`0x1338b0` → `0x133510`; observed: a second qualifying emptied the prefinal and the final). A restart of the event clears everything.
+- **Test that the record is in use** (`+0x0`). `0x149300`, which finds it, doesn't check the group, and ignores it for the sessions `5` to `7`; `0x13b500` crashes without a record (read).
+- Practice, qualifying and warmup have the groups `0` and `1`. With 10 drivers and `series_maxdrivers=6`, the qualifying had two groups of 5: the second one started by itself 5 s after the first had ended, and both were there in the prefinal (observed).
+- "In the pit" comes from the driver's entry, so it always tells about now.
+
+`0x13de80(session, group, place, out number, out had left)` gives the starting grid of a race. Those who had left before the start come last, with the last value at `1` (read). `0x130320(number, session, group, index, out offence, out lap, out type, out value)` gives a penalty: the type is `0` for seconds, and `1` for a drop to last.
 
 ## Noticing changes
 
@@ -330,6 +352,21 @@ Three starts of a dedicated server with `--private` and one guest, whose hook wr
 - The example `server_track_limits` told of the guest as he drove onto the grass.
 
 Not covered: two real drivers, and karts that are damaged.
+
+### Programme and results (2026-12-23, `release14`)
+
+Seven starts of a dedicated server with `--private`, a script with test commands, and one guest, with simulated drivers and laps of `0x12f220`. The settings are in [network.md](network.md#runtime-check-event-settings-2026-12-23-release14).
+
+- **Restarts** with another name, programme or rules on the same track: five with the guest in the pit or in the choice of the kart, whose game went on each time, and six with nobody there. One more changed the track and the programme together. With him on the track the hook refused one that changed only the name and a rule, and the session went on.
+- **Refused**, with the event going on: lengths and laps outside the range, an unknown start, a name of 100 bytes, no session at all, a practice or prefinal in a quick race, lengths on a testing day, a prefinal alone when the race is a share of the distance.
+- **Results** of earlier sessions as [above](#sessions-that-are-over). Sessions that the event doesn't have, and groups `1`, `2` and `7` where there is none, gave nothing.
+- **Starting grid**: in the order of the qualifying, 10 drivers with two groups too.
+- **Penalties**: 5 s, 3 s, 4 s and a drop to last came back in this order, with lap 1.
+- **The example `server_sprint_cup`** set its programme as it loaded, before a player was there. It gave 10 points for the final and one for the qualifying, and started a qualifying for an admin's `/sprint`.
+
+The guest's game closed three times by the check's own doing: calls of `0xccba0` and of 823 with wrong arguments, and probably the pause menu's callback just as the game was going to the pit itself.
+
+Not covered: a second real driver; a setup that a player changes in the garage by hand; a guest who watches live while only the programme changes, for whom the hook makes the same check as for a track.
 
 ## Unknowns
 
