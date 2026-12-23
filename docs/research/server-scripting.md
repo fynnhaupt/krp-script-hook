@@ -20,6 +20,8 @@ Everything here was done on the main thread, from the detour of the network tick
 | Disqualify a driver | `0x131790(race number)` | [only in a race](#disqualifying) |
 | Give a time penalty | `0x12fb40(0x572410, race number, offence, float seconds)` | only in a race; rounded up; the sixth [disqualifies](sessions.md#penalties) |
 | Drop a driver to last | `0x12fe60(0x572410, race number, offence)` | only in a race, and only [before the first lap](sessions.md#penalties) does it change the order (read); counts as one of the five penalties |
+| Refuse somebody before he loads | [a code from game event 8](network.md#refusing-somebody) | asked again after a restart of the event |
+| Set the starting grid | [write it and send message 10](#the-starting-grid) | only before anybody is on the track |
 | Ban a player | engine call 808 with `1`, and refuse his GUID in game event 8 | [the game's own ban](network.md#bans) misses who comes back from another port |
 | See who is away | engine call 801 | the player's game reports it after 300 s without input |
 | Read the server's name and places | engine calls 812 and 821 | |
@@ -181,7 +183,7 @@ Sent with 802 at each step of a join, private and to all:
 
 So greet after event 9. The reason: both ways of sending skip clients with a state below `3` (`0x3029c0`, `0x303d80`; read). After an [event restart](#starting-the-event-again) the steps come again, with the same client id.
 
-**A text must not be longer than 99 bytes.** `0x305a50` copies it without a check into a buffer at `0xE066C4`, and 100 bytes later come the chat log's switch (`0xE06728`) and file pointer (`0xE06730`). 99 bytes worked with 802. A player's text of 140 bytes, sent by the test directly, arrived as 112 bytes and **crashed the server**, which wrote a chat log. The game's own text field allows 99, so only a changed game can send this; the server has no protection of its own. A hook can cut the text at the start of event 16 and put switch and pointer back (derived, not tried).
+**A text must not be longer than 99 bytes.** `0x305a50` copies it without a check into a buffer at `0xE066C4`, and 100 bytes later come the chat log's switch (`0xE06728`) and file pointer (`0xE06730`). 99 bytes worked with 802. A player's text of 140 bytes, sent by the test directly, arrived as 112 bytes and **crashed the server**, which wrote a chat log. The game's own text field allows 99, so only a changed game can send this; the server has no protection of its own. A hook can drop the line before that, see [Hiding a line](#hiding-a-line).
 
 ### What a player can send
 
@@ -194,6 +196,25 @@ Read with engine call 803 in event 16:
 | `@#99 text` with no such driver | no |
 
 Bytes above 127 pass unchanged. In which encoding the game's own text field gives them was not checked. With flag `1`, 803 gives what one player writes to another; it copies from `0xE066C4` without a limit (read). The server's own messages raise event 16 too, with client `-1`.
+
+### Hiding a line
+
+A line comes as client message `0x1D`: the type, then whom it is for, then the text with a zero at its end. `1` is for everybody; `2` is for one, whose client id stands before the text. The game does nothing with any other value (read).
+
+The handler for client messages (`0x30A200`) reads the text into 112 bytes without a limit, sends it on as `0x1E` to the others (`0x3029C0`) or to the one (`0x303D80`), and then raises event 16 (`0x305A50`). So **event 16 is too late to hide a line**, and a hook in front of `0x30A200` can drop it whole (read; observed as below). With chat switched off (`0xE066B4`), the handler drops lines itself, but not those of a client with privilege level 2 (read).
+
+Runtime check (2026-12-23, `release14`): a server hook on a dedicated server with a chat log, and one guest on the same PC who wrote with engine call 822 or through `0x7DBF0`, the function for what a player types.
+
+- A dropped line raised no event 16 and wasn't in the server's chat log. The guest had his own line in his history as always. That others don't get it follows from the code: with one licence there was nobody else.
+- The same worked for a private line.
+- Lines of 140 and 1,300 bytes, dropped that way, left the server unharmed, and the next line arrived.
+- 40 lines in one frame arrived together.
+
+### Lines of the operator
+
+What is typed into the server's window, or comes as `MSG` from the [remote admin](result-exports.md#remote-admin), goes through `0x1A7D30(1, text)`: it writes the line into the window and the log, copies it to `0x66BE80` without a limit, and raises event 47. The handler (`0x3BA90`) gets it with engine call 6 `(out text)`, into 112 bytes on its stack, so a longer line can crash the server (read). A line that starts with `!` and isn't a command of the game does nothing (observed with `!mine 1 2`); any other line goes to everybody.
+
+Event 47 had the text of each line of a remote admin at `0x66BE80` (observed for three lines). Typing into the window itself was not tried; it takes the same way (read).
 
 ## Disqualifying
 
@@ -239,6 +260,20 @@ A penalty with `0x12fb40` was also refused with `1` on a testing day; it works o
 - In a race a kart that is not in its grid stall [is disqualified after 5 s](sessions.md#race-step-by-step), and so was a guest whose kart crept 15 cm out of its stall with the brake off.
 - A second start within the 5 s replaces the first: qualify and then final gave the final.
 - Without any driver, the new session ends and the server waits again, see [dedicated-server.md](dedicated-server.md#console-remote-admin-and-log).
+
+### The starting grid
+
+`0x132cf0` makes the grid once, as the race starts, and message 5 brings it to the clients. From then on nobody works it out again (read): both sides look into the record of the session, at [`+0x24D0`](sessions.md#session-record-11528-bytes). For the stall of a kart, the check that it stands there, the lanes of a rolling start and the order before the first lap that is all they have.
+
+To change it, write the server's `int[50]` and send message 10 with engine call 790 (`9`, `10`, data, `608`): session, group, the 50 race numbers, and the two lists of shifts, 50 `int` each, which are `0` without an admin's edit. The client's handler `0x142e20` writes them into its own record in any state of the race; the flag `grid_edit` is only for the admin's screen and state `4096` (read).
+
+- Observed with a guest and three [simulated drivers](#simulated-drivers), four times in state `256`: server and guest had the same number on every place, and both had the new order in the standings. `0x141080` gave the guest his new stall in his own game.
+- He drove out onto his new place, the second instead of the fourth, stood there for 110 s without a penalty, and the race started.
+- **Not once a kart is on the track**: in state `256` whoever is out of his stall for 5 s is out ([step 1](sessions.md#race-step-by-step)). A driver who leaves the pit in the same moment as the server sends the grid can still be hit by that.
+- `0x13ea00` with mode `1` does the same work in state `4096`, but its order doesn't follow the list in all cases (read).
+- What the plugins of a client got in `RaceSession` keeps the old grid: no callback comes for message 10 (observed: none in the guest's log).
+
+**Not possible: another length for a session that runs.** The remaining time goes to the clients only with message 5, and the laps of a race come from the client's own copy of the event settings, which he gets as he loads (read). Changed on the server alone, both sides would disagree about the last lap.
 
 ## Starting the event again
 
@@ -401,6 +436,17 @@ The guest's game closed three times by the check's own doing: calls of `0xccba0`
 
 Not covered: a second real driver.
 
+### Starting grid and refusing (2026-12-23, `release14`)
+
+Five starts of a dedicated server with `--private` on `krptest`, one guest, and three simulated drivers with a lap in the qualifying.
+
+- **Grid**: as [above](#the-starting-grid). The hook refused a change in the qualifying, with an unknown and with a double number, with the guest on the track, and in the race. Each time server and guest kept the grid that they had. The example `server_sprint_cup` turned the first four round by itself.
+- **Refusing**: by name, by GUID and by address, with five codes; the texts are in [network.md](network.md#refusing-somebody). After an event restart the guest was refused as he pressed "Start". Without the rule he got in.
+- **A crash in the question**: the script was switched off, and the guest got in.
+- **Bans**: the example `server_marshal` refused a GUID from its file after a new start of the server, and the hook refused a banned guest who came from another port.
+
+Not covered: a second real driver, a grid for a rolling start, two groups, a player with IPv6, and a refusal while the game itself would refuse too.
+
 ### Weather for everybody (2026-12-23, `release14`)
 
 Six runs of a dedicated server with `--private`: three with the new hook in the guest's game, one that forbids scripts of players, one with a guest without a hook, and one with the hook of the version before. Three of them were without the dynamic surface. One guest on the same PC, in the pit and driving. Read in the guest's game: wetness `0x95AEBC`, world 1 from `0x95D438`, sky `0x8F15B4`, and the block `0x410120`.
@@ -422,6 +468,25 @@ Six runs of a dedicated server with `--private`: three with the new hook in the 
 | 337 without the dynamic surface | works; 317, 327 and 349 do nothing and don't fail |
 
 Not covered: a second real driver, ruts in soft ground, rain on a track with occluders.
+
+### Acting on a player's game (2026-12-23, `release14`)
+
+Five runs of a dedicated server with `--private`, one of them with `--no-player-scripts`, and one guest on the same PC: with the new hook, without a hook, and with the hook of the version before. What the guest had was read in his game: the engine's torque curve, the ballast, engine call 208 for the names, OpenAL's sources for the tones, and pictures.
+
+| Check | Result |
+| ----- | ------ |
+| Held for all before anybody was there, scripts of players forbidden | the guest had it when he was in the pit: the text, half the torque, 20 kg, no names |
+| Release, and a crash of the script | the old torque, ballast and names |
+| Tones of 880 and 220 Hz | two looped sources with pitch `2.0` and `0.5`, gone after their time |
+| The guest's own script holds the power, or shows the names | it kept them through a change on the server, and after its release the guest had the server's newest |
+| The guest leaves, the server ends normally, the event starts again | all over within a second. After the restart he had what was held for all when he was back in the pit |
+| **The server is killed** | the guest's game stays in state `7` and [notices nothing](network.md#client-states), so all of it stayed too, for 116 s until he left. Then it was over |
+| 29 wrong packets and 3,000 of random bytes | changed nothing. The one valid value among the 29 was taken |
+| 6,000 changes of the ballast, 500 tones and 5,000 texts in one frame | the last ballast, 16 texts, and the game ran on |
+| Power and grip times 20, lift ±100, walls off, 500 kg, final drive 50, stiffness 5, engine off, frozen, 2 s each at full throttle | no crash. 399 kg in the hostile packets, and one of these values, tore bumpers off, which stay off after the release |
+| Guest without a hook, or with the older one | an error for the script, and nothing in his game |
+
+The test profile had the master volume at 0, so nobody has heard the tones. Not covered: a second real driver, and so ghost mode between two karts; the dash hidden on the HUD, as the view was the cockpit.
 
 ## Unknowns
 

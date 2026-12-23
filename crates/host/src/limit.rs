@@ -14,9 +14,15 @@ pub const PER_PACKET: usize = 32;
 /// honest hook never gets here, and a changed one still can't send more than the rate for long.
 const MOST_AT_ONCE: f64 = 110.0 * RATE;
 
+/// What a server may hold and play in a player's game goes on top of that, at a quarter of the rate.
+const ACTS_RATE: f64 = RATE / 4.0;
+/// What a player's hook takes of it at once, for the same reason.
+const MOST_ACTS_AT_ONCE: f64 = 110.0 * ACTS_RATE;
+
 /// Counts what goes one way.
 #[derive(Debug)]
 pub struct Limit {
+    rate: f64,
     most_at_once: f64,
     /// What has been sent and not been worn off by the time since
     used: f64,
@@ -26,16 +32,27 @@ pub struct Limit {
 impl Limit {
     /// For what this side sends.
     pub fn sending() -> Self {
-        Self::new(RATE)
+        Self::new(RATE, RATE)
     }
 
     /// For what a player sends, whose hook may be a changed one.
     pub fn receiving() -> Self {
-        Self::new(MOST_AT_ONCE)
+        Self::new(RATE, MOST_AT_ONCE)
     }
 
-    fn new(most_at_once: f64) -> Self {
+    /// For what a server sends a player of what it does there.
+    pub fn sending_acts() -> Self {
+        Self::new(ACTS_RATE, ACTS_RATE)
+    }
+
+    /// For what a player's hook takes of it, as the server may be a changed one.
+    pub fn receiving_acts() -> Self {
+        Self::new(ACTS_RATE, MOST_ACTS_AT_ONCE)
+    }
+
+    fn new(rate: f64, most_at_once: f64) -> Self {
         Self {
+            rate,
             most_at_once,
             used: 0.0,
             last: None,
@@ -46,7 +63,7 @@ impl Limit {
         let elapsed = self.last.map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f64()
         });
-        (self.used - elapsed * RATE).max(0.0)
+        (self.used - elapsed * self.rate).max(0.0)
     }
 
     /// Whether a packet of this size may go now.

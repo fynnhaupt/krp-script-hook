@@ -99,7 +99,7 @@ The code of reason 1 is what game events 8 and 12 return on the server:
 | ---- | ------- | ---- | ------- |
 | 1 | error | 8 | pit lane full |
 | 2 | license already in use | 9 | internal error 2 |
-| 3 | license banned | 10 | wrong rating |
+| 3 | license banned (no text, see [Refusing somebody](#refusing-somebody)) | 10 | wrong rating |
 | 4 | internal error 1 | 11 | not on the whitelist |
 | 5 | kart unknown to the server | 12 | on the blacklist |
 | 6 | wrong category | 13 | all slots booked |
@@ -347,7 +347,34 @@ Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts 
 
 Runtime check (2026-12-23, `release14`, a dedicated server with `--private` and one guest on the same PC, `-clientport` 44611): after 808 with `1` the guest didn't get in again from the same port, but did from port 44612 with the same licence.
 
-So a ban that should hold needs the GUID: it is in the login data of 778 at offset 428, 9 bytes, while game event 8 runs, and a handler that returns `3` there ("license banned") refuses the client. With that, the same licence didn't get in from port 44613 either.
+So a ban that should hold needs the GUID: it is in the login data of 778 at offset 428, 9 bytes, while game event 8 runs, and a handler that returns a code there refuses the client. With that, the same licence didn't get in from port 44613 either.
+
+### Refusing somebody
+
+Game event 8 comes before the client loads anything, and what it returns other than `0` is the code of reason 1. It is raised in three places (read), and asks again each time:
+
+| From | When | `b` | On a refusal |
+| ---- | ---- | --- | ------------ |
+| `0x304340` | the first login | `0` | the client's record is cleared |
+| `0x304c90` | a client who is there already comes again | `1` | event 10, then the record is cleared |
+| `0x30a200` | he presses "Start" after an event restart (observed) | | packet `47` to him, and event 10 |
+
+What is known in there:
+
+- **The login data**, from engine call 778 with room for 656 bytes: the name at `0` (32 bytes), the GUID at `428` (9 bytes), the wish to only watch at `456`.
+- **The address.** 40 bytes that begin like Windows' `sockaddr`: the family (`2` for IPv4, `23` for IPv6), the port with the high byte first, then the IPv4 address at `+0x4` or the IPv6 address at `+0x8`; at `+0x20` an `int` for the type of the socket, `21` for the one inside the process. The client's record has it at `+0x8`, but at the first login only after event 8 (read). Until then `0x2e6420(socket, out 40 bytes)` gives the sender of the last packet that the socket read, and returns `1`. The server's socket is the `int` at `0x9954B0`; the one at `0x9954AC` is for a server in the player's own game. Observed: `127.0.0.1` at the first login and after a restart.
+
+What the player reads (observed for the five codes, in a game in English):
+
+| Code | Text on the `connection` screen |
+| ---- | ---- |
+| 3 | **none: "Connecting…" stays** until he gives up, though 828 has the code. The game asks for a text `CC_licensebanned` that its `ui/english.str` doesn't have |
+| 7 | Race Already Started |
+| 11 | Not Whitelisted |
+| 12 | Blacklisted, also after an event restart |
+| 13 | All slots booked |
+
+There is no way to send a text of one's own: the chat reaches a client only from [event 9](#server-events) on.
 
 Server calls for chat and rights, all used in the running game ([two-clients.md](two-clients.md#commands-for-checks)):
 

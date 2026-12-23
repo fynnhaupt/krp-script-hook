@@ -4,18 +4,20 @@
 //! A message with the name `do` is such a line.
 
 mod dash;
+mod pads;
 mod stream;
 
 use krp_script_hook_sdk::{
-    Aid, Align, Camera, Color, Conditions, Context, Control, EffectLook, Event, Focus, Font,
-    GameEffect, GameSound, Ghost, GhostPose, Hotkey, HudPart, Image, KartControls, KartLook,
-    KartPart, KartValue, Key, Lamp, LampLight, Light, Mount, ParticleImage, ParticleLook,
+    Aid, Align, Camera, Color, Conditions, Context, Control, ControllerInput, EffectLook, Event,
+    Focus, Font, GameEffect, GameSound, Ghost, GhostPose, Hotkey, HudPart, Image, KartControls,
+    KartLook, KartPart, KartValue, Key, Lamp, LampLight, Light, Mount, ParticleImage, ParticleLook,
     Particles, Playback, PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange,
     SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Trail, TrailLook, Vec3,
     ViewValue, Weather, WorldObject, WorldValue, script,
 };
 
 use dash::Dash;
+use pads::Pads;
 use stream::{Check, Stream};
 
 struct TestScript {
@@ -29,6 +31,7 @@ struct TestScript {
     stream: Option<Stream>,
     check: Check,
     dash: Dash,
+    pads: Pads,
 }
 
 /// What the test has put into the world.
@@ -1152,6 +1155,10 @@ impl TestScript {
                 }
                 None => log.error("wrong arguments"),
             },
+            "pads" => match self.pads.answer(context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
             "view" => match change_view(context, arguments) {
                 Some(result) => log.info(format!("{}: {result}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
@@ -1184,12 +1191,14 @@ impl Script for TestScript {
             stream: None,
             check: Check::default(),
             dash: Dash::default(),
+            pads: Pads::default(),
         })
     }
 
     fn frame(&mut self, context: &mut Context) {
         self.run_commands(context, "commands.txt");
         self.dash.frame(context);
+        self.pads.frame(context);
         let log = context.log();
         self.stream
             .take_if(|stream| stream.send(log, |name, data| context.send_message(name, data)));
@@ -1223,6 +1232,11 @@ impl Script for TestScript {
         context
             .log()
             .info(format!("{hotkey} in frame {}", self.frames));
+    }
+
+    fn controller_hotkey(&mut self, context: &mut Context, input: &ControllerInput) {
+        let frames = self.frames;
+        context.log().info(format!("{input} in frame {frames}"));
     }
 
     fn event(&mut self, context: &mut Context, event: &Event) {

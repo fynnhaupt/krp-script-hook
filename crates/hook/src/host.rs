@@ -9,22 +9,23 @@ use krp_script_hook_host::scripts::{
 };
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, BodyworkPart, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control, Driver,
-    EffectLook, Event, EventRules, Flags, Focus, Font, GameEffect, GameSound, GhostPose, Ground,
-    Hotkey, HudPart, ImageInfo, InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint,
-    InstalledTrack, Kart, KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key,
-    LampLight, Lap, Light, Mount, Mouse, ObjectShape, ParticleFile, ParticleLook, PitLight,
-    Playback, Player, Pose, RayHit, Replay, Segment, Session, SessionPlan, Settings, SetupChange,
-    SetupChoices, SetupItem, Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan,
-    TorquePoint, TrackInfo, TrackPosition, TrailLook, Vec3, ViewValue, Weather, WorldShape,
-    WorldValue, server,
+    Aid, BodyworkPart, BoundInput, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control,
+    Controller, ControllerInput, Driver, EffectLook, Event, EventRules, Flags, Focus, Font,
+    ForceFeedback, GameEffect, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo,
+    InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack, Kart,
+    KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light,
+    Mount, Mouse, ObjectShape, ParticleFile, ParticleLook, PitLight, Playback, Player, Pose,
+    RayHit, Replay, Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem,
+    Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
+    TrackPosition, TrailLook, Vec3, ViewValue, Weather, WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, contacts, effects, flags, forces, hidden, input, installed, karts, lamps, log,
-    looks, messages, models, objects, particles, parts, pit, places, race, replay, scene, screen,
-    screenshot, settings, setup, sounds, state, time, trails, view, watch, weather,
+    bindings, camera, chat, contacts, controllers, effects, flags, force_feedback, forces, hidden,
+    input, installed, karts, lamps, log, looks, messages, models, objects, particles, parts, pit,
+    places, race, replay, scene, screen, screenshot, settings, setup, sounds, state, time, trails,
+    view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -193,6 +194,16 @@ static API: Api = Api {
     checkpoints: api_checkpoints,
     drive_out: api_drive_out,
     go_to_pit: api_go_to_pit,
+    controllers: api_controllers,
+    controller_value: api_controller_value,
+    controller_button: api_controller_button,
+    pressed_inputs: api_pressed_inputs,
+    input_name: api_input_name,
+    control_inputs: api_control_inputs,
+    register_controller_hotkey: api_register_controller_hotkey,
+    release_controller_hotkey: api_release_controller_hotkey,
+    add_force_feedback: api_add_force_feedback,
+    force_feedback: api_force_feedback,
     create_particles: api_create_particles,
     set_particles: api_set_particles,
     burst_particles: api_burst_particles,
@@ -228,6 +239,8 @@ pub fn init(scripts_folder: &Path) {
 /// Frees what a script owned.
 fn forget(id: ScriptId) {
     input::remove(id);
+    controllers::remove(id);
+    force_feedback::remove(id);
     screen::remove(id);
     scene::remove(id);
     camera::release(id);
@@ -258,6 +271,11 @@ pub fn event(event: Event) {
 /// A hotkey of a script was pressed.
 pub fn hotkey(script: ScriptId, hotkey: Hotkey) {
     scripts::call(script, Call::Hotkey, &hotkey);
+}
+
+/// An input of a controller that is a hotkey of a script was pressed.
+pub fn controller_hotkey(script: ScriptId, input: &ControllerInput) {
+    scripts::call(script, Call::ControllerHotkey, input);
 }
 
 pub fn telemetry(telemetry: &Telemetry) {
@@ -325,6 +343,87 @@ unsafe extern "C" fn api_mouse(id: ScriptId, out: *mut Mouse) -> Status {
 unsafe extern "C" fn api_typed_text(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
     // SAFETY: as for the texts above.
     unsafe { copy(id, buffer, size, |_| input::typed(id)) }
+}
+
+unsafe extern "C" fn api_controllers(_id: ScriptId, out: *mut Controller, room: usize) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, controllers::list) }
+}
+
+unsafe extern "C" fn api_controller_value(id: ScriptId, input: *const ControllerInput) -> f32 {
+    // SAFETY: the script passes an input.
+    ask(0.0, || controllers::value(id, unsafe { &*input }))
+}
+
+unsafe extern "C" fn api_controller_button(id: ScriptId, input: *const ControllerInput) -> Button {
+    ask(Button::default(), || {
+        // SAFETY: as above.
+        controllers::button(id, unsafe { &*input })
+    })
+}
+
+unsafe extern "C" fn api_pressed_inputs(
+    id: ScriptId,
+    out: *mut ControllerInput,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, || controllers::pressed(id)) }
+}
+
+unsafe extern "C" fn api_input_name(
+    id: ScriptId,
+    input: *const ControllerInput,
+    buffer: *mut c_char,
+    size: usize,
+) -> usize {
+    // SAFETY: the script passes an input.
+    let name = ask(String::new(), || controllers::name(unsafe { &*input }));
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| name) }
+}
+
+unsafe extern "C" fn api_control_inputs(
+    _id: ScriptId,
+    control: Control,
+    out: *mut BoundInput,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, || bindings::inputs(control)) }
+}
+
+unsafe extern "C" fn api_register_controller_hotkey(
+    id: ScriptId,
+    input: *const ControllerInput,
+) -> Status {
+    // SAFETY: the script passes an input.
+    let input = unsafe { *input };
+    let status = attempt(id, || {
+        controllers::register_hotkey(id, input).map_err(Refusal::Taken)
+    });
+    if status == abi::OK
+        && let Some(name) = ask(None, || bindings::user(BoundInput::Controller(input)))
+    {
+        let input = ask(String::new(), || controllers::name(&input));
+        let text = format!("{input} is also used for the control {name}");
+        log::write_as(id, Level::Warning, &text);
+    }
+    status
+}
+
+unsafe extern "C" fn api_release_controller_hotkey(id: ScriptId, input: *const ControllerInput) {
+    // SAFETY: the script passes an input.
+    ask((), || controllers::release_hotkey(id, unsafe { *input }));
+}
+
+unsafe extern "C" fn api_add_force_feedback(id: ScriptId, force: f32) -> Status {
+    attempt(id, || force_feedback::add(id, force))
+}
+
+unsafe extern "C" fn api_force_feedback(_id: ScriptId, out: *mut ForceFeedback) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, force_feedback::read) }
 }
 
 unsafe extern "C" fn api_draw(id: ScriptId, shape: *const Shape) {

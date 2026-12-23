@@ -5,20 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 
-use krp_script_hook_host::game;
 use krp_script_hook_sdk::Text;
-
-use crate::players::{self, GUID_SIZE};
-
-/// Engine call: what a player sent to log in
-const LOGIN: i32 = 778;
-/// The room that the game itself has for it
-const LOGIN_SIZE: usize = 656;
-/// In it: the GUID
-const GUID: usize = 428;
-
-/// What the game answers to somebody whose licence is banned: the player reads that
-pub const REFUSED: i32 = 3;
 
 type Guid = Text<32>;
 
@@ -33,20 +20,8 @@ pub fn add(guid: Guid) {
     }
 }
 
-fn is_banned(guid: Guid) -> bool {
+pub fn is_banned(guid: Guid) -> bool {
     BANNED.with_borrow(|banned| banned.contains(&*guid))
-}
-
-/// Whether somebody who wants in is banned. The server has no entry for him yet.
-pub fn refuses(client: i32) -> bool {
-    if BANNED.with_borrow(HashSet::is_empty) {
-        return false;
-    }
-    let mut login = [0_u8; LOGIN_SIZE];
-    // SAFETY: the hook sees somebody come only in a hooked game, and the data has as much room as in
-    // the game itself.
-    let failed = unsafe { game::engine()(LOGIN, client, login.as_mut_ptr()) };
-    failed == 0 && is_banned(players::guid(&login[GUID..GUID + GUID_SIZE]))
 }
 
 #[cfg(test)]
