@@ -506,6 +506,7 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, the k
 | 114 with 0.25, 0.5 | Stored in the texture's record. The shift itself was not looked at |
 | 94 and 95 with view 1 | Stored at 6400 and 6404 |
 | 121 on a helmet's `visor`, 158 with `yellow.pnt` on the helmet (2026-12-23) | The visor was gone; the helmet yellow |
+| 122 on the object of a hay bale with the angles for heading 40° and pitch 35°, beside a bale with that matrix through 90 | Turned alike, by eye |
 | `.hrc` whose second level is missing | Returned 0; the game went on with that level selected |
 | Chain `SROD_L` of the kart: matrix in memory against its target | The rod pointed at the target, 5 mm short |
 | 140 on `SROD_L` with ±60, then ±180 | The rod's local rotation stopped at exactly 60° about x and z; then it was free again. 124 gave the same matrix all the time |
