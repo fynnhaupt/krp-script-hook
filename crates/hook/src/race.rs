@@ -24,6 +24,9 @@ const ENTRIES: usize = 0x2878;
 const ENTRY_SIZE: usize = 576;
 /// In an entry: how long the kart has been on the track, in milliseconds.
 const TIME_ON_TRACK: usize = 0xD4;
+/// In an entry: whether the kart has yet to cross the line for its first lap. The start of the lap
+/// comes behind it, by the time of the session.
+const HAS_NO_LAP: usize = 0x224;
 const SESSION: usize = 0xC608;
 const SERVER_TIME: usize = 0x562F80;
 const START_SESSION: usize = 0x139000;
@@ -90,6 +93,28 @@ fn write(kind: i32, rules: &Rules) {
     }
 }
 
+/// The places of a number in all entries of the server.
+fn in_entries(count: i32, offset: usize) -> impl Iterator<Item = usize> {
+    let count = count.clamp(0, results::MOST_KARTS) as usize;
+    (0..count).map(move |index| SERVER + ENTRIES + ENTRY_SIZE * index + offset)
+}
+
+fn write_to_entries(offset: usize, value: i32) {
+    // SAFETY: static data, with room for the most karts.
+    unsafe {
+        for place in in_entries(game::read(SERVER + ENTRY_COUNT), offset) {
+            game::write(place, value);
+        }
+    }
+}
+
+/// Goes back to the test session. The game starts it without a look at the laps, as it only ever
+/// comes first: one that runs would go on, and the clock begins at 0 again.
+fn write_test(rules: &Rules) {
+    write(TESTING, rules);
+    write_to_entries(HAS_NO_LAP, 1);
+}
+
 /// Whether the player tests alone, and no script has turned that into another session.
 pub fn is_test() -> bool {
     // SAFETY: static data, looked at only in an open event.
@@ -130,10 +155,7 @@ pub fn start(script: ScriptId, plan: &SessionPlan) -> Result<(), Refusal> {
     let failed = unsafe {
         weather::copy_to(&WEATHER);
         // Whoever has been outside the grid for 5 seconds is out
-        let count = game::read::<i32>(SERVER + ENTRY_COUNT).clamp(0, results::MOST_KARTS);
-        for index in 0..count as usize {
-            game::write(SERVER + ENTRIES + ENTRY_SIZE * index + TIME_ON_TRACK, 0_i32);
-        }
+        write_to_entries(TIME_ON_TRACK, 0);
         write(RACE, &rules(plan, length, &before));
         let start: unsafe extern "C" fn(c_int, c_int, c_int) -> c_int =
             std::mem::transmute(game::base() + START_SESSION);
@@ -141,7 +163,7 @@ pub fn start(script: ScriptId, plan: &SessionPlan) -> Result<(), Refusal> {
     };
     if failed {
         STARTED.set(None);
-        write(TESTING, &before);
+        write_test(&before);
         return Err("the game can't start this session".into());
     }
     STARTED.set(Some(Started {
@@ -158,7 +180,7 @@ pub fn end(script: ScriptId) {
         && started.script == script
     {
         STARTED.set(None);
-        write(TESTING, &started.before);
+        write_test(&started.before);
     }
 }
 
@@ -217,6 +239,15 @@ mod tests {
         let (session, length) = place(plan.kind).unwrap();
         let rules = rules(&plan, length, &[0; RULE_COUNT]);
         assert_eq!((session, rules[1], rules[8]), (2, 3, 0));
+    }
+
+    #[test]
+    fn the_lap_of_every_kart_in_the_event_ends() {
+        // The first two places are from the research
+        let places: Vec<_> = in_entries(2, HAS_NO_LAP).collect();
+        assert_eq!(places, [0x572410 + 0x2A9C, 0x572410 + 0x2CDC]);
+        assert_eq!(in_entries(-1, HAS_NO_LAP).count(), 0);
+        assert_eq!(in_entries(99, HAS_NO_LAP).count(), 50);
     }
 
     #[test]
