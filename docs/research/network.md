@@ -21,7 +21,7 @@ How Kart Racing Pro runs a session. Every session has a game **server** and a ga
 | Pause the session, only when alone | engine call 834 | [Client calls](#client-calls) |
 | React to joins, leaves, polls, session changes | game events 24–44 | [Client events](#client-events) |
 
-**Fair play.** The server takes the kart's pose from the player's own game and does not correct it. The hook runs scripts on a server only if [the server allows them](../decisions/0007-let-the-server-allow-scripts.md), but where they run it locks nothing, so a script that wants to be fair changes controls, physics and pose only while the player is [alone](#alone-or-online).
+**Fair play.** The server takes the kart's pose from the player's own game and does not correct it. The hook runs scripts on a server only if [the server allows them](../decisions/0007-let-the-server-allow-scripts.md), but where they run it holds them only to a fixed setup, so a script that wants to be fair changes controls, physics and pose only while the player is [alone](#alone-or-online).
 
 ## Alone or online
 
