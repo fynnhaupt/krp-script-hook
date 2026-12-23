@@ -3,9 +3,11 @@
 use std::marker::PhantomData;
 
 use crate::abi::{Api, ScriptId, Str};
-use crate::context::{Context, fill};
+use crate::context::{Context, check, fill};
 use crate::data::codes;
-use crate::{Color, Image, KartState, Point, Pose, Result, SCREEN_HEIGHT, Text, Vec3};
+use crate::{
+    Aid, Color, Control, Image, KartState, Point, Pose, Result, SCREEN_HEIGHT, Text, Vec3,
+};
 
 /// Where a picture is seen from.
 #[repr(C)]
@@ -415,6 +417,30 @@ impl SpawnedKart {
     pub fn drive(&mut self, controls: KartControls) {
         // SAFETY: on the main thread.
         unsafe { (self.0.api.drive_kart)(self.0.script, self.number(), controls) };
+    }
+
+    /// Sets one more thing that its driver does: the [`STARTER`](Control::STARTER) with `1` to start
+    /// and `-1` to stop the engine, [`TUCK`](Control::TUCK) with `0` or `1`, and the
+    /// [gestures](Context::hold_control). All stay until the script says something else, but a
+    /// gesture other than a raised arm is done once. `0` for any gesture ends the one that runs.
+    ///
+    /// One that can't start at the moment, because the driver is tucked in or shifts, is left out.
+    pub fn set_control(&mut self, control: Control, value: f32) -> Result<()> {
+        let Handle { api, script, .. } = self.0;
+        // SAFETY: on the main thread.
+        let status = unsafe { (api.set_control)(script, self.number(), control, value) };
+        check(script, api.last_error, status)
+    }
+
+    /// Switches a driving aid on or off. A new kart has [`AUTO_IDLE`](Aid::AUTO_IDLE), and with a
+    /// gearbox [`AUTO_SHIFT`](Aid::AUTO_SHIFT), [`SHIFT_HELP`](Aid::SHIFT_HELP) and
+    /// [`AUTO_CLUTCH`](Aid::AUTO_CLUTCH). Without automatic shifting,
+    /// [`Context::shift`] changes the gears.
+    pub fn set_aid(&mut self, aid: Aid, is_on: bool) -> Result<()> {
+        let Handle { api, script, .. } = self.0;
+        // SAFETY: on the main thread.
+        let status = unsafe { (api.set_aid)(script, self.number(), aid, is_on) };
+        check(script, api.last_error, status)
     }
 }
 

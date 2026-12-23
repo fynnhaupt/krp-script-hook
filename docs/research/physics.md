@@ -17,6 +17,7 @@ All of these are plain memory writes or calls on the game's main thread while th
 | Tyre temperature, wear, pressure | `double`s in the tyre state, cold pressure in the wheel ([wheel](#wheel-object)) | observed |
 | Launch, boost, jump, stop | linear velocity of the kart's four bodies | observed: 5 m/s up on all four gives a 1.3 m jump |
 | Push for one step | ODE `AddForce` `0x30dcd0(body, float x, y, z)` | observed |
+| Push or turn as long as it should | Add to the bodies in every step, from a [hook on the step](#pushing-in-every-step) | observed: force / mass at every frame rate |
 | Hold the kart in place | engine call 483 `(handle, 1)`, release with `(handle, 0)` ([holding](#holding-a-kart)) | observed against a 60 m/s wind |
 | Wind, air density | `float`s in the physics world ([world](#physics-worlds)) | observed |
 | Wet track | engine call 337 `(2, double wetness)`, `0`–`1` for the whole track, on your own server or alone ([wetness](#track-state)) | observed |
@@ -67,7 +68,18 @@ The physics is ODE (Open Dynamics Engine), single precision, y up, in metres, ki
 2. ODE finds collisions (callback `0x1e8310`) and steps the world (`0x30e930`, inferred to be `dWorldStep`). This is skipped while no vehicle is active.
 3. Each kart reads its bodies back and updates flex, damage and mass (`0x1d9500`).
 
-A script that wants to add a force every step hooks `0x1e8530` or `0x1d6e00`; a force added once per frame acts for one step of 2 ms only.
+A force added once per frame acts for one step of 2 ms only. To push longer, see below.
+
+### Pushing in every step
+
+Detour `0x1e8530(int world, float seconds)` and add the force before calling the original, only if the world is `1`. Its first 16 bytes are whole instructions that work at any address: `40 55 48 83 EC 50 FF C9 0F 29 74 24 30 0F 28 F1`. Only `0x1e8a30` calls it, and the telemetry event comes between two steps, so a script can put the detour in from there.
+
+- **Force:** add to the sum at body `+0x130`. ODE clears it after the step. To push the kart without turning or bending it, give each of the [four bodies](#kart-bodies) its share by mass.
+- **Torque:** add to the sum at body `+0x140`, world axes. Shared by mass over the three chassis bodies it turned the kart in proportion to the torque, about the axis asked for and without shaking.
+- **A held kart** ([483](#holding-a-kart)) is pulled away by the force, 5,000 N by about 0.3 m, so leave it out.
+- While no vehicle is active, ODE doesn't step and the sums would grow.
+
+How it was checked: [below](#runtime-check-of-forces-2026-12-23-release14).
 
 ### ODE functions
 
@@ -418,6 +430,24 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, kart 
 - **Step length.** With 1 and 4 ms the simulated time still ran at normal speed. One extra call of `0x1e8a30` with 500 ms put it 0.5 s ahead.
 
 Not covered: driving at the limit, online sessions, `soft` objects, changing track temperature or the wing, and every surface not named above.
+
+## Runtime check of forces (2026-12-23, `release14`)
+
+Method: the probe on the test track, `c_kf1` with 166.66 kg, a test script that held the force through the hook, and simulated time and velocity logged in every frame. The acceleration is a line fitted through them.
+
+| Check | Observed |
+| ----- | -------- |
+| 5,000 N up, 5, 16, 33 and 100 ms per frame | 19.88, 19.91, 19.77 and 18.87 m/s²; 5,000 / mass − 9.81 is 20.19 without air drag, which the longer runs had more of |
+| The same at 0.25, 0.5 and 2 times the speed | 20.23, 19.81 and 19.77 m/s² |
+| 2,500 N up | 5.18 m/s², calculated 5.19 |
+| 3,000 N sideways or forwards, with 5,000 N up | 17.86 and 17.82 m/s², calculated 18.0 |
+| 20,000 N up for 3.5 s | 168 m/s, no error; the kart came back down and could be placed |
+| 20 and 40 Nm about each axis, without gravity | 0.63 and 1.26 rad/s² about right, 0.52 and 1.06 about up, 1.48 and 2.88 about forward; −40 the opposite; with the kart turned by 90° the axes turned with it |
+| 5,000 Nm about up | 44 rad/s, no error, and the kart could be placed |
+| 2,500 N up on a spawned kart | rose at 5.4 m/s after 1 s |
+| The script crashed while it held a force | the kart fell |
+
+Not covered: a force on the kart while other players watch.
 
 ## Unknowns
 

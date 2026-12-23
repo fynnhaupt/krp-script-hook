@@ -91,11 +91,15 @@ Observed: the value is still there afterwards and the simulation goes on from it
 | `0x23D40` | f64 | cylinder temperature, °C | as above |
 | `0x23DC8` | f64 | engine damage, percent (0–100) | grows on from there |
 | `0x23DD0` | int | engine broken | `1` stops the engine; undo it with `0` here and an engine speed above stalling |
+| `0x23920` | f32 | ballast, kg | `200` instead of `1`: the mass rose from 166.7 to 365.7 kg, and 5,000 N lifted the kart with 3.9 m/s² |
+| `0x24690` | f64 | final drive: teeth in front / behind | `1/3`, `1/9`, `1/12` instead of `1/6.67`: after 2.5 s of full throttle 2.6, 8.4 and 13.8 m/s instead of 5.8 |
+| `0x23C90` | f32 | largest torque of the clutch, Nm (`34` on `c_kf1`) | `0`: the engine revved to its limit and the kart stood; `3`: 1.8 instead of 5.8 m/s after 2.5 s |
+| `0x23328`, `0x2332C` | f32 | stiffness of the front corners, N/m | a tenth to five times as much: the kart drove on and turned differently |
 | `0x249C4` | f32 | drag coefficient (`0.8` on `c_kf1`) | `20` slowed the kart from 4.9 to 4.3 m/s in 0.6 s, where it otherwise loses about 0.07 m/s |
 | `0x23A0C` | f32 | brake bias, 0–1 (only for a braking system with bias) | written with engine call 502, kept |
 | `0x24234` | int | gear, `0` neutral | with the aids `autoshift` and `shifthelp` off (their [globals](#driving-aids) at `0`), `3` written in neutral stayed, and `b_kz1` drove off in it. With both on, it was gone 0.5 s later |
 | wheel `+0x18` | f32 | cold tyre pressure, kPa | the pressure `+0x1C` follows at once: 60 to 90 |
-| wheel `+0x20` | f32 | `Friction` in the chassis file: drag of the wheel bearing, up to half this value in Nm (`0x1d2fd0`) | `20` instead of `0.5` on all wheels: the kart slowed by 1.7 instead of 0.2 m/s each second, as calculated |
+| wheel `+0x20` | f32 | `Friction` in the chassis file: drag of the wheel bearing, up to half this value in Nm (`0x1d2fd0`) | `20` instead of `0.5` on all wheels: the kart slowed by 1.7 instead of 0.2 m/s each second, as calculated. `100`: by 8.4 instead of 0.5 from 15 m/s |
 | wheel `+0x7A0` → | 3 × f64, 3 × f64 | pointer to the tyre's tread temperatures (°C) and wear, three zones each | both continue from the new value |
 | wheel `+0x7B0` | f64 | air temperature inside the tyre, °C | the pressure (wheel `+0x1C`) follows: 60 kPa at 20 °C became 94 at 82 °C |
 

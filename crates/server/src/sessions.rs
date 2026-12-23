@@ -3,13 +3,14 @@
 
 use std::ffi::c_int;
 
-use krp_script_hook_host::bytes::{int, text, vector};
+use krp_script_hook_host::bytes::{int, text};
 use krp_script_hook_host::game;
 use krp_script_hook_host::results::{self, Current, MOST_KARTS, SERVER};
 use krp_script_hook_sdk::server::Driver;
-use krp_script_hook_sdk::{DriverState, EventKind, Lap, Session, SessionKind, Standing, Vec3};
+use krp_script_hook_sdk::{DriverState, EventKind, Lap, Session, SessionKind, Standing};
 
 use crate::players::{self, GUID_SIZE};
+use crate::track::{self, Stall};
 
 const DISQUALIFY: usize = 0x131790;
 const START_SESSION: usize = 0x139000;
@@ -21,10 +22,6 @@ const GRID_PLACE: usize = 0x13DE80;
 const ENTRY_COUNT: usize = 0x2874;
 const ENTRIES: usize = 0x2878;
 const ENTRY_SIZE: usize = 576;
-/// In the event: the pit stalls
-const STALLS: usize = 0x47C;
-const STALL_SIZE: usize = 72;
-const MOST_STALLS: i32 = 50;
 /// In the event: the last session that the server's settings let it run (`pause_session`), or 0
 const LAST_SESSION: usize = 0x320;
 
@@ -157,40 +154,11 @@ pub fn drivers() -> Vec<Driver> {
     entries().map(|entry| driver(&entry)).collect()
 }
 
-/// A place in the pit.
-pub struct Stall {
-    pub middle: Vec3,
-    /// Where its kart looks
-    pub ahead: Vec3,
-}
-
-impl Stall {
-    fn decode(stall: &[u8]) -> Self {
-        let corner = |index: usize| vector(stall, 0xC + 0xC * index);
-        let sum = (1..4).fold(corner(0), |sum, index| sum + corner(index));
-        Self {
-            middle: sum * 0.25,
-            ahead: vector(stall, 0x3C),
-        }
-    }
-
-    /// How far ahead and to the side a point is, in metres and regardless of its height.
-    pub fn seen_from(&self, point: Vec3) -> (f32, f32) {
-        let (x, z) = (point.x - self.middle.x, point.z - self.middle.z);
-        let Vec3 { x: dx, z: dz, .. } = self.ahead;
-        (x * dx + z * dz, x * dz - z * dx)
-    }
-}
-
 /// The pit stall of a driver, by race number.
 pub fn stall(number: i32) -> Option<Stall> {
     let entry = entries().find(|entry| int(entry, 0xC4) == number)?;
-    let index = int(&entry, 0xCC);
-    (0..MOST_STALLS).contains(&index).then(|| {
-        let place = SERVER.event + STALLS + STALL_SIZE * index as usize;
-        // SAFETY: static data, with room for the most stalls.
-        Stall::decode(&unsafe { game::read::<[u8; STALL_SIZE]>(place) })
-    })
+    let index = usize::try_from(int(&entry, 0xCC)).ok()?;
+    track::pit().nth(index)
 }
 
 pub fn laps(number: i32) -> Vec<Lap> {
@@ -333,18 +301,6 @@ mod tests {
         assert_eq!((driver.number, &*driver.guid), (12, "AB"));
         assert!(!driver.is_connected);
         assert_eq!((&*driver.kart_short, &*driver.categories), ("KZ", "A/B"));
-    }
-
-    /// Stall 0 of the test track.
-    #[test]
-    fn a_point_is_seen_from_the_middle_of_a_stall() {
-        let numbers: [f32; 18] = [
-            5.0, 0.0, 0.0, -95.0, 0.0, -29.0, -95.0, 0.0, -31.0, -101.0, 0.0, -31.0, -101.0, 0.0,
-            -29.0, 1.0, 0.0, 0.0,
-        ];
-        let stall = Stall::decode(&numbers.map(f32::to_le_bytes).concat());
-        let (ahead, side) = stall.seen_from(Vec3::new(-93.5, 1.4, -28.8));
-        assert!((ahead - 4.5).abs() < 1e-3 && (side + 1.2).abs() < 1e-3);
     }
 
     #[test]

@@ -461,7 +461,14 @@ The KF1 with the clutch at `0` Nm, `inertia` at `1000` so that the speed stood s
 
 **Other controls.** The inputs behind 501, 506, 509 and 510 were bent like the starter's, and the fields they set followed.
 
-**Not covered:** 505, traction help and `no_aids` at runtime; air-cooled fuel motors; a speed difference above `EngageMaxSpeedDiff`; the other settings of 487 and 488; online play.
+**Aids of a spawned kart** (2026-12-23, `b_kz1`), each off and then on:
+
+- Traction help, with rear grip at 0.4 and full throttle in first gear: above 8 m/s the rear wheels turned at 69 instead of 101 rad/s, and the difference went with the speed.
+- Brake help, full brake from 19 m/s: without it the wheels stood after 0.4 s, with it they turned until below 8 m/s.
+- Auto clutch: without it the engine died at the stop, with it it idled. Auto idle: without it the engine was dead after placing the kart.
+- Shift help: with it second gear came at 2.5 s, without it at 1.8 s.
+
+**Not covered:** 505 and `no_aids` at runtime; air-cooled fuel motors; a speed difference above `EngageMaxSpeedDiff`; the other settings of 487 and 488; online play.
 
 **Online:** no check of damage or temperatures was found in the server's code, and 50 % motor damage changed nothing on the own host ([details](connection-quality.md#does-the-server-check-a-changed-kart)). Engine damage does not [reach other players](two-drivers.md#what-the-other-player-sees) (observed).
 

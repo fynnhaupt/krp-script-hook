@@ -227,6 +227,8 @@ The server keeps a list of karts per client at `0x994E60`, 32 bytes each, with t
 | a free point, with call 837 replaced by entity `0` and a position | 160.5 m, and the server's client record held that point |
 | the other kart | 0 |
 
+From the pit screen of a guest, the hook's `hold_watch_point` had the same effect on the record: the server counted him as [watching](server-scripting.md#who-watches-live) within a second, and as in the pit again after the release or once his kart drove out (observed 2026-12-23).
+
 So a free camera has to change 837 to be sent the karts near it first. What the server does with the distances, and which karts it leaves out: [network.md](network.md#which-karts-the-server-sends).
 
 ## Traps

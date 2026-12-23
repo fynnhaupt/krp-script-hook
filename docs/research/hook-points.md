@@ -64,6 +64,7 @@ From the least to the most invasive.
 | Client callback pointer `0x12393D0` | Replace the pointer with a function that forwards to `0x16f970` | The client's events, and the steps of world 1 (indices 20 and 21): slow motion for the player's physics only | Yes: time scaled by 0.25 and 0.5. The game sets the pointer with each connection and clears it at the end. See [live-conditions.md](live-conditions.md#recipe-scale-only-the-players-physics) |
 | Network tick `0x2fb2b0(int ms)` | Detour the function (58 bytes, called once per frame, only from `0x1aac80` at `0x1aad2f`) | Slow motion, fast motion and a smooth pause for physics, server and session clock together. Unless `0x663BDC` is set, it calls `0x2e6490`, `0x2fdbc0`, `0x2fc6e0`, `0x30c700` (server) and `0x302450` (client), each with the ms | Yes, scaled by 0 to 2. Needs a code patch. Only while alone. See [live-conditions.md](live-conditions.md#recipe-scale-the-whole-tick) |
 | Game event entry `0x3beb0` | Detour the function | Every engine → game module event (init, frame, telemetry tick, …) | Yes, also dropping one. Needs a code patch, see [Inline hooks](#inline-hooks) |
+| Physics step `0x1e8530(int world, float seconds)` | Detour the function | A point before every 2 ms step, to [push karts](physics.md#pushing-in-every-step) | Yes: a held force gave force / mass at every frame rate. Needs a code patch |
 | Collision callback `0x1e79d0` | Detour the function | Every contact of the physics worlds, before it acts; the return value decides whether it does | Yes: with all contacts dropped the kart went through a wall, with a high bounce it was thrown back. Needs a code patch, see [Inline hooks](#inline-hooks). To only read contacts, see [physics-worlds.md](physics-worlds.md#contacts) |
 | Input update `0x2f90a0` | Detour the function, or `DirectInput8Create` (`DINPUT8`, thunk at `0x30d88c`) | Read or override input before the game module's frame | Yes for `0x2f90a0`: a key pressed by the hook. Needs a code patch, see [Inline hooks](#inline-hooks). What it does: [input.md](input.md#update-order) |
 | `SwapBuffers` (`GDI32`) | Replace the import pointer at `0x383070`, or detour `0x2bc3a0` or `0x1ab100` | A per-frame point with the OpenGL context current, for an overlay over everything, menus included | Yes, drawing from all three shows, see [Overlay before the swap](#overlay-before-the-swap). OpenGL 4.6 context (from `e3dlog.txt`) |
@@ -132,12 +133,13 @@ Consequence for the hook: the engine unloads the plugin DLLs after the last `Shu
 
 ## Inline hooks
 
-A script does not need these; the [suggested route](#suggested-route) does without. All five below ran together in one game, on the pit, track, pause and replay screens, and were taken out again. The game went on.
+A script does not need these; the [suggested route](#suggested-route) does without. All below but the physics step ran together in one game, on the pit, track, pause and replay screens, and were taken out again. The game went on.
 
 | Function | Signature | Bytes to move | Calls seen |
 | -------- | --------- | ------------- | ---------- |
 | Game event entry `0x3beb0` | `int (int id, int a, int b)` | 17: `44 89 44 24 18 89 54 24 10 89 4C 24 08 48 83 EC 38` | per frame: event 1 and 24 once each, event 3 four times in the pit and twice on track; event 4 every 10 ms, 25, 6 and 7 every 30 ms |
 | Collision callback `0x1e79d0` | `int (void* world, void* geom1, void* geom2, void* contact, float out[4])` | 22: `4C 89 44 24 18 48 89 54 24 10 53 55 56 41 54 48 81 EC 68 01 00 00` | none while the kart rolls freely; thousands per second while it pushes against a wall |
+| Physics step `0x1e8530` | `int64 (int world, float seconds)` | 16: `40 55 48 83 EC 50 FF C9 0F 29 74 24 30 0F 28 F1` | every 2 ms of simulated time and world; put in later, on its own (2026-12-23) |
 | Input update `0x2f90a0` | `int (int ms)` | 17: `40 55 57 48 83 EC 68 33 ED 44 0F 29 44 24 30 8B F9` | once per frame |
 | Swap `0x2bc3a0` | `int (HDC dc)` | 6: `40 53 48 83 EC 40` | once per frame |
 | Swap wrapper `0x1ab100` | `int ()` | 11: `48 83 EC 38 48 8B 0D 55 0D 4C 00`; the last 4 bytes are an offset from the next instruction and must be adjusted to the new place | once per frame |

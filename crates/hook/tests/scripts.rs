@@ -274,14 +274,23 @@ fn a_message_that_is_too_long_is_refused() {
     host::start_all();
     for (name, size, reason) in [
         (65, 1, "the message's name has 65 bytes, more than 64"),
-        (1, 801, "the message has 801 bytes, more than 800"),
-        (64, 800, "the player is not on a server"),
+        (1, 262_145, "the message has 262145 bytes, more than 262144"),
+        (64, 262_144, "the player is not on a server"),
     ] {
         let line = format!("send {} {}", "n".repeat(name), "x".repeat(size));
         game.command("chatty", &line);
         let answer = logged("chatty").pop().unwrap();
         assert!(answer.contains(reason), "{answer}");
     }
+}
+
+#[test]
+fn without_a_server_there_is_no_state() {
+    let game = Game::new("no-state");
+    game.install("asker", &built("test_script"));
+    host::start_all();
+    game.command("asker", "state score");
+    assert_eq!(logged("asker"), ["score is None"]);
 }
 
 #[test]
@@ -326,4 +335,36 @@ fn a_server_script_is_told_apart() {
     assert!(hook_logged(
         "ERROR misplaced is a script for a dedicated server"
     ));
+}
+
+#[test]
+fn a_part_of_the_hud_belongs_to_one_script_until_that_is_gone() {
+    let game = Game::new("hud");
+    game.install("painter", &built("test_script"));
+    game.install("rival", &built("test_script"));
+    host::start_all();
+    game.command("painter", "view hud 0 0\nview hold 1 80");
+    assert_eq!(logged("painter"), ["hud 0 0: ok", "hold 1 80: ok"]);
+    for line in ["view hud 0 1", "view hold 1 90"] {
+        game.command("rival", line);
+        let answer = logged("rival").pop().unwrap();
+        assert!(answer.contains("painter"), "{answer}");
+    }
+    game.command("painter", "panic");
+    game.command("rival", "view hud 0 1\nview hold 1 90");
+    let lines = logged("rival");
+    assert_eq!(lines[2..], ["hud 0 1: ok", "hold 1 90: ok"]);
+}
+
+#[test]
+fn without_the_game_nothing_can_be_hidden_watched_or_photographed() {
+    let game = Game::new("no-view");
+    game.install("blind", &built("test_script"));
+    host::start_all();
+    for line in ["view hide 2 0", "view watch 0 0 0", "view shot pictures"] {
+        game.command("blind", line);
+        let answer = logged("blind").pop().unwrap();
+        assert!(answer.contains("ERROR"), "{answer}");
+    }
+    assert!(!game.scripts.join("blind/pictures").exists());
 }

@@ -6,9 +6,10 @@ mod stream;
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, Image, KartControls, KartLook, KartValue, Key, Light, Playback,
-    PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem, Sound,
-    SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, Weather, WorldObject, WorldValue, script,
+    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Light,
+    Playback, PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem,
+    Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, ViewValue, Weather, WorldObject,
+    WorldValue, script,
 };
 
 use stream::{Check, Stream};
@@ -164,6 +165,44 @@ fn change_replay(context: &mut Context, arguments: &[String]) -> Option<String> 
     Some(result.map_or_else(|error| format!("ERROR {error}"), |()| "ok".into()))
 }
 
+/// The HUD, the view and pictures: a word for the function, then its numbers.
+fn change_view(context: &mut Context, arguments: &[String]) -> Option<String> {
+    let word = |index: usize| arguments.get(index + 1).map(String::as_str);
+    let number = |index: usize| word(index)?.parse::<f32>().ok();
+    let whole = |index: usize| Some(number(index)? as i32);
+    let result = match arguments.first()?.as_str() {
+        // hud part is_shown
+        "hud" => context.hold_hud(HudPart(whole(0)?), number(1)? != 0.0),
+        "unhud" => {
+            context.release_hud(HudPart(whole(0)?));
+            Ok(())
+        }
+        // hold value amount
+        "hold" => context.hold_view_value(ViewValue(whole(0)?), number(1)?),
+        "unhold" => {
+            context.release_view_value(ViewValue(whole(0)?));
+            Ok(())
+        }
+        // hide kart part
+        "hide" => context.hold_hidden(whole(0)?, KartPart(whole(1)?)),
+        "unhide" => {
+            context.release_hidden(whole(0)?, KartPart(whole(1)?));
+            Ok(())
+        }
+        "shot" => context.take_screenshot(word(0)?),
+        "watch" => context.hold_watch_point(Vec3::new(number(0)?, number(1)?, number(2)?)),
+        "unwatch" => {
+            context.release_watch_point();
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })
+}
+
 /// Weather, light, time, sessions and the chat: a word for the function, then its arguments.
 fn change_session(context: &mut Context, arguments: &[String]) -> Option<String> {
     let number = |index: usize| arguments.get(index + 1)?.parse::<f32>().ok();
@@ -173,6 +212,7 @@ fn change_session(context: &mut Context, arguments: &[String]) -> Option<String>
             let mut weather = Weather::new(Conditions(number(0)? as i32));
             weather.wetness = number(1).unwrap_or(weather.wetness);
             weather.wind_speed = number(2).unwrap_or(0.0);
+            weather.air_temperature = number(3).unwrap_or(weather.air_temperature);
             context.hold_weather(&weather)
         }
         "unsky" => {
@@ -519,6 +559,14 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
             world.karts.get_mut(number(0)? as usize)?.drive(controls);
             Ok(())
         }
+        "control" => {
+            let own = world.karts.get_mut(number(0)? as usize)?;
+            own.set_control(Control(number(1)? as i32), number(2)?)
+        }
+        "aid" => {
+            let own = world.karts.get_mut(number(0)? as usize)?;
+            own.set_aid(Aid(number(1)? as i32), number(2)? != 0.0)
+        }
         "ghost" => context
             .create_ghost(&look?)
             .map(|new| world.ghosts.push(new)),
@@ -593,6 +641,25 @@ fn change(context: &mut Context, kart: i32, arguments: &[String]) -> Option<Stri
         "free" => {
             context.release_kart_value(kart, KartValue(code(0)?));
             Ok(())
+        }
+        "force" => context.hold_force(kart, vector()?),
+        "unforce" => {
+            context.release_force(kart);
+            Ok(())
+        }
+        "torque" => context.hold_torque(kart, vector()?),
+        "untorque" => {
+            context.release_torque(kart);
+            Ok(())
+        }
+        "air" => context.hold_world_value(WorldValue::AIR_DENSITY, number(0)?),
+        "unair" => {
+            context.release_world_value(WorldValue::AIR_DENSITY);
+            Ok(())
+        }
+        "worldvalue" => {
+            let value = WorldValue(code(0)?);
+            return Some(format!("{:?}", context.world_value(value)));
         }
         "gravity" => context.hold_world_value(WorldValue::GRAVITY, number(0)?),
         "ungravity" => {
@@ -693,8 +760,16 @@ impl TestScript {
                 log.info(format!("send {name}: {result:?}"));
             }
             "stream" => {
-                let count = arguments.first().and_then(|count| count.parse().ok());
-                self.stream = Some(Stream::new(count.unwrap_or(100)));
+                let number = |place: usize| arguments.get(place)?.parse().ok();
+                let (count, size) = (number(0).unwrap_or(100), number(1).unwrap_or(800));
+                self.stream = Some(Stream::new(count as u32, size));
+            }
+            "state" => {
+                for key in arguments {
+                    let value = context.state(key);
+                    let value = value.map(|value| String::from_utf8_lossy(&value).into_owned());
+                    log.info(format!("{key} is {value:?}"));
+                }
             }
             "say" => log.info(arguments.join("|")),
             "name" => log.info(context.name()),
@@ -758,8 +833,20 @@ impl TestScript {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },
+            // Another kart, by its number
+            "of" => match arguments
+                .split_first()
+                .and_then(|(kart, rest)| change(context, kart.parse().ok()?, rest))
+            {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
             "session" => match change_session(context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "view" => match change_view(context, arguments) {
+                Some(result) => log.info(format!("{}: {result}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },
             "replay" => match change_replay(context, arguments) {
@@ -831,6 +918,10 @@ impl Script for TestScript {
 
     fn event(&mut self, context: &mut Context, event: &Event) {
         context.log().info(format!("{event:?}"));
+        if let Event::StateChanged { key } = event {
+            let size = context.state(key).map(|value| value.len());
+            context.log().info(format!("{key} has {size:?} bytes"));
+        }
     }
 
     fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {
