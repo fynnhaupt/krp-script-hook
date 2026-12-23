@@ -4,6 +4,7 @@ mod camera;
 mod chat;
 pub mod events;
 mod fonts;
+mod forces;
 pub mod host;
 mod input;
 mod karts;

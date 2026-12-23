@@ -15,6 +15,10 @@ name = "inspector"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "boosts"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "dashboard"
 crate-type = ["cdylib"]
 

@@ -6,7 +6,7 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::time::Instant;
 
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{GhostPose, KartControls, KartLook, Pose, Vec3};
+use krp_script_hook_sdk::{Aid, Control, GhostPose, KartControls, KartLook, Pose, Vec3};
 
 use crate::vehicle::{self, Refusal};
 use crate::{ansi, game, objects, state};
@@ -28,8 +28,6 @@ const FREE_DESCRIPTION: c_int = 528;
 
 /// The physics world of the player's kart.
 const WORLD: c_int = 1;
-/// In a vehicle: whether it has a slipstream.
-const SLIPSTREAM: usize = 0x22F90;
 
 // Functions of the game
 const LOAD_MODEL: usize = 0x64380;
@@ -589,7 +587,7 @@ fn finish(
 ) -> Result<(), Refusal> {
     let kart = kart_number(number);
     let vehicle = vehicle::find(kart)?;
-    vehicle.write(SLIPSTREAM, 1_i32);
+    vehicle.write(vehicle::SLIPSTREAM, 1_i32);
     // Before it is placed, or its engine doesn't run
     let mut aids = vec![AUTO_IDLE];
     if vehicle.has_gears() {
@@ -635,12 +633,32 @@ pub fn sounds() -> Vec<(i32, usize)> {
     })
 }
 
-pub fn drive(script: ScriptId, kart: i32, controls: KartControls) {
-    let is_own = SPAWNED.with_borrow(|karts| {
+/// The engine's handle for a kart that this script has spawned.
+fn own(script: ScriptId, kart: i32) -> Option<c_int> {
+    SPAWNED.with_borrow(|karts| {
         let mut own = karts.iter().filter(|kart| kart.script == script);
-        own.any(|own| kart_number(own.number) == kart)
-    });
-    let Some(vehicle) = handle(kart).filter(|_| is_own) else {
+        own.find(|own| kart_number(own.number) == kart)
+            .map(|own| own.vehicle)
+    })
+}
+
+pub fn set_control(
+    script: ScriptId,
+    kart: i32,
+    control: Control,
+    value: f32,
+) -> Result<(), Refusal> {
+    let vehicle = own(script, kart).ok_or("the kart is gone")?;
+    vehicle::set_control(vehicle, control, value)
+}
+
+pub fn set_aid(script: ScriptId, kart: i32, aid: Aid, is_on: bool) -> Result<(), Refusal> {
+    let vehicle = own(script, kart).ok_or("the kart is gone")?;
+    vehicle::set_aid(vehicle, aid, is_on)
+}
+
+pub fn drive(script: ScriptId, kart: i32, controls: KartControls) {
+    let Some(vehicle) = own(script, kart) else {
         return;
     };
     let KartControls {

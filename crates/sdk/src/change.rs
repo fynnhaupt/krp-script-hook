@@ -98,6 +98,32 @@ codes! {
         IGNITION = 107,
         /// Held: `1` keeps the kart where it is.
         FROZEN = 108,
+        /// Held: `0` lets the kart drive through all other karts, known as ghost mode.
+        ///
+        /// **It acts only in the player's own game.** In everybody else's game the kart is as solid
+        /// as before: if it drives through another player's kart, that one is pushed away there, and
+        /// the server records the hit. For nobody to be pushed, a script has to switch it on in the
+        /// games of both, for example when its server script [says so](Context::send_message). The
+        /// server and the games of everybody else still record a hit then.
+        KARTS = 109,
+        /// Held: extra weight in kg, 0 to 500. Most karts have a little of their own.
+        BALLAST = 110,
+        /// Held: how often the front sprocket turns for one turn of the rear axle, which is the
+        /// teeth of the rear sprocket for each of the front one, 1 to 50. More makes the kart
+        /// quicker and lowers its top speed.
+        FINAL_DRIVE = 111,
+        /// Held: the most torque that the clutch carries, in Nm, 0 to 1000. `0` lets the engine turn
+        /// freely. Only for karts with a clutch.
+        CLUTCH_TORQUE = 112,
+        /// Held: the stiffness of the chassis at both front wheels as a multiple of its own, 0.1 to
+        /// 5.
+        FRONT_STIFFNESS = 113,
+        /// Held: the friction of the wheel bearings, about 0.5, up to 100. More brakes the kart.
+        WHEEL_DRAG = 114,
+        /// Held: `1` gives karts behind this one a slipstream. The game leaves it off for the
+        /// player's kart, and [spawned karts](Context::spawn_kart) have it. Only the karts that are
+        /// simulated on this computer get it.
+        SLIPSTREAM = 115,
     }
 }
 
@@ -109,6 +135,10 @@ codes! {
     WorldValue {
         /// The acceleration of gravity in m/s², 9.81 on earth. Less than zero lifts the karts up.
         GRAVITY = 0,
+        /// The density of the air in kg/m³, about 1.2, from 0.5 to 2.5. Thin air brakes less, but
+        /// also takes power: far from the usual the engine gets the wrong mixture and may stop.
+        /// It wins over the density that comes with the [weather](Context::hold_weather).
+        AIR_DENSITY = 1,
     }
 }
 
@@ -272,6 +302,12 @@ impl Context {
     /// `-1` to stop; and [`TUCK`](Control::TUCK), [`PUSH`](Control::PUSH),
     /// [`AIR_CHOKE`](Control::AIR_CHOKE) and [`RADIATOR_ARM_COVER`](Control::RADIATOR_ARM_COVER)
     /// with `0` or `1`. To shift, see [`shift`](Self::shift).
+    ///
+    /// The gestures take `0` or `1` too: [`RAISE_ARM`](Control::RAISE_ARM),
+    /// [`COMPLAIN`](Control::COMPLAIN), [`WIN_GESTURE`](Control::WIN_GESTURE),
+    /// [`ANGRY_GESTURE`](Control::ANGRY_GESTURE), [`THUMBS_UP`](Control::THUMBS_UP) and
+    /// [`VISOR_WIPE`](Control::VISOR_WIPE). A raised arm stays up as long as it is held, and the
+    /// others begin again. A driver who is tucked in or has the hand somewhere else does none.
     pub fn hold_control(&mut self, control: Control, value: f32) -> Result<()> {
         // SAFETY: on the main thread, because a context exists only in callbacks.
         self.check(unsafe { (self.api.hold_control)(self.script, control, value) })
@@ -334,8 +370,8 @@ impl Context {
 
     /// Sets how fast a kart moves, in metres per second in the world. The wheels turn along.
     ///
-    /// To push a kart, add to the [`velocity`](crate::KartState::velocity) it has. Upwards it
-    /// jumps.
+    /// To hit a kart once, add to the [`velocity`](crate::KartState::velocity) it has: upwards it
+    /// jumps. To push it for a while, use [`hold_force`](Self::hold_force).
     pub fn set_velocity(&mut self, kart: i32, velocity: Vec3) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe { (self.api.set_velocity)(self.script, kart, velocity) })
@@ -346,6 +382,41 @@ impl Context {
     pub fn set_angular_velocity(&mut self, kart: i32, velocity: Vec3) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe { (self.api.set_angular_velocity)(self.script, kart, velocity) })
+    }
+
+    /// Pushes a kart with a force in newtons along the axes of the world, until the script
+    /// [releases](Self::release_force) it or stops. Call it again to change the force; forces of
+    /// several scripts add up.
+    ///
+    /// The force acts in every step of the simulation on the whole kart, driver included, so it
+    /// neither turns nor bends it. The kart speeds up by force / mass whatever the frame rate: a kart
+    /// with its driver has about 170 kg, so 1700 N push it as strongly as gravity. Each part may be
+    /// up to 20,000 N, and beyond 300 m/s nothing pushes any further.
+    ///
+    /// For a push at a point, add the [torque](Self::hold_torque) that it causes.
+    pub fn hold_force(&mut self, kart: i32, force: Vec3) -> Result<()> {
+        // SAFETY: as above.
+        self.check(unsafe { (self.api.hold_force)(self.script, kart, force) })
+    }
+
+    /// Stops pushing a kart.
+    pub fn release_force(&mut self, kart: i32) {
+        // SAFETY: as above.
+        unsafe { (self.api.release_force)(self.script, kart) }
+    }
+
+    /// Turns a kart with a torque in newton metres about its own axes (right, up, forward), as
+    /// [`hold_force`](Self::hold_force) pushes it. On the ground the tyres work against it. Each
+    /// part may be up to 5,000 Nm, and beyond 50 rad/s nothing turns it any further.
+    pub fn hold_torque(&mut self, kart: i32, torque: Vec3) -> Result<()> {
+        // SAFETY: as above.
+        self.check(unsafe { (self.api.hold_torque)(self.script, kart, torque) })
+    }
+
+    /// Stops turning a kart.
+    pub fn release_torque(&mut self, kart: i32) {
+        // SAFETY: as above.
+        unsafe { (self.api.release_torque)(self.script, kart) }
     }
 
     /// Asks for a value of a kart, if it has it.
