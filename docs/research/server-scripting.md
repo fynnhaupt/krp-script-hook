@@ -19,7 +19,7 @@ Everything here was done on the main thread, from the detour of the network tick
 | Take commands | game event 16 | [texts with `!` or `@` don't come](#what-a-player-can-send) |
 | Disqualify a driver | `0x131790(race number)` | [only in a race](#disqualifying) |
 | Give a time penalty | `0x12fb40(0x572410, race number, offence, float seconds)` | only in a race; rounded up; the sixth [disqualifies](sessions.md#penalties) |
-| Drop a driver to last | `0x12fe60(0x572410, race number, offence)` | only in a race, and only [before the first lap](sessions.md#penalties) does it change the order; counts as one of the five penalties |
+| Drop a driver to last | `0x12fe60(0x572410, race number, offence)` | only in a race, and only [before the first lap](sessions.md#penalties) does it change the order (read); counts as one of the five penalties |
 | Ban a player | engine call 808 with `1`, and refuse his GUID in game event 8 | [the game's own ban](network.md#bans) misses who comes back from another port |
 | See who is away | engine call 801 | the player's game reports it after 300 s without input |
 | Read the server's name and places | engine calls 812 and 821 | |
@@ -95,7 +95,7 @@ Game events come through `0x3beb0`; session messages are the engine calls 790 (t
 | Session state | 790 9/6: session, group, state | **not for the green**, `32` to `16` in a race: compare the state yourself |
 | Disqualified, retired, DNS, penalty | 790 9/7, see [below](#state-or-penalty) | the getters have it already |
 | On or off the track | none; compare `+0x3114` | not for spectators. In a race a driver goes off as he is disqualified |
-| A spectator becomes a driver | event 13, client id | his button `ID_JOIN` (engine call 852) is there only while no race session (`4` to `7`) runs. He keeps his client id and gets a race number |
+| A spectator becomes a driver | event 13, client id | his button `ID_JOIN` (engine call 852) is there only while no race session (`4` to `7`) runs (read). He keeps his client id and gets a race number |
 
 **One comparison after each event 7 (every 30 ms) saw every change** of session, state, entries, client states and "on track" in all runs. It needs no message at all, but gives no split times. The messages with laps, penalties and removals can all be sent from inside event 7, or from a function that the script called itself: queue them, and run scripts in the network tick.
 
@@ -278,10 +278,11 @@ Not covered: karts other than the guest's in the pit view, stalls that a mod pla
 
 ### Race control (2026-12-23, `release14`)
 
-Four starts of a dedicated server with `--private`, the hook, a script with test commands and the example `server_marshal`; one guest with the probe and two [simulated drivers](#simulated-drivers), all on one PC.
+Six starts of a dedicated server with `--private`, the hook, a script with test commands and the example `server_marshal`; one guest with the probe and two [simulated drivers](#simulated-drivers), all on one PC.
 
 - **Drop to last**, before the start of a final: whoever was dropped last stood last, with each of the three. The message has type `1` and time `0`.
 - **Time penalties**: 20 s from four penalties and one drop, refused by the hook as the driver had five; the driver was still in the race. Two laps of 40 and 41 s: with 20 s for the slower one he was second, and with 40 s for the faster one the order turned.
+- **While driving and after the end**: the guest got a penalty on the track before the start. When the final had been ended by the start of a practice and was `COMPLETED`, a penalty of 10 s still turned the order of the two with a lap.
 - The guest's game got `RaceCommunication` as he and the others were penalized.
 - **On and off the track**: one event each for driving out, for the way back, for the start of a final while he drove, and for leaving from the track, there before the event that he left.
 - **From spectator to driver**: he joined during the final, and became a driver in the next practice, with number 2 instead of 0. Driving out then gave one event.
@@ -290,7 +291,7 @@ Four starts of a dedicated server with `--private`, the hook, a script with test
 - **Name, places, password** as in `server.ini`, also with ä in the name and with a password.
 - **Ending the server** from a script: every script was unloaded, then the server closed and the launcher ended.
 
-Not covered: penalties while a second real driver is on the track, and after the finish.
+Not covered: a second real driver, penalties after a race that was driven to its end, and the race sessions `4` to `6`.
 
 ## Unknowns
 
