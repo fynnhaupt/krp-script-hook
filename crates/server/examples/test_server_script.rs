@@ -13,10 +13,11 @@ use std::fs;
 
 use krp_script_hook_sdk::server::{
     Applicant, Argument, Command, CommandCall, Context, Event, EventPlan, EventWeather, Player,
-    PlayerId, Refusal, Rules, Script, StartKind,
+    PlayerId, Refusal, Rules, ScreenText, Script, StartKind, Tone,
 };
 use krp_script_hook_sdk::{
-    Conditions, Error, Offence, Result, SessionKind, Vec3, Weather, server_script,
+    Conditions, Error, HudPart, KartValue, Offence, Result, SessionKind, Vec3, Weather,
+    server_script,
 };
 
 use stream::{Check, Stream};
@@ -177,6 +178,42 @@ fn described(description: &str) -> Command {
     })
 }
 
+/// Acts on the game of a player, or of `all`.
+fn act_on(context: &mut Context, command: &str, rest: &str) -> Option<Result<()>> {
+    let (to, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+    let to = to.parse().ok().map(PlayerId);
+    let numbers: Vec<f32> = rest.split(' ').flat_map(str::parse).collect();
+    let given = |index: usize| numbers.get(index).copied().unwrap_or(f32::NAN);
+    Some(match command {
+        // The name, a time or `-`, and the text
+        "show" => {
+            let mut words = rest.splitn(3, ' ');
+            let [name, seconds, text] = [0; 3].map(|_| words.next().unwrap_or_default());
+            let text = ScreenText {
+                seconds: seconds.parse().ok(),
+                ..ScreenText::new(text)
+            };
+            context.show_text(to, name, &text)
+        }
+        "hide" => {
+            context.hide_text(to, rest);
+            Ok(())
+        }
+        "tone" => context.play_tone(to, &Tone::new(given(0), given(1))),
+        "hold" => context.hold_kart_value(to, KartValue(given(0) as i32), given(1)),
+        "let" => {
+            context.release_kart_value(to, KartValue(given(0) as i32));
+            Ok(())
+        }
+        "hud" => context.hide_hud(to, HudPart(given(0) as i32)),
+        "unhud" => {
+            context.release_hud(to, HudPart(given(0) as i32));
+            Ok(())
+        }
+        _ => return None,
+    })
+}
+
 /// Does what steers the server.
 fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
     let (command, rest) = command.split_once(' ').unwrap_or((command, ""));
@@ -249,7 +286,7 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             let parts = rest.split_whitespace();
             context.restart_event(&parts.fold(EventPlan::new(), planned))
         }
-        _ => return None,
+        _ => return act_on(context, command, rest),
     })
 }
 
@@ -291,6 +328,11 @@ impl Script for TestScript {
             if let Some(player) = command.strip_prefix("runs ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {}", context.runs_counterpart(player)));
+                continue;
+            }
+            if let Some(player) = command.strip_prefix("reach ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {}", context.can_act_on(player)));
                 continue;
             }
             if let Some(player) = command.strip_prefix("away ") {

@@ -1,5 +1,6 @@
 //! The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts.
 
+mod acts;
 mod camera;
 mod chat;
 mod contacts;
@@ -156,6 +157,7 @@ fn frame() {
     objects::frame();
     lamps::frame();
     host::frame(elapsed);
+    acts::frame();
     camera::frame(elapsed);
     view::frame();
     looks::frame();

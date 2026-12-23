@@ -87,6 +87,10 @@ name = "server_showers"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "server_ghost_start"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "server_sprint_cup"
 crate-type = ["cdylib"]
 

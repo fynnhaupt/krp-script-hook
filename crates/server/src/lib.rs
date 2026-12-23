@@ -11,6 +11,7 @@
 //!
 //! How this was found: `docs/research/dedicated-server.md`.
 
+mod acts;
 mod bans;
 pub mod button;
 mod chat;

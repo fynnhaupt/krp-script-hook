@@ -75,7 +75,7 @@ A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered 
 _Avoid_: shortcut, key binding
 
 **Hold**:
-What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up.
+What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up. A server holds things in a player's game too, but gives way there to the player's own scripts and has it again after their release.
 _Avoid_: lock, override, claim
 
 **World object**:

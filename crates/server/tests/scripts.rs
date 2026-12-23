@@ -220,6 +220,7 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         Event::BecameDriver(player()),
         Event::SetupChanged { number: 7 },
         Event::OperatorLine("!hello".into()),
+        Event::HookReady(player()),
     ];
     for event in events {
         host::event_later(event);
@@ -479,6 +480,11 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("weather 3", "there is no Conditions(3)"),
         ("weather 2 1 51", "51 is not from 0 to 50"),
         ("restart name=Cup race=5 rules=no_aids", "no server"),
+        ("show 11 title - Hello", "no player with the number 11"),
+        ("tone 11 440 0.5", "no player with the number 11"),
+        ("tone all 440 0.5", "no player has a krp-script-hook"),
+        ("hold 11 102 0.5", "no player with the number 11"),
+        ("hud 11 1", "no player with the number 11"),
     ] {
         server.command("lost", command);
         let answer = logged("lost").pop().unwrap();
@@ -507,6 +513,49 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     );
     server.command("lost", "hook 11");
     assert_eq!(logged("lost").pop().unwrap(), "hook 11: None");
+}
+
+#[test]
+fn a_script_can_hold_things_for_all_before_anybody_is_there() {
+    let server = Server::new("acts");
+    server.install("host", "test_server_script");
+    server.install("guest", "test_server_script");
+    host::start_all();
+    let answer = |script: &str, command: &str| {
+        server.command(script, command);
+        logged(script).pop().unwrap()
+    };
+    let is = |script: &str, command: &str, text: &str| {
+        let answer = answer(script, command);
+        assert!(answer.contains(text), "{answer}");
+    };
+    for (command, text) in [
+        ("show all title - Hello", "Ok(())"),
+        ("show all title 5 Hello again", "Ok(())"),
+        ("show all title -5 Hello", "-5 is not from 0"),
+        ("show all title - ", "the text is empty"),
+        ("show all title - one\ttwo", "control characters"),
+        ("tone all 9 0.5", "9 is not from 50 to 5000"),
+        ("tone all 440 60", "60 is not from 0.02 to 5"),
+        ("hold all 102 0.5", "Ok(())"),
+        ("hold all 102 21", "21 is not from 0 to 20"),
+        ("hold all 109 0.5", "0.5 is not a whole number"),
+        ("hold all 0 1", "FUEL can't be held"),
+        ("hold all 99 1", "there is no KartValue(99)"),
+        ("hud all 1", "Ok(())"),
+        ("hud all 9", "there is no HudPart(9)"),
+        ("reach 11", "false"),
+    ] {
+        is("host", command, text);
+    }
+    is("guest", "hold all 102 1", "Taken { by: \"host\" }");
+    is("guest", "hud all 1", "Taken { by: \"host\" }");
+    is("guest", "show all title - Hello", "Ok(())");
+    is("host", "let all 102", "Ok(())");
+    is("guest", "hold all 102 1", "Ok(())");
+    // What a script held goes with it
+    server.command("host", "panic");
+    is("guest", "hud all 1", "Ok(())");
 }
 
 #[test]

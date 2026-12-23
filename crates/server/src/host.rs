@@ -6,16 +6,19 @@ use krp_script_hook_host::scripts::{
     self, Kind, api_folder, api_last_error, api_log, api_name, ask, attempt, give, give_list,
 };
 use krp_script_hook_sdk::abi::ENTRY as PLAYER_ENTRY;
-use krp_script_hook_sdk::server::abi::{self, Api, Bytes, Command, Plan, ScriptId, Status, Str};
+use krp_script_hook_sdk::server::abi::{
+    self, Api, Bytes, Command, Plan, ScreenText, ScriptId, Status, Str, Target,
+};
 use krp_script_hook_sdk::server::{
     Driver, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player, PlayerId,
-    ServerInfo, Track,
+    ServerInfo, Tone, Track,
 };
 use krp_script_hook_sdk::{
-    Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
-    TrackInfo, TrackPosition, Vec3, Weather,
+    Checkpoint, Ground, HudPart, KartState, KartValue, Lap, Offence, Pose, Segment, Session,
+    SessionKind, Standing, TrackInfo, TrackPosition, Vec3, Weather,
 };
 
+use crate::acts::{self, Name};
 use crate::{
     chat, commands, event, grid, messages, mutes, penalties, players, server, sessions, setups,
     state, track, weather,
@@ -82,6 +85,14 @@ static API: Api = Api {
     unmute: api_unmute,
     is_muted: api_is_muted,
     set_grid: api_set_grid,
+    can_act_on: api_can_act_on,
+    show_text: api_show_text,
+    hide_text: api_hide_text,
+    play_tone: api_play_tone,
+    hold_kart_value: api_hold_kart_value,
+    release_kart_value: api_release_kart_value,
+    hide_hud: api_hide_hud,
+    release_hud: api_release_hud,
 };
 
 static KIND: Kind = Kind {
@@ -101,6 +112,7 @@ fn forget(id: ScriptId) {
     weather::release(id);
     commands::forget(id);
     mutes::forget(id);
+    acts::forget(id);
 }
 
 /// Sets where the scripts are.
@@ -429,4 +441,63 @@ unsafe extern "C" fn api_unmute(id: ScriptId, player: PlayerId) -> Status {
 
 unsafe extern "C" fn api_is_muted(_id: ScriptId, player: PlayerId) -> bool {
     ask(false, || mutes::is_muted(player))
+}
+
+unsafe extern "C" fn api_can_act_on(_id: ScriptId, player: PlayerId) -> bool {
+    ask(false, || messages::check_acts(player).is_ok())
+}
+
+unsafe extern "C" fn api_show_text(
+    id: ScriptId,
+    to: Target,
+    name: Str,
+    text: *const ScreenText,
+) -> Status {
+    // SAFETY: the script passes a player or null, a valid name and a text.
+    attempt(id, || unsafe {
+        acts::show_text(id, to.as_ref().copied(), name.read(), &*text)
+    })
+}
+
+unsafe extern "C" fn api_hide_text(id: ScriptId, to: Target, name: Str) {
+    // SAFETY: as above.
+    ask((), || unsafe {
+        acts::release(id, to.as_ref().copied(), &Name::Text(name.read()));
+    });
+}
+
+unsafe extern "C" fn api_play_tone(id: ScriptId, to: Target, tone: *const Tone) -> Status {
+    // SAFETY: the script passes a player or null, and a tone.
+    attempt(id, || unsafe {
+        acts::play_tone(id, to.as_ref().copied(), &*tone)
+    })
+}
+
+unsafe extern "C" fn api_hold_kart_value(
+    id: ScriptId,
+    to: Target,
+    value: KartValue,
+    amount: f32,
+) -> Status {
+    // SAFETY: the script passes a player or null.
+    let to = unsafe { to.as_ref() }.copied();
+    attempt(id, || acts::hold_kart_value(id, to, value, amount))
+}
+
+unsafe extern "C" fn api_release_kart_value(id: ScriptId, to: Target, value: KartValue) {
+    // SAFETY: as above.
+    let to = unsafe { to.as_ref() }.copied();
+    ask((), || acts::release(id, to, &Name::KartValue(value)));
+}
+
+unsafe extern "C" fn api_hide_hud(id: ScriptId, to: Target, part: HudPart) -> Status {
+    // SAFETY: as above.
+    let to = unsafe { to.as_ref() }.copied();
+    attempt(id, || acts::hide_hud(id, to, part))
+}
+
+unsafe extern "C" fn api_release_hud(id: ScriptId, to: Target, part: HudPart) {
+    // SAFETY: as above.
+    let to = unsafe { to.as_ref() }.copied();
+    ask((), || acts::release(id, to, &Name::HudPart(part)));
 }

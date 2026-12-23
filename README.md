@@ -23,6 +23,8 @@ On a server, the server decides about your scripts. They are off from the moment
 
 If they stay off, the hook says why on the screen and in the log. After you leave, they start anew. Alone, as in a test session, and in the menus they always run. This is no protection against cheating: a changed hook can ignore the server.
 
+While you are on a server with `krp-server.exe`, its scripts can show texts on your screen, play tones, change values of your kart such as power and grip, and hide parts of the game's HUD. Nothing else: no files, no code, no steering, and nothing of your profile changes. The hook's log says what the server does, and all of it ends when you leave.
+
 What the hook and the scripts report is in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook\log.txt`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
 
 ## Run scripts on a dedicated server
@@ -108,6 +110,18 @@ A message has a name of up to 64 bytes and up to 256 KiB of data. Large ones are
 
 A weather that a server script changes shows at once for players who have the hook, also with `--no-player-scripts`. The others drive on the wet track at once too, but see the new sky from the next session on.
 
+A server script can also act on the game of a player who has the hook, without any script there and also with `--no-player-scripts`:
+
+```rust
+// For everybody, also who joins later. `Some(player.id)` instead of `None` is for one player
+context.show_text(None, "title", &ScreenText::new("Handicap race"))?;
+context.play_tone(None, &Tone::new(660.0, 0.2))?;
+context.hold_kart_value(None, KartValue::POWER, 0.8)?;
+context.hide_hud(None, HudPart::NAMES)?;
+```
+
+All of it ends when the script releases it or stops and when the player leaves, and the player's own settings are back then. A value that a player's own script holds stays with that one. Players without the hook can't be reached; `can_act_on` tells who can.
+
 For what holds until it changes, such as a score, a server script shares a value. Who joins later gets it too:
 
 ```rust
@@ -132,6 +146,7 @@ Examples:
 - [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties, mute and ban with commands in the chat, and keeps a list of the banned
 - [`server_track_limits`](crates/sdk/examples/server_track_limits.rs): warns drivers who leave the track with all four wheels
 - [`server_showers`](crates/sdk/examples/server_showers.rs): lets a shower pass over the track every quarter of an hour
+- [`server_ghost_start`](crates/sdk/examples/server_ghost_start.rs): lets everybody drive through the others for the first seconds of a race
 - [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts and the best lap on the players' screens and tell the server who has seen them
 
 ## Crates

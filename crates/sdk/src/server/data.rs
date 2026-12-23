@@ -469,11 +469,15 @@ pub enum Event {
     /// to one player, and takes what starts with `!` as a command of its own. With `!` it
     /// ignores what it doesn't know, so let a line that is only for scripts start with that.
     OperatorLine(Text<300>),
+    /// A server script can [act on this player's game](super#acting-on-a-players-game) from now on:
+    /// it has a krp-script-hook that knows how. Comes a moment after
+    /// [`PlayerJoined`](Self::PlayerJoined), or never.
+    HookReady(Player),
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 17;
+    pub(crate) const COUNT: u32 = 18;
 }
 
 #[cfg(test)]
