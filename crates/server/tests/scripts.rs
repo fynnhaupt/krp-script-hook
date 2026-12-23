@@ -213,6 +213,9 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         }),
         Event::CounterpartStarted(player()),
         Event::CounterpartStopped(player()),
+        Event::DroveOut(player()),
+        Event::WentToPit(player()),
+        Event::BecameDriver(player()),
     ];
     for event in events {
         host::event_later(event);
@@ -287,7 +290,10 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     server.install("lost", "test_server_script");
     host::start_all();
     server.command("lost", "read");
-    assert_eq!(logged("lost"), ["session None", "track None", "0 tracks"]);
+    assert_eq!(
+        logged("lost"),
+        ["server None", "session None", "track None", "0 tracks"]
+    );
     for (command, reason) in [
         ("say hello", "no server"),
         ("tell 11 hello", "no server"),
@@ -297,6 +303,11 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("send 11 show hello", "no player with the number 11"),
         ("kick 11", "no player with the number 11"),
         ("disqualify 7", "no server"),
+        ("ban 11", "no player with the number 11"),
+        ("penalty 7 5", "no server"),
+        ("penalty 7 0", "not from 1"),
+        ("last 7", "no server"),
+        ("close", "no server"),
         ("start FINAL", "no server"),
         ("start HEAT", "HEAT can't be started"),
         ("restart essay rain", "no server"),
@@ -317,6 +328,8 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     );
     server.command("lost", "runs 11");
     assert_eq!(logged("lost").pop().unwrap(), "runs 11: false");
+    server.command("lost", "away 11");
+    assert_eq!(logged("lost").pop().unwrap(), "away 11: false");
     server.command("lost", "hook 11");
     assert_eq!(logged("lost").pop().unwrap(), "hook 11: None");
 }

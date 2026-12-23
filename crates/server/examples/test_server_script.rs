@@ -11,7 +11,7 @@ use std::fs;
 use krp_script_hook_sdk::server::{
     Context, Event, EventPlan, EventWeather, Player, PlayerId, Script,
 };
-use krp_script_hook_sdk::{Conditions, Error, Result, SessionKind, server_script};
+use krp_script_hook_sdk::{Conditions, Error, Offence, Result, SessionKind, server_script};
 
 use stream::{Check, Stream};
 
@@ -45,6 +45,7 @@ fn misbehave(command: &str) {
 /// Asks the server for everything.
 fn read(context: &Context) {
     let log = context.log();
+    log.info(format!("server {:?}", context.server()));
     log.info(format!("session {:?}", context.session()));
     log.info(format!("track {:?}", context.track()));
     for player in context.players() {
@@ -101,6 +102,13 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             Ok(())
         }
         "kick" => context.kick(PlayerId(number(rest))),
+        "ban" => context.ban(PlayerId(number(rest))),
+        "close" => context.close_server(),
+        "penalty" => {
+            let (driver, seconds) = rest.split_once(' ').unwrap_or((rest, ""));
+            context.give_penalty(number(driver), Offence::CUTTING, number(seconds) as u32)
+        }
+        "last" => context.drop_to_last(number(rest), Offence::TOO_SLOW),
         "disqualify" => context.disqualify(number(rest)),
         "start" => {
             let kind = SessionKind::ALL
@@ -165,6 +173,11 @@ impl Script for TestScript {
             if let Some(player) = command.strip_prefix("runs ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {}", context.runs_counterpart(player)));
+                continue;
+            }
+            if let Some(player) = command.strip_prefix("away ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {}", context.is_away(player)));
                 continue;
             }
             if let Some(player) = command.strip_prefix("hook ") {

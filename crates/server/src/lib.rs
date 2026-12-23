@@ -11,13 +11,17 @@
 //!
 //! How this was found: `docs/research/dedicated-server.md`.
 
+mod bans;
+pub mod button;
 mod chat;
 mod event;
 mod events;
 pub mod host;
 pub mod messages;
 mod packets;
+mod penalties;
 mod players;
+mod server;
 mod sessions;
 pub mod start;
 mod state;
@@ -50,6 +54,9 @@ const GAME_EVENT_START: [u8; 17] = [
 const SERVER_START: c_int = 45;
 const SERVER_FRAME: c_int = 46;
 const SERVER_END: c_int = 48;
+/// A player wants in, as a client that the server knows since a moment. The first argument is the
+/// client; anything but 0 refuses him.
+const PLAYER_CONNECTS: c_int = 8;
 /// A player starts to load, for the first time or as the event has started again. From then on the
 /// server's messages reach him. The first argument is the client.
 const PLAYER_LOADS: c_int = 11;
@@ -249,7 +256,8 @@ fn hook_game_events() -> bool {
 }
 
 unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
-    let mut is_done = false;
+    // Set if the game must not handle it
+    let mut answer = None;
     match id {
         SERVER_START => protect("watching the engine calls", || {
             // SAFETY: the version is known, and the game module has just got the dispatcher.
@@ -259,11 +267,16 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
         SERVER_END => protect("the end of the scripts", || {
             host::stop_all();
         }),
-        DATA => protect("data of a client", || is_done = messages::receive(a)),
+        DATA => protect("data of a client", || {
+            answer = messages::receive(a).then_some(0);
+        }),
+        PLAYER_CONNECTS => protect("a new player", || {
+            answer = bans::refuses(a).then_some(bans::REFUSED);
+        }),
         _ => protect("an event", || events::before(id, a, b)),
     }
-    if is_done {
-        return 0;
+    if let Some(answer) = answer {
+        return answer;
     }
     // SAFETY: the detour stored the original before this could be called.
     let result = unsafe {

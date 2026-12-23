@@ -80,7 +80,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
 
-A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves and chats, follows sessions, laps, penalties, standings and karts, and can write to players, kick or disqualify them, start a session, and restart the event on another track or in other weather.
+A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings and karts. It can write to players, kick or ban them, give a driver a time penalty, drop one to the last place or disqualify him, start a session, restart the event on another track or in other weather, and end the server.
 
 A server script and a script of the same name in the players' games can send each other messages, for example to show a text of the server on the players' screens. Both have to lie in a folder with that name, one in the server's `scripts` folder and one in the game's:
 
@@ -114,6 +114,7 @@ Examples:
 - [`server_hello`](crates/sdk/examples/server_hello.rs): the smallest one
 - [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers `/best` with their best lap
 - [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final, once nobody drives or watches
+- [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties and ban from the chat, and keeps a list of the banned
 - [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts and the best lap on the players' screens and tell the server who has seen them
 
 ## Crates

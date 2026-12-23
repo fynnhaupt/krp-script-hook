@@ -8,11 +8,11 @@ use krp_script_hook_host::scripts::{
 use krp_script_hook_sdk::abi::{ENTRY as PLAYER_ENTRY, FAILED};
 use krp_script_hook_sdk::server::abi::{self, Api, Bytes, ScriptId, Status, Str};
 use krp_script_hook_sdk::server::{
-    Driver, EventWeather, HookVersion, Kart, Player, PlayerId, Track,
+    Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track,
 };
-use krp_script_hook_sdk::{Lap, Session, SessionKind, Standing, TrackInfo};
+use krp_script_hook_sdk::{Lap, Offence, Session, SessionKind, Standing, TrackInfo};
 
-use crate::{chat, event, messages, players, sessions, state};
+use crate::{chat, event, messages, penalties, players, server, sessions, state};
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
 
@@ -39,6 +39,12 @@ static API: Api = Api {
     send_message: api_send_message,
     send_message_to: api_send_message_to,
     runs_counterpart: api_runs_counterpart,
+    give_penalty: api_give_penalty,
+    drop_to_last: api_drop_to_last,
+    ban: api_ban,
+    is_away: api_is_away,
+    server: api_server,
+    close_server: api_close_server,
     set_state: api_set_state,
     clear_state: api_clear_state,
     set_player_state: api_set_player_state,
@@ -206,4 +212,34 @@ unsafe extern "C" fn api_restart_event(
     attempt(id, || unsafe {
         event::restart(track.as_ref(), weather.as_ref())
     })
+}
+
+unsafe extern "C" fn api_give_penalty(
+    id: ScriptId,
+    number: i32,
+    offence: Offence,
+    seconds: u32,
+) -> Status {
+    attempt(id, || penalties::give(number, offence, seconds))
+}
+
+unsafe extern "C" fn api_drop_to_last(id: ScriptId, number: i32, offence: Offence) -> Status {
+    attempt(id, || penalties::drop_to_last(number, offence))
+}
+
+unsafe extern "C" fn api_ban(id: ScriptId, player: PlayerId) -> Status {
+    attempt(id, || players::ban(player))
+}
+
+unsafe extern "C" fn api_is_away(_id: ScriptId, player: PlayerId) -> bool {
+    ask(false, || players::is_away(player))
+}
+
+unsafe extern "C" fn api_server(_id: ScriptId, out: *mut ServerInfo) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, server::info) }
+}
+
+unsafe extern "C" fn api_close_server(id: ScriptId) -> Status {
+    attempt(id, server::close)
 }
