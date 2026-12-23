@@ -439,7 +439,8 @@ pub enum Event {
     ///
     /// Text that starts with `!` never arrives, as the player's game takes it as a command for the
     /// server. Neither does a [command](super#commands) nor anything else that starts with `/` while
-    /// a script has commands, nor what a [muted](super::Context::mute) player writes.
+    /// a script has commands or once one has held a [poll](super#polls), nor what a
+    /// [muted](super::Context::mute) player writes.
     Chat(ChatMessage),
     /// A player runs the [counterpart](super#messages) of this script from now on, so messages
     /// reach it. Comes after [`PlayerJoined`](Self::PlayerJoined), and only to this script.
