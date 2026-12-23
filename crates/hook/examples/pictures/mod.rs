@@ -101,9 +101,9 @@ pub fn answer(
             context.release_track_object(number(0)? as i32);
             Ok(())
         }
-        "surface" => {
+        "friction" => {
             let object = world.objects.get_mut(number(0)? as usize)?;
-            object.set_surface(number(1)?, number(2)?)
+            object.set_friction(number(1)?)
         }
         // ghost x y z heading gesture progress look lean tuck
         "driver" => {

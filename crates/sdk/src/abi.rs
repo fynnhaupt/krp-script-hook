@@ -637,9 +637,8 @@ pub struct Api {
     pub hold_track_object: unsafe extern "C" fn(ScriptId, index: i32, pose: *const Pose) -> Status,
     /// Puts an object of the track back.
     pub release_track_object: unsafe extern "C" fn(ScriptId, index: i32),
-    /// Sets how a solid box feels.
-    pub set_surface:
-        unsafe extern "C" fn(ScriptId, object: u32, friction: f32, bounce: f32) -> Status,
+    /// Sets how strongly a solid box holds karts back that slide along it.
+    pub set_friction: unsafe extern "C" fn(ScriptId, object: u32, friction: f32) -> Status,
 }
 
 impl std::fmt::Debug for Api {

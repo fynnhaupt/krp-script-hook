@@ -317,9 +317,11 @@ A placed object, 64 bytes, from `[world + 0x32D0]`:
 | `0x0` | `int` | type |
 | `0x4` | 3 `float` | position; y is the bottom of the box |
 | `0x10` | 3 `float` | rotation in degrees |
-| `0x20` | pointer | space with one geom per box; `0` for soft objects and those without boxes |
+| `0x20` | pointer | space with one geom per box. **Only set for hard objects with boxes.** The others keep what the memory held before, such as pieces of text (observed for cones), so look at the type first |
 | `0x28` | struct | the geoms' user data: `0x80`, the world, the object's index |
 
+- The engine lists the soft objects in the order of the layout: the `n`th placed object that has boxes and is soft is the `n`th after the soft blocks of the track itself (observed with six cones).
+- To take a hard object away, switch its geoms off with `0x30f6c0` and on again with `0x30f6b0`; hide its model with engine call 93 (observed).
 - To move a hard object: move each geom of its space with `0x30f530`. The geom's y is the position's y plus half the box height. The fields at `0x4` and `0x10` are only a record.
 - **Soft objects** have no geom. A kart that overlaps one gets a drag force on each axis of `0.5 * k * area * v²`, with `k` 900, 600 or 300 for soft `1`, `2`, `3` (`0x1d54b0`, `0x1d52f0`). The ratio between `1` and `3` was observed, see [track-files.md](track-files.md#runtime-check). They are in a list of their own, see below.
 - **Drawing is separate.** `0x15a10` loads one model per placed object, in the order of the layout. Their handles are an `int` array at `[0x8F28D0]`, the count is at `0x8F28C8`. Engine call 90 `0x2919c0` `(model, matrix)` sets a model's 4×4 matrix of `float`: rows of four with x, y, z of the position as the last value of the first three rows. Engine call 81 `(out int model, file, 0, 0)` loads a model.
@@ -345,7 +347,7 @@ An entry of engine call 370 is six `float`: x, y, z, rotation in degrees, size x
 
 ## Contacts
 
-Each step, `0x1e8530` lets ODE find the pairs that touch (`0x1e8310`) and decides on each contact in `0x1e79d0`. That function is the place to hook for a collision callback: it gets the world, the two geoms, the contact (its hit data at `+0x40`, laid out as in [Ray casts](#ray-casts)) and room for four `float`: friction, bounce, ERP, CFM. It returns `-1` to drop the contact, `0` to use those four, or something else for the default values.
+Each step, `0x1e8530` lets ODE find the pairs that touch (`0x1e8310`) and decides on each contact in `0x1e79d0`. That function is the place to hook for a collision callback: it gets the world, the two geoms, the contact (its hit data at `+0x40`, laid out as in [Ray casts](#ray-casts)) and room for four `float`: friction, bounce, ERP, CFM. It returns `-1` to drop the contact, `0` to use those four, or something else for the default values. The default is a friction of 300, no bounce, an ERP of 0.005 and a CFM of 0.00005; it applies if the space of one side has no user data, as with a space of a script's own (read). What friction does to a kart is in the [runtime check](#runtime-check-moved-objects-and-friction-2026-12-23-release14).
 
 ### Collision bits
 
@@ -550,6 +552,29 @@ Method: test sessions on `krptest` and `essay`, window minimized, karts `c_kf1` 
 | Two simulated karts | only in the hit records, −5.00 m/s; closed one second after the last touch |
 
 Not covered: two real players, contacts in the rain, more than 20 contacts at once.
+
+## Runtime check: moved objects and friction (2026-12-23, `release14`)
+
+On `essay` in a test session, window shown, with a script that used the hook's functions. The kart was put on the grass at (30, 125) and sent off at 8 m/s in the direction of x, again for each row.
+
+| In its way at x = 38 | Fastest and slowest speed, place after 2.6 s |
+| -------------------- | -------------------------------------------- |
+| Nothing | 7.9 to 7.1 m/s, x = 49.4 |
+| A hay bale of the track, moved there | stopped at x = 36.2, back at 0.7 m/s |
+| The same bale, hidden there | 7.9 to 7.1 m/s, x = 49.2 |
+| A cone, moved there | from 7.6 to 6.2 m/s within 1.3 m, x = 46.7 |
+| The same cone, hidden there | 7.9 to 7.1 m/s, x = 49.2 |
+| Nothing, after both were put back | 7.9 to 7.1 m/s, x = 49.4; the list of all objects was the same as before |
+
+Own boxes in a row as a wall, hit at an angle of 18° with 10 m/s, position after 1.6 s:
+
+| Friction | Result |
+| -------- | ------ |
+| `0` (three runs) | slid along the wall: 13 m on, heading along it, 6.0 to 7.8 m/s |
+| `300`, the default (two runs) | turned towards the wall and stopped after 6 m |
+| `1500` (two runs) | thrown round to the other side of the wall's direction after 5 m |
+
+Bounce from `0` to `1` on a box hit head on at 6 m/s: back at 0.63 to 0.77 m/s, no clear difference, as [seen before](hook-points.md#inline-hooks).
 
 ## Unknowns
 

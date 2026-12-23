@@ -140,13 +140,7 @@ pub fn frame(elapsed: f32) {
 /// engine draws them.
 pub fn follow() {
     let from = HELD.with_borrow(|held| held.as_ref().map(|held| held.from));
-    let Some(
-        from @ (Viewpoint::OnKart { .. }
-        | Viewpoint::Behind { .. }
-        | Viewpoint::Cockpit { .. }
-        | Viewpoint::Game { .. }),
-    ) = from
-    else {
+    let Some(from) = from.filter(|from| !matches!(from, Viewpoint::World(_))) else {
         return;
     };
     let Some(camera) = viewpoint::find(&from) else {

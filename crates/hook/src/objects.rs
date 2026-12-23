@@ -337,7 +337,8 @@ fn make_solid(size: Vec3) -> Result<usize, Refusal> {
 struct Surface {
     /// The strongest force along the surface, in newtons
     friction: f32,
-    /// How much of the speed comes back
+    /// How much of the speed comes back. Up to 3 it changes nothing clear, and 5 throws a kart back,
+    /// so scripts can't set it.
     bounce: f32,
     /// How much of an overlap each step takes away
     correction: f32,
@@ -347,10 +348,10 @@ struct Surface {
 
 impl Surface {
     /// With what the engine itself takes for a box
-    fn new(friction: f32, bounce: f32) -> Self {
+    fn new(friction: f32) -> Self {
         Self {
             friction,
-            bounce,
+            bounce: 0.0,
             correction: 0.005,
             softness: 0.00005,
         }
@@ -409,22 +410,16 @@ unsafe extern "C" fn touch(
     }
 }
 
-pub fn set_surface(
-    script: ScriptId,
-    number: u32,
-    friction: f32,
-    bounce: f32,
-) -> Result<(), Refusal> {
+pub fn set_friction(script: ScriptId, number: u32, friction: f32) -> Result<(), Refusal> {
     const MOST_FRICTION: f32 = 10_000.0;
     vehicle::check_range(friction, 0.0..=MOST_FRICTION)?;
-    vehicle::check_range(bounce, 0.0..=1.0)?;
     let geom = match own_object(script, number) {
         Some(Kind::Solid(geom)) if geom != 0 => geom,
-        Some(Kind::Model(_)) => return Err("only a solid box has a surface".into()),
+        Some(Kind::Model(_)) => return Err("only a solid box has friction".into()),
         _ => return Err("the solid box is gone".into()),
     };
     hook_touch()?;
-    SURFACES.with_borrow_mut(|surfaces| surfaces.insert(geom, Surface::new(friction, bounce)));
+    SURFACES.with_borrow_mut(|surfaces| surfaces.insert(geom, Surface::new(friction)));
     Ok(())
 }
 
@@ -911,8 +906,8 @@ mod tests {
         assert!(create(1, &ball, Path::new(""), &Pose::default()).is_err());
         assert!(cast_ray(Vec3::default(), Vec3::new(0.0, 0.0, 1.0), 10.0).is_empty());
         assert_eq!(size_of::<Contact>(), 64);
-        assert!(set_surface(1, 7, 300.0, 0.0).is_err());
-        assert!(set_surface(1, 7, -1.0, 0.0).is_err());
-        assert!(set_surface(1, 7, 300.0, f32::NAN).is_err());
+        assert!(set_friction(1, 7, 300.0).is_err());
+        assert!(set_friction(1, 7, -1.0).is_err());
+        assert!(set_friction(1, 7, f32::NAN).is_err());
     }
 }

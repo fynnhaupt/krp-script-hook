@@ -201,7 +201,7 @@ static API: Api = Api {
     track_objects: api_track_objects,
     hold_track_object: api_hold_track_object,
     release_track_object: api_release_track_object,
-    set_surface: api_set_surface,
+    set_friction: api_set_friction,
 };
 
 static KIND: Kind = Kind {
@@ -599,13 +599,8 @@ unsafe extern "C" fn api_release_track_object(id: ScriptId, index: i32) {
     ask((), || track_objects::release(id, index));
 }
 
-unsafe extern "C" fn api_set_surface(
-    id: ScriptId,
-    object: u32,
-    friction: f32,
-    bounce: f32,
-) -> Status {
-    attempt(id, || objects::set_surface(id, object, friction, bounce))
+unsafe extern "C" fn api_set_friction(id: ScriptId, object: u32, friction: f32) -> Status {
+    attempt(id, || objects::set_friction(id, object, friction))
 }
 
 unsafe extern "C" fn api_draw_in_world(

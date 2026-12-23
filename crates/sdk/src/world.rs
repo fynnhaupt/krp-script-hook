@@ -310,15 +310,15 @@ impl WorldObject {
         unsafe { (self.0.api.fade_object)(self.0.script, self.0.number, opacity) };
     }
 
-    /// Sets how a [solid box](Context::create_solid_box) feels to karts that run into it.
+    /// Sets how strongly a [solid box](Context::create_solid_box) holds back a kart that slides
+    /// along it, in newtons at each place where they touch, up to 10,000.
     ///
-    /// `friction` is how strongly it can hold a kart back that slides along it, in newtons at each
-    /// place where they touch: `0` is like ice, and a new box has 300. `bounce` is how much of its
-    /// speed a kart keeps when it is thrown back, from 0 to 1.
-    pub fn set_surface(&mut self, friction: f32, bounce: f32) -> Result<()> {
+    /// A new box has 300, which is enough to turn a kart around and stop it. At 0 it slides along as
+    /// on ice, so that suits a wall that leads karts.
+    pub fn set_friction(&mut self, friction: f32) -> Result<()> {
         let Handle { api, script, .. } = self.0;
         // SAFETY: on the main thread.
-        let status = unsafe { (api.set_surface)(script, self.0.number, friction, bounce) };
+        let status = unsafe { (api.set_friction)(script, self.0.number, friction) };
         check(script, api.last_error, status)
     }
 }

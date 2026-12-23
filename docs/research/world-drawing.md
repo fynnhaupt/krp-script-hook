@@ -18,7 +18,7 @@ There are three ways, all seen working in the game. The 2D calls are in [ui.md](
 | Text | 204–206, shown through walls | Yes, with an own font | Call 187 |
 | Pictures (sprites) | Strips with an own picture | Yes | Call 235 (upright), or 240 with four projected corners |
 | Textured triangles | Strips with one end 0 wide | Yes | Not tried |
-| Several viewports | Right in each, but a sprite or line [faces only one camera](#recipes) | Depth only in the last one drawn | Project for each |
+| Several viewports | Right in each, but a sprite or line [faces only one camera](#recipes) | Right in each if drawn [after each scene](#several-viewports); after call 66 only the last one has depth | Project for each |
 | Dirt or rain on the visor | Drawn under it | Over it | Over it |
 | HDR on | Works | No depth | Works, without the hidden test |
 | Replay, pit | Works | Works | Works |
@@ -158,6 +158,14 @@ In the forwarder: let 66 through, then draw. This worked on track, in the pit, i
 The depth buffer holds only the viewport that was drawn last. Every scene clears the depth of the whole target after its sky (`0x273db0`), not only its own part. With a second viewport in a corner, depth read 1.0 everywhere in the first, and lines and triangles there were no longer hidden by the kart and the boxes (observed). Strips were right in both.
 
 Viewports are drawn in the order of their handles, each over the ones before. So OpenGL for an earlier viewport must also not paint over a later one that lies on top.
+
+**Drawing with the right depth in each** (observed): hook `0x2b48a0` `(p viewport)`, which draws the lens effects. Call 66 (`0x2b4f40`) goes through the viewports in the order of their handles and does this for each: mirrors (`0x2b34b0`), the scene (`0x2b1ad0`), then `0x2b48a0` with a copy of the viewport that is laid out [the same](rendering.md#camera). Nothing else calls it (read). When it starts, the depth buffer still holds this one scene, so what is drawn then is hidden where it should be, in the main picture and in up to four more on top of it.
+
+- Its first 15 bytes are whole instructions that work anywhere: `48 8B C4 48 89 58 10 48 89 68 18 48 89 70 20`.
+- What `0x2b48a0` draws itself, dirt and rain on the visor, then comes over it.
+- With HDR on (`0x9770DC`), the depth is in another framebuffer: draw after call 66 then, without depth. In VR (`0x975E4C`) call 66 draws the main viewport only (read).
+
+**Cost** (observed at 1280 × 720 on `essay`, one kart, no frame limit): 1.65 ms for a frame, and about 0.9 ms more for each further viewport: 600, 380, 288, 228 and 192 frames per second with none to four.
 
 The game itself has one viewport on track, in the pit and in the replay (observed). Mirrors and video screens are pictures of their own and not in this list. A script makes a second viewport with 162, 178, 163, 164, 176 and 177, see [effects-and-weather.md](effects-and-weather.md#viewports-and-visor-layers-162179).
 

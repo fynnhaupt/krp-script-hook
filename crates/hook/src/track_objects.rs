@@ -29,7 +29,7 @@ const SOFT_SIZE: usize = 232;
 const NAME_SIZE: usize = 100;
 const BOX_COUNT: usize = 100;
 const SOFTNESS: usize = 132;
-/// In a placed object: the space with its boxes, or null.
+/// In a placed object: the space with its boxes. Only set for hard objects that have some.
 const SPACE: usize = 0x20;
 
 // In a soft object
@@ -130,14 +130,15 @@ fn objects() -> Vec<(Text<128>, Parts)> {
             let kind = usize::try_from(read::<c_int>(object)).ok()?;
             let kind = (kind < types).then(|| address(TYPES) + TYPE_SIZE * kind)?;
             let name: [u8; NAME_SIZE] = read(kind);
-            let parts = Parts {
-                model: read(models + 4 * index),
-                space: read(object + SPACE),
-                soft: 0,
-            };
             let kind = Kind {
                 has_boxes: read::<c_int>(kind + BOX_COUNT) > 0,
                 is_soft: read::<c_int>(kind + SOFTNESS) != 0,
+            };
+            let is_hard = kind.has_boxes && !kind.is_soft;
+            let parts = Parts {
+                model: read(models + 4 * index),
+                space: if is_hard { read(object + SPACE) } else { 0 },
+                soft: 0,
             };
             Some((Text::from(ansi::text(&name).as_str()), parts, kind))
         })

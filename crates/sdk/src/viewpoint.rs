@@ -82,7 +82,8 @@ pub struct Picture {
     /// Where it is seen from. As for every [`Camera`], a rectangle that is wider than 4:3 shows more
     /// at the sides.
     pub from: Viewpoint,
-    /// Left and right are swapped, as in a mirror.
+    /// Left and right are swapped, as in a mirror. Only text that scripts draw into the world stays
+    /// readable.
     pub is_mirrored: bool,
 }
 
@@ -134,10 +135,11 @@ impl Context {
 
     /// Shows a second picture of the world in a rectangle of the screen, such as a mirror or another
     /// driver's view, until it is dropped or the event closes. It lies over the game's main picture
-    /// and below its HUD and what scripts [draw](Self::draw).
+    /// and below its HUD and what scripts [draw](Self::draw). It stays in the pit, behind the menu:
+    /// drop it at [`Event::Left`](crate::Event::Left) if it shouldn't.
     ///
-    /// **Each one costs about as much as the main picture**, as the game draws the whole world once
-    /// more, however small it is. All scripts together have four. They don't work with a VR headset.
+    /// **Each one makes every frame take about half as long again**, as the game draws the whole
+    /// world once more. All scripts together have four. They don't work with a VR headset.
     pub fn create_inset(&mut self, picture: &Picture) -> Result<Inset> {
         let mut number = 0;
         // SAFETY: on the main thread, with a place for the answer; the picture lives until the call

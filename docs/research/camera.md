@@ -231,6 +231,8 @@ For a helmet camera, pose the set yourself, right before 393 (observed):
 
 The eye matrix at slot offset `0x98C8` doesn't work as the helmet matrix: its axes differ, and the picture is turned round and rolled (observed).
 
+**On another kart** (observed with a simulated driver): the set of the local kart also works for the cameras of others. Save its `0x574` bytes, pose it with 398 `(set, 1, position, surface, kart matrix, 0, 0, velocity, track distance)` from the other kart's [512 struct](vehicle.md#the-512-struct), ask 393, and put the bytes back. The names and results fit that kart, trackside cameras included. The eye matrix (`0x1324` in the struct) gives the cockpit camera without the head's movements: it lay within 1 cm of the game's own for the player's kart standing still.
+
 Own cameras (observed): write a `cameras.cfg`, load it with 394 from any path, pose the new set with 398 every frame, ask 393 for camera `T + 1`, and free the set with 395. Don't pose the game's own set differently in the middle of a frame unless you need to: the big screens read it too.
 
 ### Memory
