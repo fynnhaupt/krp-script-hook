@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
-use super::abi::{self, Api, Call, Descriptor, Frame, Message, ScriptId, Status};
+use super::abi::{self, Api, Call, Descriptor, Frame, Message, Question, ScriptId, Status};
 use super::{Context, Event, Script};
 use crate::abi::{FAILED, OK};
 use crate::runtime::{guard, log_panics};
@@ -80,6 +80,13 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
                 (message, message.name.read(), message.data.read())
             };
             script.message(&mut context, &message.player, &name, &data);
+        } else if kind == Call::Applicant as u32 {
+            // SAFETY: this kind comes with a question.
+            let question = unsafe { &*data.cast::<Question>() };
+            if let Some(refusal) = script.refuses(&context, &question.applicant) {
+                // SAFETY: the hook has a place for the answer.
+                unsafe { question.refusal.write(refusal) };
+            }
         }
         OK
     })

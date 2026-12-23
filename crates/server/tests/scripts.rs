@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use krp_script_hook_host::log;
-use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
+use krp_script_hook_sdk::server::{
+    Applicant, ChatMessage, Event, LeaveReason, Player, PlayerId, Refusal,
+};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
-use krp_server_hook::{host, messages};
+use krp_server_hook::{host, joining, messages};
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
 /// don't meet there either; the log is shared, so they use their own script names.
@@ -230,6 +232,61 @@ fn every_event_reaches_every_script_in_the_next_frame() {
     assert_eq!(logged("listener").len(), events.len());
 }
 
+fn applicant() -> Applicant {
+    Applicant {
+        id: PlayerId(11),
+        name: "Zoë".into(),
+        guid: "AB12".into(),
+        address: "192.0.2.7".into(),
+        is_spectator: false,
+    }
+}
+
+#[test]
+fn the_first_script_that_refuses_decides() {
+    let server = Server::new("applicants");
+    for name in ["doorman", "porter", "waiter"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    assert_eq!(joining::ask(applicant()), None);
+    for (word, code, refusal) in [
+        ("Zoë", 11, Refusal::NOT_LISTED),
+        ("AB12", 3, Refusal::BANNED),
+        ("192.0.2.7", 12, Refusal::BLACKLISTED),
+        // Not one of the game's reasons, but not a yes either
+        ("Zoë", 99, Refusal::NOT_LISTED),
+    ] {
+        server.write("porter", "refuse.txt", &format!("{code} {word}"));
+        assert_eq!(joining::ask(applicant()), Some(refusal));
+    }
+    server.write("porter", "refuse.txt", "11 Zoe\n3 AB1");
+    assert_eq!(joining::ask(applicant()), None);
+    let question = format!("{:?}", applicant());
+    assert_eq!(logged("doorman"), vec![question.clone(); 6]);
+    // Those after the one who refuses aren't asked
+    assert_eq!(logged("waiter"), vec![question; 2]);
+    assert!(hook_logged("porter refused \"Zoë\": BANNED"));
+}
+
+#[test]
+fn a_script_that_crashes_refuses_nobody() {
+    let server = Server::new("applicant-crash");
+    for name in ["fainting", "gruff"] {
+        server.install(name, "test_server_script");
+    }
+    server.write("fainting", "refuse.txt", "fault");
+    server.write("gruff", "refuse.txt", "7 Zoë");
+    host::start_all();
+    assert_eq!(joining::ask(applicant()), Some(Refusal::RACE_STARTED));
+    assert!(hook_logged(
+        "fainting is switched off after access violation"
+    ));
+    assert_eq!(host::running(), ["gruff"]);
+    host::stop_all();
+    assert_eq!(joining::ask(applicant()), None);
+}
+
 #[test]
 fn a_crash_in_an_event_switches_off_only_that_script() {
     let server = Server::new("event-crash");
@@ -328,6 +385,7 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("disqualify 7", "no server"),
         ("ban 11", "no player with the number 11"),
         ("penalty 7 5", "no server"),
+        ("grid 7 1", "no server"),
         ("penalty 7 0", "not from 1"),
         ("last 7", "no server"),
         ("close", "no server"),

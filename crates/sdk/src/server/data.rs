@@ -42,6 +42,41 @@ pub struct Player {
     pub may_watch: bool,
 }
 
+/// Somebody who wants to join the server; see [`Script::refuses`](super::Script::refuses).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Applicant {
+    /// Is the [`Player::id`] later, if nobody refuses.
+    pub id: PlayerId,
+    /// The name. A player can choose any.
+    pub name: Text<96>,
+    /// As in [`Player::guid`].
+    pub guid: Text<32>,
+    /// The network address without the port, such as `192.0.2.7` or `2001:db8::7`. Empty if the
+    /// server can't tell. Players of one household share one, and most get another one from time to
+    /// time.
+    pub address: Text<48>,
+    /// Wants only to watch.
+    pub is_spectator: bool,
+}
+
+codes! {
+    /// Why somebody may not join: one of the game's own reasons, which his game shows him. It has
+    /// no place for another text.
+    Refusal {
+        /// The licence is banned from the server.
+        BANNED = 3,
+        /// The race has started already.
+        RACE_STARTED = 7,
+        /// He isn't on the server's list of those who may join.
+        NOT_LISTED = 11,
+        /// He is on the server's list of those who may not.
+        BLACKLISTED = 12,
+        /// All places are booked.
+        SLOTS_BOOKED = 13,
+    }
+}
+
 /// The server itself; see [`Context::server`](super::Context::server).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -6,7 +6,10 @@
 
 use std::ffi::{c_char, c_void};
 
-use super::data::{Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track};
+use super::data::{
+    Applicant, Driver, EventWeather, HookVersion, Kart, Player, PlayerId, Refusal, ServerInfo,
+    Track,
+};
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
     Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
@@ -16,7 +19,10 @@ use crate::{
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 9 };
+pub const VERSION: Version = Version {
+    major: 0,
+    minor: 10,
+};
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -35,8 +41,8 @@ pub struct Descriptor {
     pub load:
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
-    /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event), and
-    /// [`Call::Message`] with a [`Message`].
+    /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event),
+    /// [`Call::Message`] with a [`Message`], and [`Call::Applicant`] with a [`Question`].
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
@@ -50,6 +56,16 @@ pub struct Message {
     pub name: Str,
     /// What was sent with it.
     pub data: Bytes,
+}
+
+/// The data of [`Call::Applicant`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Question {
+    /// Who wants to join.
+    pub applicant: Applicant,
+    /// Where the script writes a refusal. It stays as it is if the script lets him in.
+    pub refusal: *mut Refusal,
 }
 
 /// An [`EventPlan`](super::EventPlan): what is null stays.
@@ -195,6 +211,8 @@ pub struct Api {
     pub hold_weather: unsafe extern "C" fn(ScriptId, *const Weather) -> Status,
     /// See [`Context::release_weather`](super::Context::release_weather).
     pub release_weather: unsafe extern "C" fn(ScriptId),
+    /// See [`Context::set_grid`](super::Context::set_grid). Takes a list of race numbers.
+    pub set_grid: unsafe extern "C" fn(ScriptId, first: *const i32, count: usize) -> Status,
 }
 
 impl std::fmt::Debug for Api {

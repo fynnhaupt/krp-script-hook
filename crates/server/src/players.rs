@@ -184,6 +184,19 @@ fn find(id: PlayerId) -> Option<Player> {
     connected().find(|player| player.id == id)
 }
 
+/// Somebody who is on the track, if anybody is.
+pub fn on_track() -> Option<Player> {
+    entries()
+        .map(|entry| entry.player())
+        .find(|player| player.on_track)
+}
+
+/// The network address of a client as the game keeps it. Empty until he has been let in.
+pub fn address(id: PlayerId) -> Option<[u8; 40]> {
+    let client = clients().find(|client| client.id() == id && client.state() != 0)?;
+    client.0[0x8..0x30].try_into().ok()
+}
+
 /// Whom the scripts know, as they are now.
 pub fn all() -> Vec<Player> {
     JOINED.with_borrow(|joined| {

@@ -331,6 +331,16 @@ pub fn call_all<T>(kind: Call, data: &T) {
     }
 }
 
+/// Asks one script after the other until one has an answer. None has one while a script is being
+/// called: it can't be called twice at a time.
+pub fn find_answer<R>(ask: impl FnMut(ScriptId) -> Option<R>) -> Option<R> {
+    if is_calling() {
+        return None;
+    }
+    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    ids.into_iter().find_map(ask)
+}
+
 /// Calls every script once.
 pub fn frame(elapsed: f32) {
     for tell in with(|host| std::mem::take(&mut host.events)) {

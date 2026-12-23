@@ -17,7 +17,8 @@ use krp_script_hook_sdk::{
 };
 
 use crate::{
-    chat, event, messages, penalties, players, server, sessions, setups, state, track, weather,
+    chat, event, grid, messages, penalties, players, server, sessions, setups, state, track,
+    weather,
 };
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
@@ -75,6 +76,7 @@ static API: Api = Api {
     reset_track_surface: api_reset_track_surface,
     hold_weather: api_hold_weather,
     release_weather: api_release_weather,
+    set_grid: api_set_grid,
 };
 
 static KIND: Kind = Kind {
@@ -272,6 +274,12 @@ unsafe extern "C" fn api_laps_of(
 unsafe extern "C" fn api_starting_grid(_id: ScriptId, out: *mut i32, room: usize) -> usize {
     // SAFETY: the script passes a list with this much room.
     unsafe { give_list(out, room, sessions::starting_grid) }
+}
+
+unsafe extern "C" fn api_set_grid(id: ScriptId, first: *const i32, count: usize) -> Status {
+    // SAFETY: the script passes this many numbers, which live until the call returns.
+    let first = unsafe { std::slice::from_raw_parts(first, count) };
+    attempt(id, || grid::set(first))
 }
 
 unsafe extern "C" fn api_penalties(

@@ -18,7 +18,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use krp_script_hook_sdk::server::{ChatMessage, Context, Event, Player, Script};
+use krp_script_hook_sdk::server::{Applicant, ChatMessage, Context, Event, Refusal, Script};
 use krp_script_hook_sdk::{Error, Offence, Result, server_script};
 
 struct Marshal {
@@ -34,10 +34,6 @@ fn lines(file: &PathBuf) -> Vec<String> {
 }
 
 impl Marshal {
-    fn is_banned(&self, player: &Player) -> bool {
-        self.banned.iter().any(|guid| player.guid == guid.as_str())
-    }
-
     fn ban(&mut self, context: &mut Context, number: i32) -> Result<()> {
         let Some(player) = context.player_with_number(number) else {
             return Err(Error::new("no driver has this race number"));
@@ -98,22 +94,22 @@ impl Script for Marshal {
         })
     }
 
+    fn refuses(&mut self, _context: &Context, applicant: &Applicant) -> Option<Refusal> {
+        let is_banned = self
+            .banned
+            .iter()
+            .any(|guid| applicant.guid == guid.as_str());
+        is_banned.then_some(Refusal::BANNED)
+    }
+
     fn event(&mut self, context: &mut Context, event: &Event) {
-        match event {
-            Event::PlayerJoined(player) if self.is_banned(player) => {
-                if let Err(error) = context.ban(player.id) {
-                    context.log().warning(error.to_string());
-                }
-            }
-            Event::Chat(chat)
-                if self
-                    .marshals
-                    .iter()
-                    .any(|guid| chat.player.guid == guid.as_str()) =>
-            {
-                self.obey(context, chat);
-            }
-            _ => {}
+        if let Event::Chat(chat) = event
+            && self
+                .marshals
+                .iter()
+                .any(|guid| chat.player.guid == guid.as_str())
+        {
+            self.obey(context, chat);
         }
     }
 }

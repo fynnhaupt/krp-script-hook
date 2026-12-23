@@ -321,11 +321,29 @@ impl Current {
         (DriverState(state), reason)
     }
 
+    /// Reads from the session's record.
+    ///
+    /// # Safety
+    /// The record must have a `T` at this offset.
+    pub unsafe fn read_record<T: Copy>(self, offset: usize) -> T {
+        // SAFETY: guaranteed by the caller; the session exists.
+        unsafe { game::read(self.record + offset) }
+    }
+
+    /// Writes to the session's record.
+    ///
+    /// # Safety
+    /// As for [`read_record`](Self::read_record), and the game must cope with the value.
+    pub unsafe fn write_record<T: Copy>(self, offset: usize, value: T) {
+        // SAFETY: guaranteed by the caller; the session exists.
+        unsafe { game::write(self.record + offset, value) }
+    }
+
     /// How long the session has been in its state, in milliseconds. Goes on when the time of a
     /// timed session is over. The game takes the start of a lap from it.
     pub fn time_in_state(self) -> i32 {
         // SAFETY: the session exists.
-        unsafe { game::read(self.record + TIME_IN_STATE) }
+        unsafe { self.read_record(TIME_IN_STATE) }
     }
 
     /// Whether a driver has finished. The game's own getter looks the result up with another order

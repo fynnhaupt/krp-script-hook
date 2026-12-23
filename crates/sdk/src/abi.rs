@@ -175,6 +175,9 @@ pub enum Call {
     /// The script's counterpart has sent a message, with a [`Message`], or on a server with a
     /// [`server::abi::Message`](crate::server::abi::Message).
     Message = 5,
+    /// Somebody wants to join the server, with a
+    /// [`server::abi::Question`](crate::server::abi::Question). Only for server scripts.
+    Applicant = 6,
 }
 
 /// The data of [`Call::Message`] for a script of a player.
