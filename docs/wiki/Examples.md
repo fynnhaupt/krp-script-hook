@@ -56,10 +56,10 @@ cargo build --release -p krp-script-hook-sdk --example hello
 
 The DLL is then at `target\release\examples\hello.dll`. The repository's own settings already put the C runtime into it.
 
-The newest state of the repository can be ahead of the hook that you have installed. If the log says that the script was built for another version of the interface, build the examples of a release instead. Its tag has the version of the SDK:
+The newest state of the repository can be ahead of the hook that you have installed. If the log says that the script was built for another version of the interface, build the examples of a release instead. Its tag has the version of the SDK, see the [releases](https://github.com/fynnhaupt/krp-script-hook/releases):
 
 ```powershell
-git checkout krp-script-hook-sdk/v0.1.2
+git checkout krp-script-hook-sdk/v<version>
 ```
 
 ## Install an example

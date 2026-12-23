@@ -58,7 +58,7 @@ The two can [work together](Messages-and-Shared-State): a server script and the 
 | --- | --- |
 | Follow drivers, laps and karts | [Events and karts](Server-Events-and-Karts) |
 | Greet, mute, kick, ban or refuse players | [Players and chat](Server-Players-and-Chat) |
-| Add chat commands and let players vote | [Commands and polls](Server-Commands-and-Polls) |
+| Add commands for the chat and let players vote | [Commands and polls](Server-Commands-and-Polls) |
 | Run a race evening: grids, penalties, tracks | [Sessions and races](Server-Sessions-and-Races) |
 | Change the weather and the wetness of the track | [Weather and track](Server-Weather-and-Track) |
 | Show texts and change karts in the players' games | [Acting on players](Server-Acting-on-Players) |

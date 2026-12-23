@@ -60,7 +60,12 @@ fn show_race_control(context: &mut Context, event: &Event) -> Result<()> {
             let Some(player) = player.filter(|player| context.can_act_on(player.id)) else {
                 return Ok(());
             };
-            let line = format!("Penalty: {} s", time / 1000);
+            // 0 stands for the last place
+            let line = if *time == 0 {
+                "Penalty: last place".to_owned()
+            } else {
+                format!("Penalty: {} s", time / 1000)
+            };
             let text = ScreenText {
                 color: Color::RED,
                 seconds: Some(5.0),

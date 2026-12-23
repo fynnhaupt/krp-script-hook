@@ -23,6 +23,9 @@ impl Script for Reporter {
                 let seconds = f64::from(lap.time) / 1000.0;
                 log.info(format!("kart {} did lap {} in {seconds:.3} s", lap.number, lap.lap));
             }
+            Event::Penalty { number, time: 0, offence, .. } => {
+                log.info(format!("kart {number}: {offence:?}, put to the last place"));
+            }
             Event::Penalty { number, time, offence, .. } => {
                 log.info(format!("kart {number}: {offence:?}, {} s", time / 1000));
             }

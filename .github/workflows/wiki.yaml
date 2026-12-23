@@ -34,7 +34,7 @@ jobs:
             echo "::error::Can't clone the wiki. If it has no page yet, save a first one at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki and run this workflow again."
             exit 1
           fi
-          rsync --archive --delete --exclude .git docs/wiki/ wiki/
+          rsync --archive --checksum --delete --exclude .git docs/wiki/ wiki/
           cd wiki
           git add --all
           if git diff --cached --quiet; then

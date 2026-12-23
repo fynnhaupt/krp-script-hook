@@ -40,6 +40,7 @@ practice_length=10
 qualify_length=5
 warmup_length=0
 race_use_laps=1
+prefinal_length=0
 race_length=8
 ```
 
@@ -57,7 +58,8 @@ These keys matter for scripts:
 | `[race]` | `testing_day` | A testing day has one session, no races and no lengths |
 | `[race]` | `quick_race` | The event has only a qualifying and a final |
 | `[race]` | `practice_length`, `qualify_length`, `warmup_length` | Minutes, `0` to leave the session out |
-| `[race]` | `prefinal_length`, `race_length` | Laps with `race_use_laps=1`. Without it, `race_length` is a percentage of the usual distance |
+| `[race]` | `race_length` | Laps with `race_use_laps=1`. Without it, a percentage of the usual distance |
+| `[race]` | `prefinal_length` | Laps of the prefinal, `0` to leave it out. If not set, or without `race_use_laps=1`, it gets two thirds of the race's laps, rounded up |
 | `[race]` | `pause_session` | Later sessions than this one can't be started |
 | `[race]` | `series_maxdrivers` | With more drivers than this, timed sessions get a second group. 36 if not set |
 | `[race]` | `raceover_length` | How many minutes a race stays `OVER`, 3 if not set |
@@ -76,9 +78,12 @@ edition = "2024"
 
 [lib]
 crate-type = ["cdylib"]
+```
 
-[dependencies]
-krp-script-hook-sdk = "0.1.2"
+Then add the SDK:
+
+```powershell
+cargo add krp-script-hook-sdk
 ```
 
 Add `.cargo/config.toml`, so that the DLL also loads on PCs without the Visual C++ runtime:
@@ -143,7 +148,7 @@ krp-server.exe <server folder> [--port <port>] [--private] [--no-player-scripts]
 Options can stand before or after the folder. Put a path with spaces in quotes.
 
 ```powershell
-.\krp-server.exe "C:\servers\club" --port 54500 --private
+.\krp-server.exe "C:\servers\club" --port 44500 --private
 ```
 
 The launcher prints the port, the scripts that run and the place of the log. Then it waits until the server ends.
@@ -257,11 +262,11 @@ Start the server with `--private`, and leave `password` out of `server.ini`. The
 ```powershell
 $env:SteamAppId = "415600"
 Set-Location "C:\Program Files (x86)\Steam\steamapps\common\Kart Racing Pro"
-.\kart.exe -directconnect 127.0.0.1:54410 -clientport 54411
+.\kart.exe -directconnect 127.0.0.1:54410 -clientport 44411
 ```
 
 - Change the path if your game is somewhere else.
-- The first port is that of the server. `-clientport` is the port of the game itself: it has to be another one, because both use 54410 by default.
+- The first port is that of the server. `-clientport` is the port of the game itself: it has to be another one, because both use 54410 by default. Take one below 49152: Windows gives the higher ones to other programs too.
 - `-directconnect` takes an IP address, not a name, and can't give a password.
 - `SteamAppId` lets the game start directly, without a detour through Steam.
 - Only one driver per licence can be on a server, so you can't join twice with the same Steam account.

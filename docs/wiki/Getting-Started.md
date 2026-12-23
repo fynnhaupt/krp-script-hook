@@ -31,12 +31,15 @@ edition = "2024"
 
 [lib]
 crate-type = ["cdylib"]
-
-[dependencies]
-krp-script-hook-sdk = "0.1.2"
 ```
 
-`cdylib` makes Cargo build a DLL that the hook can load. The newest version of the SDK is on [crates.io](https://crates.io/crates/krp-script-hook-sdk). It must [fit the hook](How-Scripts-Work#versions), so use the newest of both.
+`cdylib` makes Cargo build a DLL that the hook can load.
+
+Add the newest version of the SDK. It must [fit the hook](How-Scripts-Work#versions), so use the newest hook too:
+
+```powershell
+cargo add krp-script-hook-sdk
+```
 
 Then make the file `.cargo/config.toml` in the project:
 
