@@ -105,6 +105,14 @@ pub fn release_hud(script: ScriptId, part: HudPart) {
     HUD.with_borrow_mut(|held| held.release(script, part));
 }
 
+#[cfg(test)]
+pub fn is_held_by(script: ScriptId, part: HudPart) -> bool {
+    HUD.with_borrow(|held| {
+        let mut all = held.0.iter();
+        all.any(|(owner, held, _)| (*owner, *held) == (script, part))
+    })
+}
+
 pub fn hold_value(script: ScriptId, value: ViewValue, amount: f32) -> Result<(), Refusal> {
     let (range, is_whole) = match value {
         ViewValue::VIEW | ViewValue::DRIVER | ViewValue::STEERING_WHEEL => (0.0..=1.0, true),

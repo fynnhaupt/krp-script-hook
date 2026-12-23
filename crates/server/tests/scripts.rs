@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use krp_script_hook_host::log;
-use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
+use krp_script_hook_sdk::server::{
+    Applicant, ChatMessage, Event, LeaveReason, Player, PlayerId, Refusal,
+};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
-use krp_server_hook::{host, messages};
+use krp_server_hook::{commands, host, joining, messages};
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
 /// don't meet there either; the log is shared, so they use their own script names.
@@ -217,6 +219,8 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         Event::WentToPit(player()),
         Event::BecameDriver(player()),
         Event::SetupChanged { number: 7 },
+        Event::OperatorLine("!hello".into()),
+        Event::HookReady(player()),
     ];
     for event in events {
         host::event_later(event);
@@ -228,6 +232,61 @@ fn every_event_reaches_every_script_in_the_next_frame() {
     assert_eq!(logged("witness"), expected);
     host::frame(0.5);
     assert_eq!(logged("listener").len(), events.len());
+}
+
+fn applicant() -> Applicant {
+    Applicant {
+        id: PlayerId(11),
+        name: "Zoë".into(),
+        guid: "AB12".into(),
+        address: "192.0.2.7".into(),
+        is_spectator: false,
+    }
+}
+
+#[test]
+fn the_first_script_that_refuses_decides() {
+    let server = Server::new("applicants");
+    for name in ["doorman", "porter", "waiter"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    assert_eq!(joining::ask(applicant()), None);
+    for (word, code, refusal) in [
+        ("Zoë", 11, Refusal::NOT_LISTED),
+        ("AB12", 13, Refusal::SLOTS_BOOKED),
+        ("192.0.2.7", 12, Refusal::BLACKLISTED),
+        // Not one of the reasons that the game shows, but not a yes either
+        ("Zoë", 3, Refusal::NOT_LISTED),
+    ] {
+        server.write("porter", "refuse.txt", &format!("{code} {word}"));
+        assert_eq!(joining::ask(applicant()), Some(refusal));
+    }
+    server.write("porter", "refuse.txt", "11 Zoe\n3 AB1");
+    assert_eq!(joining::ask(applicant()), None);
+    let question = format!("{:?}", applicant());
+    assert_eq!(logged("doorman"), vec![question.clone(); 6]);
+    // Those after the one who refuses aren't asked
+    assert_eq!(logged("waiter"), vec![question; 2]);
+    assert!(hook_logged("porter refused \"Zoë\": SLOTS_BOOKED"));
+}
+
+#[test]
+fn a_script_that_crashes_refuses_nobody() {
+    let server = Server::new("applicant-crash");
+    for name in ["fainting", "gruff"] {
+        server.install(name, "test_server_script");
+    }
+    server.write("fainting", "refuse.txt", "fault");
+    server.write("gruff", "refuse.txt", "7 Zoë");
+    host::start_all();
+    assert_eq!(joining::ask(applicant()), Some(Refusal::RACE_STARTED));
+    assert!(hook_logged(
+        "fainting is switched off after access violation"
+    ));
+    assert_eq!(host::running(), ["gruff"]);
+    host::stop_all();
+    assert_eq!(joining::ask(applicant()), None);
 }
 
 #[test]
@@ -285,6 +344,79 @@ fn a_crash_in_a_message_switches_off_only_that_script() {
     assert_eq!(logged("message-calm"), ["seen from Zo\u{eb}: fine"]);
 }
 
+/// A player writes a command into the chat.
+fn write(line: &str) {
+    commands::run_later(player(), line.to_owned());
+}
+
+/// What a script has got as commands: the name and the arguments.
+fn commands_of(script: &str) -> Vec<String> {
+    logged(script)
+        .iter()
+        .filter_map(|line| line.strip_prefix("CommandCall "))
+        .filter_map(|line| {
+            Some(
+                line.split_once("name: ")?
+                    .1
+                    .rsplit_once("name: ")?
+                    .1
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_command_reaches_only_its_script_in_the_next_frame() {
+    let server = Server::new("commands");
+    for name in ["first", "second"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("first", "register penalty driver:number why:text?");
+    server.command("second", "register best");
+    server.command("second", "register Penalty");
+    assert_eq!(
+        logged("second").pop().unwrap(),
+        r#"register Penalty: Err(Taken { by: "first" })"#
+    );
+    write("penalty 7 too fast");
+    write("Best");
+    // The hook answers these
+    write("penalty seven");
+    write("help");
+    write("nothing");
+    assert!(commands_of("first").is_empty());
+    host::frame(0.5);
+    assert_eq!(
+        commands_of("first"),
+        [r#""penalty", values: [("driver", "7"), ("why", "too fast")] }"#]
+    );
+    assert_eq!(commands_of("second"), [r#""best", values: [] }"#]);
+}
+
+#[test]
+fn a_script_that_crashes_in_its_command_loses_the_name() {
+    let server = Server::new("command-crash");
+    for name in ["heir", "owner"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("owner", "register try do:text");
+    server.command("heir", "register try do:text");
+    assert!(logged("heir").pop().unwrap().contains("Taken"));
+    write("try something");
+    write("try panic");
+    write("try something");
+    host::frame(0.5);
+    assert_eq!(host::running(), ["heir"]);
+    assert_eq!(commands_of("owner").len(), 2);
+    server.command("heir", "register try do:text");
+    write("try something");
+    host::frame(0.5);
+    assert_eq!(commands_of("heir").len(), 1);
+}
+
 #[test]
 fn without_a_server_there_is_nothing_and_every_action_says_why() {
     let server = Server::new("nowhere");
@@ -325,9 +457,14 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("send all show hello", "no player runs lost"),
         ("send 11 show hello", "no player with the number 11"),
         ("kick 11", "no player with the number 11"),
+        ("mute 11", "no player with the number 11"),
+        ("unmute 11", "no player with the number 11"),
+        ("register help", "krp-server's own command"),
+        ("register two:words why", "is not 1 to 20 letters"),
         ("disqualify 7", "no server"),
         ("ban 11", "no player with the number 11"),
         ("penalty 7 5", "no server"),
+        ("grid 7 1", "no server"),
         ("penalty 7 0", "not from 1"),
         ("last 7", "no server"),
         ("close", "no server"),
@@ -342,6 +479,11 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("weather 3", "there is no Conditions(3)"),
         ("weather 2 1 51", "51 is not from 0 to 50"),
         ("restart name=Cup race=5 rules=no_aids", "no server"),
+        ("show 11 title - Hello", "no player with the number 11"),
+        ("tone 11 440 0.5", "no player with the number 11"),
+        ("tone all 440 0.5", "no player has a krp-script-hook"),
+        ("hold 11 102 0.5", "no player with the number 11"),
+        ("hud 11 1", "no player with the number 11"),
     ] {
         server.command("lost", command);
         let answer = logged("lost").pop().unwrap();
@@ -361,6 +503,8 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     assert_eq!(logged("lost").pop().unwrap(), "runs 11: false");
     server.command("lost", "away 11");
     assert_eq!(logged("lost").pop().unwrap(), "away 11: false");
+    server.command("lost", "muted 11");
+    assert_eq!(logged("lost").pop().unwrap(), "muted 11: false");
     server.command("lost", "wetness\nrelease");
     assert_eq!(
         logged("lost").split_off(logged("lost").len() - 2),
@@ -368,6 +512,49 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     );
     server.command("lost", "hook 11");
     assert_eq!(logged("lost").pop().unwrap(), "hook 11: None");
+}
+
+#[test]
+fn a_script_can_hold_things_for_all_before_anybody_is_there() {
+    let server = Server::new("acts");
+    server.install("host", "test_server_script");
+    server.install("guest", "test_server_script");
+    host::start_all();
+    let answer = |script: &str, command: &str| {
+        server.command(script, command);
+        logged(script).pop().unwrap()
+    };
+    let is = |script: &str, command: &str, text: &str| {
+        let answer = answer(script, command);
+        assert!(answer.contains(text), "{answer}");
+    };
+    for (command, text) in [
+        ("show all title - Hello", "Ok(())"),
+        ("show all title 5 Hello again", "Ok(())"),
+        ("show all title -5 Hello", "-5 is not from 0"),
+        ("show all title - ", "the text is empty"),
+        ("show all title - one\ttwo", "control characters"),
+        ("tone all 9 0.5", "9 is not from 50 to 5000"),
+        ("tone all 440 60", "60 is not from 0.02 to 5"),
+        ("hold all 102 0.5", "Ok(())"),
+        ("hold all 102 21", "21 is not from 0 to 20"),
+        ("hold all 109 0.5", "0.5 is not a whole number"),
+        ("hold all 0 1", "FUEL can't be held"),
+        ("hold all 99 1", "there is no KartValue(99)"),
+        ("hud all 1", "Ok(())"),
+        ("hud all 9", "there is no HudPart(9)"),
+        ("reach 11", "false"),
+    ] {
+        is("host", command, text);
+    }
+    is("guest", "hold all 102 1", "Taken { by: \"host\" }");
+    is("guest", "hud all 1", "Taken { by: \"host\" }");
+    is("guest", "show all title - Hello", "Ok(())");
+    is("host", "let all 102", "Ok(())");
+    is("guest", "hold all 102 1", "Ok(())");
+    // What a script held goes with it
+    server.command("host", "panic");
+    is("guest", "hud all 1", "Ok(())");
 }
 
 #[test]

@@ -176,9 +176,15 @@ pub enum Call {
     /// The script's counterpart has sent a message, with a [`Message`], or on a server with a
     /// [`server::abi::Message`](crate::server::abi::Message).
     Message = 5,
+    /// A player has written a command of the server script, with a
+    /// [`server::abi::CommandCall`](crate::server::abi::CommandCall).
+    Command = 6,
+    /// Somebody wants to join the server, with a
+    /// [`server::abi::Question`](crate::server::abi::Question). Only for server scripts.
+    Applicant = 7,
     /// An input that the script has registered as a hotkey was pressed, with a
     /// [`ControllerInput`].
-    ControllerHotkey = 6,
+    ControllerHotkey = 8,
 }
 
 /// The data of [`Call::Message`] for a script of a player.

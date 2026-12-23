@@ -23,6 +23,8 @@ On a server, the server decides about your scripts. They are off from the moment
 
 If they stay off, the hook says why on the screen and in the log. After you leave, they start anew. Alone, as in a test session, and in the menus they always run. This is no protection against cheating: a changed hook can ignore the server.
 
+While you are on a server with `krp-server.exe`, its scripts can show texts on your screen, play tones, change values of your kart such as power and grip, and hide parts of the game's HUD. Nothing else: no files, no code, no steering, and nothing of your profile changes. The hook's log says what the server does, and all of it ends when you leave.
+
 What the hook and the scripts report is in `Documents\PiBoSo\Kart Racing Pro\krp-script-hook\log.txt`. The hook works with version `release14` of the game. With another one it loads nothing and says so on the screen, if the game still accepts the plugin.
 
 ## Run scripts on a dedicated server
@@ -80,7 +82,19 @@ rustflags = ["-C", "target-feature=+crt-static"]
 
 If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do. [`free_camera`](crates/sdk/examples/free_camera.rs), for example, flies around the track, hides the game's dash and names meanwhile, and saves screenshots. [`boosts`](crates/sdk/examples/boosts.rs) lays boost strips and soft areas on the track that push and brake the kart, and [`tuning`](crates/sdk/examples/tuning.rs) changes its power, grip and gravity and lets it drive through walls and other karts. [`inspector`](crates/sdk/examples/inspector.rs) logs what a script can know, such as what the karts touch, which parts come off, and the state of the tyres. [`dashboard`](crates/sdk/examples/dashboard.rs) shows speed, gear, lap time, flags and start lights while driving. [`mascot`](crates/sdk/examples/mascot.rs) puts a cone on the driver's helmet, a blinking lamp on the kart and a marshal beside the track. [`rough_ground`](crates/sdk/examples/rough_ground.rs) lets a wheel with force feedback shake on kerbs, grass and sand, and a button of the wheel switches it.
 
-A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings, setups and karts, down to the throttle and the ground under each wheel. It knows the track with its centre line, checkpoints, pit stalls and grid. It can write to players, kick or ban them, give a driver a time penalty, drop one to the last place or disqualify him, start a session, change the weather and the wetness of the track while drivers are on it, restart the event on another track, in other weather or with other sessions and rules, and end the server. The results of a session stay readable while the event goes on.
+A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves, chats, drives out and comes back to the pit, and follows sessions, laps, penalties, standings, setups and karts, down to the throttle and the ground under each wheel. It knows the track with its centre line, checkpoints, pit stalls and grid. It can write to players, take commands from them, mute, kick or ban them, refuse them before they join, give a driver a time penalty, drop one to the last place or disqualify him, start a session, set the starting grid of a race, change the weather and the wetness of the track while drivers are on it, restart the event on another track, in other weather or with other sessions and rules, and end the server. The results of a session stay readable while the event goes on.
+
+A server script can register commands that players write into the chat, such as `/penalty 7 5`:
+
+```rust
+context.register_command(
+    &Command::new("penalty", "Gives a driver a time penalty")
+        .with(Argument::number("driver"))
+        .with(Argument::number("seconds")),
+)?;
+```
+
+Nobody else sees such a line. The server tells the player when he has written it wrong, and `/help` lists the commands of all scripts.
 
 A server script and a script of the same name in the players' games can send each other messages, for example to show a text of the server on the players' screens. Both have to lie in a folder with that name, one in the server's `scripts` folder and one in the game's:
 
@@ -95,6 +109,18 @@ fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) { /* ... *
 A message has a name of up to 64 bytes and up to 256 KiB of data. Large ones are sent bit by bit, 16 KiB per second. Messages arrive once each and in order while the player stays connected, and what can't be sent gives an error. What a player's game sends can be forged, so a server script has to check it. That goes for the state of a kart too.
 
 A weather that a server script changes shows at once for players who have the hook, also with `--no-player-scripts`. The others drive on the wet track at once too, but see the new sky from the next session on.
+
+A server script can also act on the game of a player who has the hook, without any script there and also with `--no-player-scripts`:
+
+```rust
+// For everybody, also who joins later. `Some(player.id)` instead of `None` is for one player
+context.show_text(None, "title", &ScreenText::new("Handicap race"))?;
+context.play_tone(None, &Tone::new(660.0, 0.2))?;
+context.hold_kart_value(None, KartValue::POWER, 0.8)?;
+context.hide_hud(None, HudPart::NAMES)?;
+```
+
+All of it ends when the script releases it or stops and when the player leaves, and the player's own settings are back then. A value that a player's own script holds stays with that one. Players without the hook can't be reached; `can_act_on` tells who can.
 
 For what holds until it changes, such as a score, a server script shares a value. Who joins later gets it too:
 
@@ -114,12 +140,13 @@ fn event(&mut self, context: &mut Context, event: &Event) {
 Examples:
 
 - [`server_hello`](crates/sdk/examples/server_hello.rs): the smallest one
-- [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers `/best` with their best lap
+- [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers the command `/best` with their best lap
 - [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final, once nobody drives or watches
-- [`server_sprint_cup`](crates/sdk/examples/server_sprint_cup.rs): gives the event a short qualifying and a short race, and keeps the points of an evening
-- [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties and ban from the chat, and keeps a list of the banned
+- [`server_sprint_cup`](crates/sdk/examples/server_sprint_cup.rs): gives the event a short qualifying and a short race whose first four start in reverse order, and keeps the points of an evening
+- [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties, mute and ban with commands in the chat, and keeps a list of the banned
 - [`server_track_limits`](crates/sdk/examples/server_track_limits.rs): warns drivers who leave the track with all four wheels
 - [`server_showers`](crates/sdk/examples/server_showers.rs): lets a shower pass over the track every quarter of an hour
+- [`server_ghost_start`](crates/sdk/examples/server_ghost_start.rs): lets everybody drive through the others for the first seconds of a race
 - [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts and the best lap on the players' screens and tell the server who has seen them
 
 ## Crates

@@ -6,17 +6,24 @@
 
 use std::ffi::{c_char, c_void};
 
-use super::data::{Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track};
+use super::acting::Tone;
+use super::data::{
+    Applicant, Driver, EventWeather, HookVersion, Kart, Player, PlayerId, Refusal, ServerInfo,
+    Track,
+};
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
-    Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
-    Text, TrackInfo, TrackPosition, Vec3, Weather,
+    Align, Checkpoint, Color, Font, Ground, HudPart, KartState, KartValue, Lap, Offence, Point,
+    Pose, Segment, Session, SessionKind, Standing, Text, TrackInfo, TrackPosition, Vec3, Weather,
 };
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 9 };
+pub const VERSION: Version = Version {
+    major: 0,
+    minor: 12,
+};
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -35,8 +42,9 @@ pub struct Descriptor {
     pub load:
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
-    /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event), and
-    /// [`Call::Message`] with a [`Message`].
+    /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event),
+    /// [`Call::Message`] with a [`Message`], [`Call::Command`] with a [`CommandCall`], and
+    /// [`Call::Applicant`] with a [`Question`].
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
@@ -50,6 +58,78 @@ pub struct Message {
     pub name: Str,
     /// What was sent with it.
     pub data: Bytes,
+}
+
+/// What an argument of a command can be. It is no `enum`, because it comes from a script.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArgumentKind(pub u32);
+
+impl ArgumentKind {
+    /// See [`Argument::word`](super::Argument::word).
+    pub const WORD: Self = Self(0);
+    /// See [`Argument::number`](super::Argument::number).
+    pub const NUMBER: Self = Self(1);
+    /// See [`Argument::text`](super::Argument::text).
+    pub const TEXT: Self = Self(2);
+}
+
+/// An [`Argument`](super::Argument) of a command.
+#[expect(missing_docs, reason = "the fields are those of the argument")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Argument {
+    pub name: Str,
+    pub kind: ArgumentKind,
+    pub is_optional: bool,
+}
+
+/// A [`Command`](super::Command) of a script.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Command {
+    /// Its name.
+    pub name: Str,
+    /// What it does.
+    pub help: Str,
+    /// The first argument.
+    pub arguments: *const Argument,
+    /// The number of arguments.
+    pub argument_count: usize,
+}
+
+/// The data of [`Call::Command`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CommandCall {
+    /// Who has written the command.
+    pub player: Player,
+    /// Its name.
+    pub name: Str,
+    /// The first of the arguments that were given.
+    pub values: *const Value,
+    /// The number of arguments that were given.
+    pub value_count: usize,
+}
+
+/// An argument that was given.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Value {
+    /// The name of the argument.
+    pub name: Str,
+    /// What was written for it.
+    pub text: Str,
+}
+
+/// The data of [`Call::Applicant`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Question {
+    /// Who wants to join.
+    pub applicant: Applicant,
+    /// Where the script writes a refusal. It stays as it is if the script lets him in.
+    pub refusal: *mut Refusal,
 }
 
 /// An [`EventPlan`](super::EventPlan): what is null stays.
@@ -69,6 +149,23 @@ pub struct Plan {
     pub start: *const StartKind,
     pub rules: *const Rules,
 }
+
+/// A [`ScreenText`](super::ScreenText). One that stays has an infinite time.
+#[expect(missing_docs, reason = "the fields are those of the text")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenText {
+    pub text: Str,
+    pub at: Point,
+    pub size: f32,
+    pub font: Font,
+    pub align: Align,
+    pub color: Color,
+    pub seconds: f32,
+}
+
+/// Whom something is for: one player, or everybody if it is null.
+pub type Target = *const PlayerId;
 
 /// What the hook offers. All functions but `log` may only be called on the server's main thread,
 /// from inside a call into the script.
@@ -195,6 +292,35 @@ pub struct Api {
     pub hold_weather: unsafe extern "C" fn(ScriptId, *const Weather) -> Status,
     /// See [`Context::release_weather`](super::Context::release_weather).
     pub release_weather: unsafe extern "C" fn(ScriptId),
+    /// See [`Context::register_command`](super::Context::register_command).
+    pub register_command: unsafe extern "C" fn(ScriptId, *const Command) -> Status,
+    /// Tells a player why the command that the script is called for didn't work, cut to a line.
+    pub refuse_command: unsafe extern "C" fn(ScriptId, PlayerId, reason: Str),
+    /// See [`Context::mute`](super::Context::mute).
+    pub mute: unsafe extern "C" fn(ScriptId, PlayerId) -> Status,
+    /// See [`Context::unmute`](super::Context::unmute).
+    pub unmute: unsafe extern "C" fn(ScriptId, PlayerId) -> Status,
+    /// See [`Context::is_muted`](super::Context::is_muted).
+    pub is_muted: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
+    /// See [`Context::set_grid`](super::Context::set_grid). Takes a list of race numbers.
+    pub set_grid: unsafe extern "C" fn(ScriptId, first: *const i32, count: usize) -> Status,
+    /// See [`Context::can_act_on`](super::Context::can_act_on).
+    pub can_act_on: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
+    /// See [`Context::show_text`](super::Context::show_text).
+    pub show_text:
+        unsafe extern "C" fn(ScriptId, Target, name: Str, text: *const ScreenText) -> Status,
+    /// See [`Context::hide_text`](super::Context::hide_text).
+    pub hide_text: unsafe extern "C" fn(ScriptId, Target, name: Str),
+    /// See [`Context::play_tone`](super::Context::play_tone).
+    pub play_tone: unsafe extern "C" fn(ScriptId, Target, *const Tone) -> Status,
+    /// See [`Context::hold_kart_value`](super::Context::hold_kart_value).
+    pub hold_kart_value: unsafe extern "C" fn(ScriptId, Target, KartValue, amount: f32) -> Status,
+    /// See [`Context::release_kart_value`](super::Context::release_kart_value).
+    pub release_kart_value: unsafe extern "C" fn(ScriptId, Target, KartValue),
+    /// See [`Context::hide_hud`](super::Context::hide_hud).
+    pub hide_hud: unsafe extern "C" fn(ScriptId, Target, HudPart) -> Status,
+    /// See [`Context::release_hud`](super::Context::release_hud).
+    pub release_hud: unsafe extern "C" fn(ScriptId, Target, HudPart),
 }
 
 impl std::fmt::Debug for Api {

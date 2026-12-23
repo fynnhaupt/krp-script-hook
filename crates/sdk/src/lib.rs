@@ -52,6 +52,10 @@
 //! A script that starts during an event gets [`Event::Opened`] first, then the session and the
 //! drivers, as if it had been there from the beginning.
 //!
+//! Without any script of the player, a server script can hold values of the player's kart and parts of
+//! the HUD too; see [there](server#acting-on-a-players-game). Scripts here go first: they get what the
+//! server holds, and the server has it again after their release.
+//!
 //! # Messages to and from the server
 //!
 //! If the server runs a script of the same name, the two are counterparts and can send each other

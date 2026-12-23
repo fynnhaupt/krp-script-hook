@@ -51,6 +51,14 @@ _Avoid_: partner, peer, client script
 A name and some bytes that a script sends to its counterpart. Not a chat message, which players read.
 _Avoid_: event, packet, net event
 
+**Command**:
+A line that a player writes into the chat with `/` in front and that only the server script gets that registered its name. Not the game's own, which start with `!`.
+_Avoid_: slash command, chat command (when the chat is clear)
+
+**Mute**:
+What a server script does to a player whom nobody should be able to read in the chat. It goes by the licence and holds until the script ends it or stops.
+_Avoid_: silence, gag
+
 **Shared state**:
 The values that a server script sets under keys and its counterparts can read, for all players or for one. Only the newest value of a key counts, unlike with messages, which all arrive.
 _Avoid_: synced data, variables, state bag
@@ -71,7 +79,7 @@ A wheel, pad, joystick or set of pedals that the game reads, by DirectInput or t
 _Avoid_: gamepad, joystick (for all of them), device
 
 **Hold**:
-What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up.
+What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up. A server holds things in a player's game too, but gives way there to the player's own scripts and has it again after their release.
 _Avoid_: lock, override, claim
 
 **World object**:
