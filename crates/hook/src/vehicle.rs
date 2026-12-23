@@ -211,7 +211,7 @@ pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
 }
 
 /// For what only has steps, such as on and off.
-fn check_whole(value: f32) -> Result {
+pub fn check_whole(value: f32) -> Result {
     if value == value.round() {
         Ok(())
     } else {
@@ -282,7 +282,7 @@ fn aid_call(aid: Aid) -> Option<u32> {
 }
 
 /// Sets what a script holds, unless another one holds it.
-fn hold<K: PartialEq, V>(
+pub fn hold<K: PartialEq, V>(
     list: &mut Vec<(ScriptId, K, V)>,
     script: ScriptId,
     what: K,

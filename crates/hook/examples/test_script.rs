@@ -6,9 +6,10 @@ mod stream;
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, Image, KartControls, KartLook, KartValue, Key, Light, Playback,
-    PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem, Sound,
-    SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, Weather, WorldObject, WorldValue, script,
+    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Light,
+    Playback, PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem,
+    Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, ViewValue, Weather, WorldObject,
+    WorldValue, script,
 };
 
 use stream::{Check, Stream};
@@ -162,6 +163,44 @@ fn change_replay(context: &mut Context, arguments: &[String]) -> Option<String> 
         _ => return None,
     };
     Some(result.map_or_else(|error| format!("ERROR {error}"), |()| "ok".into()))
+}
+
+/// The HUD, the view and pictures: a word for the function, then its numbers.
+fn change_view(context: &mut Context, arguments: &[String]) -> Option<String> {
+    let word = |index: usize| arguments.get(index + 1).map(String::as_str);
+    let number = |index: usize| word(index)?.parse::<f32>().ok();
+    let whole = |index: usize| Some(number(index)? as i32);
+    let result = match arguments.first()?.as_str() {
+        // hud part is_shown
+        "hud" => context.hold_hud(HudPart(whole(0)?), number(1)? != 0.0),
+        "unhud" => {
+            context.release_hud(HudPart(whole(0)?));
+            Ok(())
+        }
+        // hold value amount
+        "hold" => context.hold_view_value(ViewValue(whole(0)?), number(1)?),
+        "unhold" => {
+            context.release_view_value(ViewValue(whole(0)?));
+            Ok(())
+        }
+        // hide kart part
+        "hide" => context.hold_hidden(whole(0)?, KartPart(whole(1)?)),
+        "unhide" => {
+            context.release_hidden(whole(0)?, KartPart(whole(1)?));
+            Ok(())
+        }
+        "shot" => context.take_screenshot(word(0)?),
+        "watch" => context.hold_watch_point(Vec3::new(number(0)?, number(1)?, number(2)?)),
+        "unwatch" => {
+            context.release_watch_point();
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
+    })
 }
 
 /// Weather, light, time, sessions and the chat: a word for the function, then its arguments.
@@ -768,6 +807,10 @@ impl TestScript {
             },
             "session" => match change_session(context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "view" => match change_view(context, arguments) {
+                Some(result) => log.info(format!("{}: {result}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },
             "replay" => match change_replay(context, arguments) {

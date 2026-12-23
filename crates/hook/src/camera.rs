@@ -2,7 +2,6 @@
 //! recipe are from `docs/research/camera.md` and `script-camera-and-panels.md`.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::{CStr, c_char};
 
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Camera, Pose, Vec3};
@@ -11,8 +10,6 @@ use crate::game::{self, EngineCall};
 use crate::state;
 use crate::vehicle::{self, Refusal};
 
-/// Writes a number into one of the game's `.ini` files: file, section, key, number.
-const SAVE_NUMBER: u32 = 42;
 const FIELD_OF_VIEW: u32 = 176;
 const MATRIX: u32 = 177;
 const EAR_POSITION: u32 = 672;
@@ -22,10 +19,6 @@ const GAME_CAMERA: i32 = 393;
 
 /// The view of the main picture.
 const VIEW: u64 = 1;
-/// Which view the player has chosen for driving: 0 is the cockpit, 1 behind the kart. From inside,
-/// the driver has no head and the visor's dirt lies over the picture.
-const CHOSEN_VIEW: usize = 0x408860;
-const BEHIND: i32 = 1;
 
 /// The cameras along the track, in groups of 64 bytes.
 const GROUPS: usize = 0x60BF50;
@@ -60,8 +53,6 @@ thread_local! {
     static GAME_FIELD: Cell<Option<f64>> = const { Cell::new(None) };
     /// The engine reads the matrix while the call runs.
     static OWN_MATRIX: Cell<Matrix> = const { Cell::new([[0.0; 4]; 4]) };
-    /// The view that the player had chosen before a script held the camera.
-    static VIEW_BEFORE: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
 fn pose(matrix: &Matrix) -> Pose {
@@ -82,6 +73,10 @@ fn matrix(pose: &Pose) -> Matrix {
         row(|axis| axis.z),
         [0.0, 0.0, 0.0, 1.0],
     ]
+}
+
+pub fn is_held() -> bool {
+    IS_HELD.get()
 }
 
 /// Where the last picture was seen from.
@@ -132,10 +127,6 @@ pub fn close() {
     if was_held && let Some(field) = GAME_FIELD.get() {
         send_field(field);
     }
-    if let Some(view) = VIEW_BEFORE.take() {
-        // SAFETY: static data; the value was there before.
-        unsafe { game::write(CHOSEN_VIEW, view) };
-    }
 }
 
 /// After the scripts have run, before the picture is made.
@@ -150,32 +141,12 @@ pub fn frame(elapsed: f32) {
         } else {
             Vec3::default()
         };
-        // SAFETY: static data that the player's key changes too.
-        unsafe {
-            let view: i32 = game::read(CHOSEN_VIEW);
-            if VIEW_BEFORE.get().is_none() {
-                VIEW_BEFORE.set(Some(view));
-            }
-            if view != BEHIND {
-                game::write(CHOSEN_VIEW, BEHIND);
-            }
-        }
     });
 }
 
 /// Puts the held camera into the engine calls that carry the game's, and notes what they carry.
 pub fn change(call: &mut EngineCall) {
     let id = call.id();
-    if id == SAVE_NUMBER
-        && let Some(view) = VIEW_BEFORE.get()
-    {
-        // The game saves the view while it closes the track, before any plugin hears of it.
-        // SAFETY: the call carries the key as text.
-        let key = unsafe { CStr::from_ptr(call.argument(2) as *const c_char) };
-        if key == c"curview" {
-            call.set_int(3, view);
-        }
-    }
     if !matches!(id, FIELD_OF_VIEW | MATRIX | EAR_POSITION..=EAR_VELOCITY) {
         return;
     }
