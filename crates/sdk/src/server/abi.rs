@@ -6,17 +6,21 @@
 
 use std::ffi::{c_char, c_void};
 
+use super::acting::Tone;
 use super::data::{Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track};
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
-    Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
-    Text, TrackInfo, TrackPosition, Vec3, Weather,
+    Align, Checkpoint, Color, Font, Ground, HudPart, KartState, KartValue, Lap, Offence, Point,
+    Pose, Segment, Session, SessionKind, Standing, Text, TrackInfo, TrackPosition, Vec3, Weather,
 };
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 9 };
+pub const VERSION: Version = Version {
+    major: 0,
+    minor: 10,
+};
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -69,6 +73,23 @@ pub struct Plan {
     pub start: *const StartKind,
     pub rules: *const Rules,
 }
+
+/// A [`ScreenText`](super::ScreenText). One that stays has an infinite time.
+#[expect(missing_docs, reason = "the fields are those of the text")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenText {
+    pub text: Str,
+    pub at: Point,
+    pub size: f32,
+    pub font: Font,
+    pub align: Align,
+    pub color: Color,
+    pub seconds: f32,
+}
+
+/// Whom something is for: one player, or everybody if it is null.
+pub type Target = *const PlayerId;
 
 /// What the hook offers. All functions but `log` may only be called on the server's main thread,
 /// from inside a call into the script.
@@ -195,6 +216,23 @@ pub struct Api {
     pub hold_weather: unsafe extern "C" fn(ScriptId, *const Weather) -> Status,
     /// See [`Context::release_weather`](super::Context::release_weather).
     pub release_weather: unsafe extern "C" fn(ScriptId),
+    /// See [`Context::can_act_on`](super::Context::can_act_on).
+    pub can_act_on: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
+    /// See [`Context::show_text`](super::Context::show_text).
+    pub show_text:
+        unsafe extern "C" fn(ScriptId, Target, name: Str, text: *const ScreenText) -> Status,
+    /// See [`Context::hide_text`](super::Context::hide_text).
+    pub hide_text: unsafe extern "C" fn(ScriptId, Target, name: Str),
+    /// See [`Context::play_tone`](super::Context::play_tone).
+    pub play_tone: unsafe extern "C" fn(ScriptId, Target, *const Tone) -> Status,
+    /// See [`Context::hold_kart_value`](super::Context::hold_kart_value).
+    pub hold_kart_value: unsafe extern "C" fn(ScriptId, Target, KartValue, amount: f32) -> Status,
+    /// See [`Context::release_kart_value`](super::Context::release_kart_value).
+    pub release_kart_value: unsafe extern "C" fn(ScriptId, Target, KartValue),
+    /// See [`Context::hide_hud`](super::Context::hide_hud).
+    pub hide_hud: unsafe extern "C" fn(ScriptId, Target, HudPart) -> Status,
+    /// See [`Context::release_hud`](super::Context::release_hud).
+    pub release_hud: unsafe extern "C" fn(ScriptId, Target, HudPart),
 }
 
 impl std::fmt::Debug for Api {

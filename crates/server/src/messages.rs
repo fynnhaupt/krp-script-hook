@@ -17,8 +17,9 @@ use krp_script_hook_host::outbox::{Outbox, Sending};
 use krp_script_hook_host::weather::Record;
 use krp_script_hook_host::{game, log, scripts};
 use krp_script_hook_sdk::server::abi::{Bytes, Call, Message, ScriptId, Str};
-use krp_script_hook_sdk::server::{Event, HookVersion, Player, PlayerId};
+use krp_script_hook_sdk::server::{Event, HookVersion, Player, PlayerId, Tone};
 
+use crate::acts::{self, Told};
 use crate::{packets, players, state, weather};
 
 /// Engine call: reads what a client has sent
@@ -44,6 +45,8 @@ struct Guest {
     is_known_as_old: bool,
     /// The weather that the hook was told last
     weather: Option<Record>,
+    /// What the hook knows of what scripts hold there
+    told: Told,
 }
 
 impl Default for Guest {
@@ -60,6 +63,7 @@ impl Default for Guest {
             is_flooding: false,
             is_known_as_old: false,
             weather: None,
+            told: Told::default(),
         }
     }
 }
@@ -165,8 +169,8 @@ impl Guests {
             Packet::Message { script, .. } => guest.runs.contains(script),
             Packet::Hello { channel, hook } => {
                 guest.channel = *channel;
-                guest.hook = Some(*hook);
-                false
+                let is_first = guest.hook.replace(*hook).is_none();
+                is_first && channel::knows_acts(*channel)
             }
             Packet::Start {
                 kind,
@@ -181,11 +185,14 @@ impl Guests {
                 }
                 false
             }
-            // Only the server has state and weather
+            // Only the server has state and weather, and only it acts on others
             Packet::State { .. }
             | Packet::Cleared { .. }
             | Packet::Part { .. }
-            | Packet::Weather(_) => false,
+            | Packet::Weather(_)
+            | Packet::Hold(_)
+            | Packet::Release(_)
+            | Packet::Tone(_) => false,
         };
         is_news.then_some(packet)
     }
@@ -254,6 +261,24 @@ impl Guests {
             stopped.extend(guest.stopped.drain(..).map(|script| (*id, script)));
         }
         stopped
+    }
+
+    /// Fails if a script can't act on this player's game.
+    fn check_acts(&self, player: PlayerId) -> Result<(), String> {
+        let hook = self.0.get(&player).and_then(|guest| guest.hook);
+        let is_reached = |guest: &Guest| channel::knows_acts(guest.channel);
+        match hook {
+            Some(_) if self.0.get(&player).is_some_and(is_reached) => Ok(()),
+            Some(hook) => Err(format!(
+                "the krp-script-hook {hook} of the player with the number {} is too old for this",
+                player.0
+            )),
+            None => Err(format!(
+                "the player with the number {} has no krp-script-hook that knows this, or it hasn't \
+                 said so yet",
+                player.0
+            )),
+        }
     }
 
     /// Whose hooks have to be told this weather.
@@ -341,6 +366,8 @@ fn handle(player: Player, packet: Packet) {
         }
         Packet::Stopped { script } => tell(script, Event::CounterpartStopped(player)),
         Packet::Message { script, name, data } => tell_later(script, player, name, data),
+        // Of one that can be acted on
+        Packet::Hello { .. } => scripts::event_later(Event::HookReady(player)),
         // The others are only between the hooks
         _ => {}
     }
@@ -413,6 +440,7 @@ pub fn leave(player: &Player) {
         tell(script, Event::CounterpartStopped(*player));
     }
     state::leave(player.id);
+    acts::leave(player.id);
 }
 
 /// Tells the players of server scripts that have crashed, and sends what waits.
@@ -441,9 +469,11 @@ pub fn frame() {
         }
         guests.0.keys().copied().collect()
     });
+    acts::frame(now);
     for player in players {
         send_state(player);
         send_waiting(now, player);
+        send_acts(now, player);
     }
     weather::frame(now);
     if let Some(weather) = weather::for_players() {
@@ -481,6 +511,59 @@ fn send_waiting(now: Instant, player: PlayerId) {
             guest.outbox = outbox;
         }
     });
+}
+
+/// Lets something go to a player's hook, if it can be acted on. It isn't borrowed while the game
+/// sends, as that may crash.
+fn with_told<R>(player: PlayerId, run: impl FnOnce(&mut Told) -> R) -> Option<R> {
+    let mut told = GUESTS.with_borrow_mut(|guests| {
+        guests.check_acts(player).ok()?;
+        Some(std::mem::take(&mut guests.0.get_mut(&player)?.told))
+    })?;
+    let result = run(&mut told);
+    GUESTS.with_borrow_mut(|guests| {
+        if let Some(guest) = guests.0.get_mut(&player) {
+            guest.told = told;
+        }
+    });
+    Some(result)
+}
+
+/// Tells a player's hook what scripts hold there now.
+fn send_acts(now: Instant, player: PlayerId) {
+    with_told(player, |told| {
+        acts::tell(now, player, told, |packet| transmit(player, packet));
+    });
+}
+
+/// Fails if a script can't act on this player's game.
+pub fn check_acts(player: PlayerId) -> Result<(), String> {
+    GUESTS.with_borrow(|guests| guests.check_acts(player))
+}
+
+/// Plays a tone for one player, or for all who can hear it.
+pub fn play_tone(to: Option<PlayerId>, tone: &Tone) -> Result<(), String> {
+    let players: Vec<_> = match to {
+        Some(player) => vec![player],
+        None => GUESTS.with_borrow(|guests| guests.0.keys().copied().collect()),
+    };
+    let now = Instant::now();
+    let mut receivers = Receivers::default();
+    for player in players {
+        let plays = with_told(player, |told| {
+            told.play(now, tone, |packet| transmit(player, packet))
+        });
+        match plays {
+            Some(true) => receivers.ready.push(player),
+            Some(false) => receivers.full.push(player),
+            None => {}
+        }
+    }
+    if receivers == Receivers::default() {
+        return Err("no player has a krp-script-hook that knows this".into());
+    }
+    // It has gone to those who are ready
+    receivers.send(|_| true)
 }
 
 pub fn runs_counterpart(id: ScriptId, player: PlayerId) -> bool {
@@ -825,12 +908,35 @@ mod tests {
     #[test]
     fn where_scripts_are_off_a_hook_still_says_who_it_is() {
         let mut guests = Guests::default();
-        for packet in [hello(3), runs("radio"), message("radio", &[1])] {
+        for packet in [runs("radio"), message("radio", &[1])] {
             let data = packet.to_server().unwrap();
             let news = guests.receive(Instant::now(), MAX, &data, |_| false);
             assert_eq!(news, None);
         }
+        let data = hello(3).to_server().unwrap();
+        guests.receive(Instant::now(), MAX, &data, |_| false);
         assert!(guests.0[&MAX].hook.is_some() && !guests.runs(MAX, "radio"));
+    }
+
+    #[test]
+    fn a_player_can_be_acted_on_once_a_new_hook_has_said_who_it_is() {
+        let mut guests = Guests::default();
+        receive(&mut guests, MAX, &runs("radio"));
+        let error = guests.check_acts(MAX).unwrap_err();
+        assert!(
+            error.contains("number 11 has no krp-script-hook"),
+            "{error}"
+        );
+        assert!(receive(&mut guests, MAX, &hello(4)).is_some());
+        assert_eq!(guests.check_acts(MAX), Ok(()));
+        // Again and again is no news
+        assert_eq!(receive(&mut guests, MAX, &hello(4)), None);
+        assert_eq!(receive(&mut guests, ZOE, &hello(3)), None);
+        let error = guests.check_acts(ZOE).unwrap_err();
+        assert!(
+            error.contains("1.2.3 of the player with the number 12 is too old"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -434,11 +434,15 @@ pub enum Event {
         #[allow(missing_docs)]
         number: i32,
     },
+    /// A server script can [act on this player's game](super#acting-on-a-players-game) from now on:
+    /// it has a krp-script-hook that knows how. Comes a moment after
+    /// [`PlayerJoined`](Self::PlayerJoined), or never.
+    HookReady(Player),
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 16;
+    pub(crate) const COUNT: u32 = 17;
 }
 
 #[cfg(test)]
