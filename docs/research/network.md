@@ -811,12 +811,12 @@ A dedicated server with `--private` and test scripts, and one guest on the same 
 | Level `0` in the record, and `0x0E` with `0` | 831 gave `0`; 839 no longer came to the server |
 | Level `2` and `0x0E` with `2` after that | 831 gave `2`, 850 still 25 |
 | Joining with the admin password | an admin when the scripts heard of him; the right could be taken and given back |
-| Orders 1, 3 and 4, a kick, a ban, a restart | each came once before the game did it. The ban and the restart took effect at once |
+| Orders 1 to 4, a kick, a ban, a restart | each was heard once. The session, the ban and the restart followed at once; what orders 2 and 3 did was not looked at |
 | Restart | the connection kept its id and level 2 |
 | Right after the restart, at the kart choice (client state `5`) | the server's entry was empty, and the record had state `2`, but the server took a poll, order 4 and a kick. Such a player's own vote doesn't count |
 | Restart with settings that were all zeros, so without a track | the server crashed (`0xC0000005`). With its own settings it did not |
 
-Not covered: more than one voter, a second admin, order 2, orders during a race, the admin's screens.
+Not covered: more than one voter, a second admin, orders during a race, the admin's screens.
 
 ## Unknowns
 
