@@ -10,9 +10,10 @@ use std::ffi::c_int;
 use krp_script_hook_host::bytes::{float, int};
 use krp_script_hook_host::results::{Current, is_valid, milliseconds};
 use krp_script_hook_host::scripts;
-use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
+use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
 
+use crate::players::Gone;
 use crate::{chat, messages, players, sessions};
 
 /// Game events; the first argument is mostly the client
@@ -20,6 +21,8 @@ const EVENT_START: c_int = 5;
 const STEP: c_int = 7;
 const PLAYER_LOADED: c_int = 9;
 const PLAYER_GONE: c_int = 10;
+/// A spectator has become a driver
+const PLAYER_DRIVES: c_int = 13;
 const EVENT_END: c_int = 14;
 const CHAT: c_int = 16;
 /// Of the end of an event: another one starts
@@ -62,13 +65,13 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
     match id {
         PLAYER_GONE => {
             // The game clears what it knows about the player
-            if let Some(player) = players::leave(PlayerId(a)) {
-                tell_left(player, LeaveReason(b));
+            if let Some(gone) = players::leave(PlayerId(a)) {
+                tell_left(gone, LeaveReason(b));
             }
         }
         EVENT_END if a == ANOTHER => {
-            for player in players::leave_all() {
-                tell_left(player, LeaveReason::RESTART);
+            for gone in players::leave_all() {
+                tell_left(gone, LeaveReason::RESTART);
             }
         }
         CHAT => {
@@ -82,7 +85,11 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
     }
 }
 
-fn tell_left(player: Player, reason: LeaveReason) {
+fn tell_left(gone: Gone, reason: LeaveReason) {
+    let Gone { player, back } = gone;
+    if let Some(back) = back {
+        scripts::event_later(back);
+    }
     messages::leave(&player);
     scripts::event_later(Event::PlayerLeft { player, reason });
 }
@@ -103,6 +110,11 @@ pub fn after(id: c_int, a: c_int, result: c_int) {
                 scripts::event_later(Event::PlayerJoined(player));
             }
         }
+        PLAYER_DRIVES => {
+            if let Some(player) = players::become_driver(PlayerId(a)) {
+                scripts::event_later(Event::BecameDriver(player));
+            }
+        }
         STEP => {
             if let Some(now) = step() {
                 let is_new = STARTED.take();
@@ -110,6 +122,9 @@ pub fn after(id: c_int, a: c_int, result: c_int) {
                 for event in changes(known, now) {
                     scripts::event_later(event);
                 }
+            }
+            for event in players::moves() {
+                scripts::event_later(event);
             }
         }
         _ => {}
