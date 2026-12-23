@@ -622,6 +622,8 @@ impl Context {
     /// at the script's [folder](Self::folder), and then at the game's, such as
     /// `misc\objs\cone.edf`.
     ///
+    /// A texture whose name in the file contains `MIRROR` is a mirror.
+    ///
     /// Loading a large one stops the game for a moment, so do it in the pit or before the start.
     pub fn load_model(
         &mut self,
