@@ -259,7 +259,8 @@ While tucked, the part of the steering beyond ±0.1 is multiplied by `1 - progre
 Runtime check (2026-12-22, `release14`), with the probe overriding 494 and 508 while driving straight:
 
 - With 508 at `1` and `0x24AC0` at `1`, a steering of `-0.3` arrived at `0x24DC0` as `-0.1`; with 508 at `0` it arrived as `-0.3`.
-- In a run where `0x24AE8` was `1`, tucking did not start.
+- In a run where `0x24AE8` was `1`, tucking did not start. That is the head looking to a side, here from a wheel whose axis at rest turned the driver's head. It keeps tucking from starting from an amount (`0x24AEC`) of `0.1` on (`0x1d6e00`, read).
+- With the head straight, `0x1364` of the 512 struct followed 508 for the player's kart, standing and at 8 m/s, and in the slot of a simulated driver who sent it. Turning the wheel to 0.5 didn't end it. The probe overrides 508 with `0` from the start, so `tuck off` comes first (observed 2026-12-23).
 - The player's wheel, untouched, sent `1` in some runs and `0` in others. A plugin that drives by itself must override 508 too: without that, the kart missed the test track's first bend and hit the wall.
 
 ## Camera

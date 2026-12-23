@@ -24,8 +24,15 @@ const OPEN_HIT_COUNT: usize = 0x6150;
 const HITS: usize = 0x6158;
 const HIT_SIZE: usize = 36;
 
-/// What the engine notes in a vehicle for collisions lies before this.
+/// What the engine notes in a vehicle for the collisions of its body and wheels lies before this.
 const VEHICLE_SIZE: usize = 0x37E98;
+// In a vehicle: how many parts its bodywork has, followed by their place
+const PLAYER_PARTS: usize = 0x23318;
+const REMOTE_PARTS: usize = 0x235E8;
+// In a part
+const PART_SIZE: usize = 0x6E0;
+const PART_NOTE: usize = 0x358;
+const PART_IS_LOOSE: usize = 0x610;
 
 /// One side of a contact.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +76,8 @@ fn pair(first: Side, second: Side) -> Option<(Pair, bool)> {
         Side::Wall => (kart, HitKind::WALL, 0),
     };
     match (first, second) {
+        // A kart and the part that it has just lost
+        _ if first == second => None,
         (Side::Player(kart), other) => Some((of(kart, other), false)),
         (other, Side::Player(kart)) => Some((of(kart, other), true)),
         // The same way round every time
@@ -105,8 +114,12 @@ impl Meeting {
 }
 
 impl Touch {
-    /// An entry of the engine's list; nothing if it isn't in use.
-    fn decode(entry: &[u8; CONTACT_SIZE], side: impl Fn(usize) -> Option<Side>) -> Option<Self> {
+    /// An entry of the engine's list; nothing if it isn't in use. Of the sides it wants to know
+    /// whether that is a part that has just broken off.
+    fn decode(
+        entry: &[u8; CONTACT_SIZE],
+        side: impl Fn(usize) -> Option<(Side, bool)>,
+    ) -> Option<Self> {
         /// The first moment, kept for the game's sounds
         const FIRST: usize = 0x74;
         let steps = int(entry, 0x14);
@@ -118,11 +131,14 @@ impl Touch {
             let bytes = entry[offset..offset + 8].try_into().unwrap_or_default();
             usize::from_le_bytes(bytes)
         };
-        let (pair, is_swapped) = pair(side(place(0))?, side(place(8))?)?;
+        let [(first, first_broke), (second, second_broke)] = [side(place(0))?, side(place(8))?];
+        let (pair, is_swapped) = pair(first, second)?;
+        let has_broken = first_broke || second_broke;
         Some(Self {
             pair,
             id: int(entry, 0x10),
-            steps,
+            // What the part touches now is no longer up to the kart
+            steps: if has_broken { 0 } else { steps },
             hit: has_hit
                 .then(|| Meeting::read(entry, FIRST + 0xC, FIRST + 0x18, FIRST + 0x24, is_swapped)),
             now: Meeting::read(entry, 0x28, 0x34, 0x24, is_swapped),
@@ -148,11 +164,14 @@ fn changes(pair: Pair, before: &[Touch], now: &[Touch]) -> Vec<Event> {
         let known = old(touch).and_then(|old| old.hit);
         touch.hit.filter(|hit| known != Some(*hit))
     };
-    let goes_on = now.iter().any(|touch| {
-        new_hit(touch).is_none()
-            && old(touch).is_some_and(|old| old.steps > 0 && old.steps <= touch.steps)
-    });
-    if goes_on {
+    let has_bounced = |touch: &Touch| {
+        let old = old(touch).filter(|old| old.steps > 0);
+        old.is_some_and(|old| new_hit(touch).is_some() || old.steps > touch.steps)
+    };
+    let goes_on = now
+        .iter()
+        .any(|touch| touch.steps > 0 && !has_bounced(touch));
+    if touches(&before) && goes_on {
         return vec![];
     }
     let ended = Event::ContactEnded {
@@ -192,9 +211,38 @@ fn all_changes(before: &[Touch], now: &[Touch]) -> Vec<Event> {
         .collect()
 }
 
+/// A part of a kart's bodywork, which the engine notes on its own.
+struct Part {
+    place: usize,
+    side: Side,
+    is_loose: bool,
+}
+
+/// # Safety
+/// There must be a vehicle at this place, with its parts at this offset.
+unsafe fn parts(vehicle: usize, offset: usize, side: Side) -> Vec<Part> {
+    // As many as the engine's state of a vehicle has room for
+    const MOST: i32 = 15;
+    // SAFETY: guaranteed by the caller; the list has as many parts as it says.
+    unsafe {
+        let count = (vehicle + offset) as *const i32;
+        let list = ((vehicle + offset + 8) as *const usize).read_unaligned();
+        let count = if list == 0 { 0 } else { count.read_unaligned() };
+        (0..count.clamp(0, MOST) as usize)
+            .map(|index| list + PART_SIZE * index)
+            .map(|part| Part {
+                place: part + PART_NOTE,
+                side,
+                is_loose: ((part + PART_IS_LOOSE) as *const i32).read_unaligned() != 0,
+            })
+            .collect()
+    }
+}
+
 /// Everything in the world that can touch something, by where the engine notes it.
 struct Sides {
     vehicles: Vec<(usize, Side)>,
+    parts: Vec<Part>,
     walls: usize,
     objects: usize,
     object_count: usize,
@@ -213,19 +261,44 @@ impl Sides {
                 Some((vehicle.address(), side))
             })
             .collect();
+        // SAFETY: the vehicles are on the track.
+        let mut all_parts: Vec<_> = vehicles
+            .iter()
+            .flat_map(|(vehicle, side)| unsafe { parts(*vehicle, PLAYER_PARTS, *side) })
+            .collect();
         for (number, body) in state::remote_bodies() {
-            vehicles.extend(remote_object(body).map(|object| (object, Side::Kart(number))));
+            let Some(object) = remote_object(body) else {
+                continue;
+            };
+            let side = Side::Kart(number);
+            vehicles.push((object, side));
+            // SAFETY: the engine has just found it.
+            all_parts.extend(unsafe { parts(object, REMOTE_PARTS, side) });
         }
         Self {
             vehicles,
+            parts: all_parts,
             walls: game::base() + objects::WORLD + WALLS,
             objects: in_world(OBJECTS),
             object_count: in_world::<i32>(OBJECT_COUNT).max(0) as usize,
         }
     }
 
-    /// The list can still have a kart that is gone, so nothing is read from the place itself.
-    fn find(&self, place: usize) -> Option<Side> {
+    /// Also tells whether it is a part that no longer hangs on its kart. The list can still have a
+    /// kart that is gone, so nothing is read from the place itself.
+    fn find(&self, place: usize) -> Option<(Side, bool)> {
+        let part = self.parts.iter().find(|part| part.place == place);
+        part.map(|part| (part.side, part.is_loose))
+            .or_else(|| Some((self.find_whole(place)?, false)))
+    }
+
+    /// The places of the parts that lie around.
+    fn loose(&self) -> Vec<usize> {
+        let loose = self.parts.iter().filter(|part| part.is_loose);
+        loose.map(|part| part.place).collect()
+    }
+
+    fn find_whole(&self, place: usize) -> Option<Side> {
         if place == self.walls {
             return Some(Side::Wall);
         }
@@ -297,8 +370,9 @@ fn remote_hits() -> Vec<Touch> {
         .collect()
 }
 
-/// Everything that karts touch, or have touched since the game last drew the track.
-fn touches() -> Vec<Touch> {
+/// Everything that karts touch, or have touched since the game last drew the track. A part that has
+/// come off counts as long as `loose` hasn't it, for the hit that broke it.
+fn touches(loose: &mut Vec<usize>) -> Vec<Touch> {
     // A replay of the running session shows the karts elsewhere
     if !state::has_sessions() || state::is_replay(&state::screen()) {
         return vec![];
@@ -307,15 +381,21 @@ fn touches() -> Vec<Touch> {
     let sides = Sides::new();
     let mut touches: Vec<_> = entries
         .iter()
-        .filter_map(|entry| Touch::decode(entry, |place| sides.find(place)))
+        .filter_map(|entry| {
+            let find = |place| sides.find(place).filter(|_| !loose.contains(&place));
+            Touch::decode(entry, find)
+        })
         .collect();
+    *loose = sides.loose();
     touches.extend(remote_hits());
     touches
 }
 
 /// What a kart touches right now.
 pub fn contacts(kart: i32) -> Vec<Contact> {
-    let touching = touches().into_iter().filter(|touch| touch.steps > 0);
+    let touching = touches(&mut vec![])
+        .into_iter()
+        .filter(|touch| touch.steps > 0);
     let seen_by_kart = touching.filter_map(|touch| {
         let contact = touch.now.contact(touch.pair);
         if contact.number == kart {
@@ -332,13 +412,14 @@ pub fn contacts(kart: i32) -> Vec<Contact> {
 }
 
 thread_local! {
-    static WATCHED: RefCell<Vec<Touch>> = const { RefCell::new(vec![]) };
+    /// What touched at the last look, and which parts were loose.
+    static WATCHED: RefCell<(Vec<Touch>, Vec<usize>)> = const { RefCell::new((vec![], vec![])) };
 }
 
 /// Looks for what has begun and ended. For every frame, after the physics and before the game draws.
 pub fn watch() -> Vec<Event> {
-    let now = touches();
-    WATCHED.with_borrow_mut(|watched| {
+    WATCHED.with_borrow_mut(|(watched, loose)| {
+        let now = touches(loose);
         let events = all_changes(watched, &now);
         *watched = now;
         events
@@ -354,14 +435,17 @@ mod tests {
     use super::*;
 
     const PLAYER: usize = 100;
+    /// A part that has just come off the player's kart.
+    const BROKEN: usize = 150;
     const WALL: usize = 200;
     const SPAWNED: usize = 300;
 
-    fn side(place: usize) -> Option<Side> {
+    fn side(place: usize) -> Option<(Side, bool)> {
         match place {
-            PLAYER => Some(Side::Player(7)),
-            WALL => Some(Side::Wall),
-            SPAWNED => Some(Side::Kart(-3)),
+            PLAYER => Some((Side::Player(7), false)),
+            BROKEN => Some((Side::Player(7), true)),
+            WALL => Some((Side::Wall, false)),
+            SPAWNED => Some((Side::Kart(-3), false)),
             _ => None,
         }
     }
@@ -454,6 +538,14 @@ mod tests {
     }
 
     #[test]
+    fn the_hit_that_breaks_a_part_off_counts() {
+        let broken = |steps, first| touch(&entry([BROKEN, WALL], steps, first));
+        assert_eq!(show(&[], &broken(3, Some(9.0))), [Some(9.0), None]);
+        // What the part then does on its own doesn't
+        assert!(show(&[], &broken(3, None)).is_empty());
+    }
+
+    #[test]
     fn several_parts_of_a_kart_are_one_contact() {
         let mut both = at_wall(3, Some(2.0));
         both.push(Touch {
@@ -465,6 +557,10 @@ mod tests {
             ..both[0]
         });
         assert_eq!(show(&[], &both), [Some(6.0)]);
+        // Another part goes on touching
+        let mut other = at_wall(1, Some(1.0));
+        other[0].id = 125;
+        assert!(show(&both, &other).is_empty());
         let one_left = at_wall(9, None);
         assert!(show(&both, &one_left).is_empty());
         assert_eq!(show(&one_left, &[]), [None]);

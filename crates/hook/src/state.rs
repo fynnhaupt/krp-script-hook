@@ -10,7 +10,7 @@ use std::ffi::{CStr, c_char, c_int};
 use krp_script_hook_host::bytes::text;
 use krp_script_hook_host::kart::{BLOCK_SIZE, Block, TYRES_SIZE, Tyres};
 use krp_script_hook_host::results::{self, Current};
-use krp_script_hook_host::track::{self, World};
+use krp_script_hook_host::track::World;
 use krp_script_hook_sdk::{
     BodyworkPart, Driver, EventKind, Ground, Kart, KartLook, KartState, Lap, Player, Pose, Segment,
     Session, SessionKind, SessionState, Standing, Text, TrackInfo, TrackPosition, Vec3,
@@ -643,7 +643,8 @@ pub fn track() -> Option<TrackInfo> {
 
 /// The world with the track of the open event.
 fn world() -> Option<World> {
-    is_open().then_some(track::CLIENT)
+    // SAFETY: an event is open, so the game is hooked. This runs on the main thread.
+    is_open().then(|| unsafe { World::client() })
 }
 
 pub fn centre_line() -> Vec<Segment> {

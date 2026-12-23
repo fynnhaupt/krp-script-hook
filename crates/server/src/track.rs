@@ -3,14 +3,15 @@
 
 use krp_script_hook_host::places::Stall;
 use krp_script_hook_host::results::SERVER;
-use krp_script_hook_host::track::{self, World};
+use krp_script_hook_host::track::World;
 use krp_script_hook_sdk::{Checkpoint, EventKind, Ground, Pose, Segment, TrackPosition, Vec3};
 
 use crate::sessions;
 
 /// The world with the track of the event.
 fn world() -> Option<World> {
-    (sessions::event_kind() != EventKind::NONE).then_some(track::SERVER)
+    // SAFETY: the server has an event, so the game is hooked. This runs on the main thread.
+    (sessions::event_kind() != EventKind::NONE).then(|| unsafe { World::server() })
 }
 
 pub fn centre_line() -> Vec<Segment> {

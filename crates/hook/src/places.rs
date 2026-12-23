@@ -2,7 +2,7 @@
 //! Addresses are RVAs for `release14`.
 
 use krp_script_hook_host::results::{CLIENT, SERVER};
-use krp_script_hook_host::track;
+use krp_script_hook_host::track::World;
 use krp_script_hook_sdk::{Checkpoint, Pose, TrackPosition, Vec3};
 
 use crate::{game, state};
@@ -81,7 +81,7 @@ pub fn checkpoints() -> Vec<Checkpoint> {
         return vec![];
     }
     // SAFETY: as above. The player's world has the same track.
-    unsafe { SERVER.checkpoints(track::CLIENT) }.collect()
+    unsafe { SERVER.checkpoints(World::client()) }.collect()
 }
 
 #[cfg(test)]

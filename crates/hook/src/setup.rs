@@ -329,8 +329,11 @@ impl Description {
         const DRIVE: usize = 7444;
         let speed = |offset: usize| self.float(offset) * 60.0;
         let limiters = self.int(7452);
+        let is_electric = self.int(0) != 0;
+        let last = self.count(self.choices(SetupItem::FUEL)) - 1;
+        let fullest = self.value(SetupItem::FUEL, last).unwrap_or(0.0);
         KartInfo {
-            is_electric: self.int(0) != 0,
+            is_electric,
             has_clutch: self.int(DRIVE) != 0,
             gears: self.int(7440),
             idle_rpm: speed(7448),
@@ -339,12 +342,8 @@ impl Description {
             limiter_rpm: if limiters > 0 { speed(7456) } else { 0.0 },
             best_temperature: self.float(7476),
             alarm_temperatures: [self.float(7480), self.float(7484)],
-            tank: self
-                .value(
-                    SetupItem::FUEL,
-                    self.count(self.choices(SetupItem::FUEL)) - 1,
-                )
-                .unwrap_or(0.0),
+            // An electric kart has the choices of fuel too
+            tank: if is_electric { 0.0 } else { fullest },
         }
     }
 }
@@ -405,6 +404,28 @@ mod tests {
 
     fn change(item: SetupItem, index: i32) -> SetupChange {
         SetupChange { item, index }
+    }
+
+    #[test]
+    fn tells_what_a_kart_is_built_for() {
+        let mut description = Description([0; DESCRIPTION_SIZE]);
+        let mut put = |offset: usize, bytes: [u8; 4]| {
+            description.0[offset..offset + 4].copy_from_slice(&bytes);
+        };
+        // From 1 l in steps of 0.5 l
+        put(8, 1_f32.to_le_bytes());
+        put(12, 0.5_f32.to_le_bytes());
+        put(16, 16_i32.to_le_bytes());
+        put(7440, 6_i32.to_le_bytes());
+        put(7456, 250_f32.to_le_bytes());
+        put(7468, 200_f32.to_le_bytes());
+        let info = description.info();
+        assert_eq!((info.gears, info.shift_rpm, info.tank), (6, 12_000.0, 9.0));
+        // The speed of a limiter that isn't there
+        assert_eq!(info.limiter_rpm, 0.0);
+        // Electric karts have the choices of fuel too
+        description.0[0] = 1;
+        assert_eq!(description.info().tank, 0.0);
     }
 
     #[test]
