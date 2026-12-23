@@ -86,9 +86,12 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
 }
 
 fn tell_left(gone: Gone, reason: LeaveReason) {
-    let Gone { player, back } = gone;
-    if let Some(back) = back {
-        scripts::event_later(back);
+    let Gone {
+        player,
+        went_to_pit,
+    } = gone;
+    if let Some(event) = went_to_pit {
+        scripts::event_later(event);
     }
     messages::leave(&player);
     scripts::event_later(Event::PlayerLeft { player, reason });

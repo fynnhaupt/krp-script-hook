@@ -296,7 +296,7 @@ pub enum Event {
     DroveOut(Player),
     /// A driver's kart isn't on the track any more: back in the pit, disqualified in a race, taken
     /// off as another session began, or gone, and then [`PlayerLeft`](Self::PlayerLeft) follows.
-    /// Comes exactly once after each [`DroveOut`](Self::DroveOut).
+    /// Comes exactly once after each [`DroveOut`](Self::DroveOut), unless the server ends before.
     WentToPit(Player),
     /// A spectator has become a driver, and has a race number from now on.
     BecameDriver(Player),

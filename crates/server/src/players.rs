@@ -206,7 +206,12 @@ pub fn moves() -> Vec<Event> {
     JOINED.with_borrow_mut(|joined| {
         connected()
             .filter_map(|player| {
-                let before = std::mem::replace(joined.get_mut(&player.id)?, player);
+                let known = joined.get_mut(&player.id)?;
+                // Until the scripts are told that a spectator drives
+                if known.is_spectator {
+                    return None;
+                }
+                let before = std::mem::replace(known, player);
                 moved(&before, player)
             })
             .collect()
@@ -227,16 +232,16 @@ pub struct Gone {
     /// As last seen
     pub player: Player,
     /// If the scripts believe that the kart is on the track: what ends that
-    pub back: Option<Event>,
+    pub went_to_pit: Option<Event>,
 }
 
 /// Forgets a player whom the scripts know. Must come before the game clears the entry.
 pub fn leave(id: PlayerId) -> Option<Gone> {
     let before = JOINED.with_borrow_mut(|joined| joined.remove(&id))?;
-    let player = find(id).unwrap_or(before);
+    let player = in_pit(find(id).unwrap_or(before));
     Some(Gone {
         player,
-        back: moved(&before, in_pit(player)),
+        went_to_pit: moved(&before, player),
     })
 }
 

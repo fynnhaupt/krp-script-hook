@@ -341,13 +341,21 @@ Arguments follow the id. All return `0` on success unless noted.
 
 Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts it with new settings, 793 reads a kart's state, 791 sends a session message to one client and 790 to all, 811 makes the server [announce itself](#master-server).
 
+### Bans
+
+**The game bans an address with its port, not a player.** `0x304100`, behind engine call 808 with `1`, notes the network address of the client (40 bytes at `+0x8` of his record) through `0x303e60`, in a ring of 1,024 at `0x989E60` with the count at `0x989E40`. Then it removes him, and game event 10 with reason `6` comes within the call. At the login `0x304340` looks for the address with `0x303df0`, which compares IP address and port (read). The list is gone when the server ends.
+
+Runtime check (2026-12-23, `release14`, a dedicated server with `--private` and one guest on the same PC, `-clientport` 44611): after 808 with `1` the guest didn't get in again from the same port, but did from port 44612 with the same licence.
+
+So a ban that should hold needs the GUID: it is in the login data of 778 at offset 428, 9 bytes, while game event 8 runs, and a handler that returns `3` there ("license banned") refuses the client. With that, the same licence didn't get in from port 44613 either.
+
 Server calls for chat and rights, all used in the running game ([two-clients.md](two-clients.md#commands-for-checks)):
 
 | Id | Engine function | Arguments | Does |
 | -- | --------------- | --------- | ---- |
 | 802 | `0x309c00` | `(text, client id)` | sends chat from the server, to everyone with `-1` |
 | 803 | `0x305ab0` | `(out client id, out private, out text)` | reads the last chat message that reached the server; `1` if there is none |
-| 808 | `0x304170` | `(client id, ban)` | removes a client. Returns `1` for the client in the server's own process |
+| 808 | `0x304170` | `(client id, ban)` | removes a client, with `1` also [bans](#bans) him. Returns `1` for the client in the server's own process |
 | 810 | `0x304190` | `(client id)` | gives a client privilege level 2 |
 
 The login data (843) is 464 bytes: name at `0`, then 32 bytes each for kart (`32`), bodywork (`64`) and paint (`96`); further looks from `132` to `387` in the order of the kart slot; race number at `388`; entity id at `424`; rating values at `448` and `452`; spectator at `456`; name colour at `460`. The license ids at `428` (18 bytes) are cleared by the server before it passes the data on, so other players' ids are not in it.

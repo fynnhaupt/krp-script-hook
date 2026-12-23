@@ -162,8 +162,10 @@ pub fn in_race(number: i32, deed: &str) -> Result<(Current, DriverState), String
             .iter()
             .any(|driver| driver.number == number && driver.is_connected);
     check_race(event_kind(), now.kind(), is_here, deed)?;
-    let state = with_karts().map_or(DriverState::RACING, |now| now.driver_state(number).0);
-    Ok((now, state))
+    if !now.is_in_use {
+        return Err("this race has no drivers yet".into());
+    }
+    Ok((now, now.driver_state(number).0))
 }
 
 /// The game's own function doesn't check whether the driver is out already.

@@ -331,7 +331,7 @@ Observed, callbacks in the guest when a second driver is in the entry list. The 
 - **`RaceClassification`** had two entries. The driver who left stays listed with his best lap. The guest had no lap yet, and his gap (`+0x18`) was minus the leader's best time. `+0x24` was `1` in the pit and `0` on track.
 - **`RaceTrackPosition`** had only the kart on track.
 
-Not covered: two drivers connected at once (see [two-drivers.md](two-drivers.md)), polls, a ban, ping limits. A password and private chat from the server were checked with a [dedicated server](dedicated-server.md#joining-it).
+Not covered: two drivers connected at once (see [two-drivers.md](two-drivers.md)), polls, ping limits. A ban was checked [later](network.md#bans). A password and private chat from the server were checked with a [dedicated server](dedicated-server.md#joining-it).
 
 ## Unknowns
 

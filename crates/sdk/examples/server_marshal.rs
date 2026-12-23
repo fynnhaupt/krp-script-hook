@@ -43,6 +43,9 @@ impl Marshal {
             return Err(Error::new("no driver has this race number"));
         };
         context.ban(player.id)?;
+        if player.guid.is_empty() {
+            return Err(Error::new("banned only until the server ends: no GUID"));
+        }
         self.banned.push(player.guid.to_string());
         OpenOptions::new()
             .create(true)
@@ -54,19 +57,27 @@ impl Marshal {
 
     fn obey(&mut self, context: &mut Context, chat: &ChatMessage) {
         let words: Vec<_> = chat.text.split_whitespace().collect();
-        let (command, numbers) = match words.split_first() {
-            Some((command, rest)) => (*command, rest.iter().flat_map(|word| word.parse().ok())),
-            None => return,
-        };
-        let numbers: Vec<i32> = numbers.collect();
-        let result = match (command, numbers[..].as_ref()) {
-            ("/penalty", &[number, seconds]) => {
-                context.give_penalty(number, Offence::CUTTING, seconds.unsigned_abs())
-            }
-            ("/last", &[number]) => context.drop_to_last(number, Offence::JUMP_START),
-            ("/ban", &[number]) => self.ban(context, number),
+        let result = match words[..] {
+            ["/penalty", number, seconds] => match (number.parse(), seconds.parse()) {
+                (Ok(number), Ok(seconds)) => {
+                    context.give_penalty(number, Offence::CUTTING, seconds)
+                }
+                _ => Err(Error::new("write /penalty <number> <seconds>")),
+            },
+            ["/last", number] => match number.parse() {
+                Ok(number) => context.drop_to_last(number, Offence::JUMP_START),
+                Err(_) => Err(Error::new("write /last <number>")),
+            },
+            ["/ban", number] => match number.parse() {
+                Ok(number) => self.ban(context, number),
+                Err(_) => Err(Error::new("write /ban <number>")),
+            },
             _ => return,
         };
+        // A marshal can ban himself
+        if context.player(chat.player.id).is_none() {
+            return;
+        }
         // The players' games show a penalty by themselves
         let answer = result.map_or_else(|error| error.to_string(), |()| "Done.".to_owned());
         let short: String = answer.chars().take(99).collect();
