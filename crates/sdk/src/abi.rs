@@ -18,6 +18,7 @@ use crate::object::{LampLight, Mount};
 use crate::replay::{Replay, TimeSpan};
 use crate::session::{ChatLine, Light, SessionPlan, Weather};
 use crate::sound::{GameSound, Playback, SoundGroup};
+use crate::view::{HudPart, KartPart, ViewValue};
 use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
 
 /// The version of this interface, as a script and the hook each were built with it.
@@ -33,7 +34,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 11,
+    minor: 13,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -496,6 +497,33 @@ pub struct Api {
     pub release_paints: unsafe extern "C" fn(ScriptId, kart: i32),
     /// Sends a message to the server script of the same name.
     pub send_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
+    /// Copies a value of the server script's shared state, at most `room` bytes, and writes its
+    /// size; or returns [`NOTHING`].
+    pub state: unsafe extern "C" fn(
+        ScriptId,
+        key: Str,
+        buffer: *mut u8,
+        room: usize,
+        size: *mut usize,
+    ) -> Status,
+    /// Holds a part of the game's HUD shown or hidden.
+    pub hold_hud: unsafe extern "C" fn(ScriptId, HudPart, is_shown: bool) -> Status,
+    /// Leaves a part of the HUD to the player's choice.
+    pub release_hud: unsafe extern "C" fn(ScriptId, HudPart),
+    /// Holds a value of the player's view.
+    pub hold_view_value: unsafe extern "C" fn(ScriptId, ViewValue, amount: f32) -> Status,
+    /// Leaves a value of the view to the player's choice.
+    pub release_view_value: unsafe extern "C" fn(ScriptId, ViewValue),
+    /// Hides a part of a kart.
+    pub hold_hidden: SetKart<KartPart>,
+    /// Shows a part of a kart again.
+    pub release_hidden: unsafe extern "C" fn(ScriptId, kart: i32, KartPart),
+    /// Saves a picture of the screen into a folder; a relative path starts at the script's folder.
+    pub take_screenshot: unsafe extern "C" fn(ScriptId, folder: Str) -> Status,
+    /// Asks the server for the karts around a point.
+    pub hold_watch_point: unsafe extern "C" fn(ScriptId, point: Vec3) -> Status,
+    /// Asks the server for the karts around the game's own camera again.
+    pub release_watch_point: unsafe extern "C" fn(ScriptId),
     /// Pushes a kart in every step of the simulation, in newtons along the axes of the world.
     pub hold_force: SetKart<Vec3>,
     /// Stops pushing a kart.

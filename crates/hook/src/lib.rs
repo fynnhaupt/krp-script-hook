@@ -5,6 +5,7 @@ mod chat;
 pub mod events;
 mod fonts;
 mod forces;
+mod hidden;
 pub mod host;
 mod input;
 mod karts;
@@ -18,6 +19,7 @@ mod race;
 mod replay;
 mod scene;
 mod screen;
+mod screenshot;
 mod session_message;
 mod setup;
 mod sounds;
@@ -25,6 +27,8 @@ mod state;
 mod swap;
 mod time;
 mod vehicle;
+mod view;
+mod watch;
 mod wave;
 mod weather;
 mod window;
@@ -82,6 +86,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
         READ_MESSAGE => protect("a session message", session_message::receive),
         WORLD => {
             protect("the karts", karts::pose);
+            protect("hidden parts", hidden::hide);
             IS_WORLD_DRAWN.set(true);
         }
         _ => {}
@@ -90,6 +95,10 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     camera::change(call);
     time::change(call);
     looks::change(call);
+    watch::change(call);
+    if view::change(call) {
+        return true;
+    }
     if sounds::change(call) || weather::change(call) || replay::change(call) {
         return true;
     }
@@ -129,7 +138,9 @@ fn frame() {
     karts::frame();
     host::frame(elapsed);
     camera::frame(elapsed);
+    view::frame();
     looks::frame();
+    hidden::frame();
     sounds::frame();
     race::frame(elapsed);
     weather::frame(elapsed);
@@ -168,6 +179,7 @@ fn notice() -> Option<String> {
 
 fn on_swap(dc: HDC) {
     protect("drawing over the picture", || {
+        view::end_drawing();
         // SAFETY: the game is about to swap the buffers of its window, on its main thread.
         unsafe {
             let window = WindowFromDC(dc);
@@ -293,6 +305,7 @@ pub unsafe extern "C" fn Startup(user_data_folder: *const c_char) -> c_int {
 #[unsafe(no_mangle)]
 pub extern "C" fn Shutdown() {
     protect("the shutdown", || {
+        view::end_drawing();
         host::stop_all();
         // SAFETY: the game calls `Shutdown` on its main thread.
         unsafe {

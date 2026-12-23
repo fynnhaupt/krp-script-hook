@@ -18,6 +18,12 @@ Which settings the game has, where they are stored, which global variable holds 
 
 A change to a global lasts until the game ends. It can still end up in `profile.ini`: the options screen copies the globals when it opens and writes all of its keys when the player confirms any change, also the ones a script changed (observed); `showfps` is always written at the end. So put the player's values back when the script is done. To make a change permanent, write the file as well as the global, or the options screen writes the old value back.
 
+### A value only while the picture is made
+
+The settings of the view and the HUD are read only while the open track screen makes its picture, `mtrack` or `mtrackm` in their event 5. That begins with engine call 164 and ends before 948, which lets the plugins draw. The options, leaving the track and closing the game, which save, all come at other times of the [frame](frame-order.md). So a hook can put a script's value there at 164 and the player's back at 948, and nothing has to be done when a script crashes or the game closes (observed 2026-12-23, `release14`: with ten values held, `profile.ini` was written but unchanged after leaving the track, after opening the options and saving them, after closing the game, and after a crash of the script; the settings themselves had the player's values right after the crash).
+
+Engine call 164 also comes while a track opens, and the settings of the view are loaded after it. A value put there then would last. So do it only in a frame that began with the track screen open.
+
 ## Files
 
 The user data folder is `Documents\PiBoSo\Kart Racing Pro\` when `[windows] compatibility` in `core.ini` is not `0` (`0x1a8540`). The shipped `core.ini` sets it to `1`. Without it, the folder is the game folder.

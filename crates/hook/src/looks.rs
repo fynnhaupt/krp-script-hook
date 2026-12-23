@@ -389,16 +389,26 @@ fn paint(block: usize, paints: &[Paint]) {
 
 /// The models of a kart, from outside and in the cockpit.
 fn parts(block: usize) -> Vec<c_int> {
+    PARTS.iter().flat_map(|part| models(block, *part)).collect()
+}
+
+/// The models of one part, from outside and in the cockpit.
+fn models(block: usize, part: usize) -> impl Iterator<Item = c_int> {
     let sets = if read(block, HAS_COCKPIT) == 0 {
         &[0][..]
     } else {
         &[0, COCKPIT]
     };
     sets.iter()
-        .flat_map(|set| PARTS.map(|part| set + part))
-        .map(|place| read(block, place))
+        .map(move |set| read(block, set + part))
         .filter(|handle| *handle != 0)
-        .collect()
+}
+
+/// The models of one part of a kart, by its place in the block.
+pub fn part(kart: i32, part: usize) -> impl Iterator<Item = c_int> {
+    block(kart)
+        .into_iter()
+        .flat_map(move |block| models(block, part))
 }
 
 #[cfg(test)]

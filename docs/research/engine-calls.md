@@ -572,7 +572,7 @@ The server runs in the player's own game as well, whenever he is not a client of
 | 800 | `0x309ac0` | `(client, out kind, out size, out data)` | Data that a client sent with 840 (game event 20): `1` and `32` for tyre wear. Returns `1` before that (observed) |
 | 801 | `0x309b30` | `(client, out int)` | `1` while the player is away, as his client reports with 837 (observed) |
 | 807 | `0x309d30` | `(client, int may vote, int vote)` | Sets whether a client may vote in the running poll, and its vote |
-| 808 | `0x304170` | `(client, int ban)` | Removes a client (observed); with `1` he is banned (read) |
+| 808 | `0x304170` | `(client, int ban)` | Removes a client; with `1` his [address is banned](network.md#bans) (both observed) |
 | 810 | `0x304190` | `(client)` | Makes a client an admin of level 2 (console command `admin`). 831 on his side goes from `0` to `2` (observed) |
 
 **Karts and track surface**
@@ -658,7 +658,7 @@ Runtime check (2026-12-22, `release14`; a [dedicated server of our own with a ho
 - **Joining** makes these client calls, in this order: 823, 848, 844, 825, 826, 845, 847, 824, 854 (first call of each).
 - **Server events in a session** for one guest: 8 (wants in), 11 (starts loading), 9 (checksums), 18 (setup).
 
-Not covered: 807, 838, 846 and 862 with kinds `1` and `2`, bans, whitelist, anything that needs two guests (840 with a setup, 779, 843 of another player).
+Not covered: 807, 838, 846 and 862 with kinds `1` and `2`, whitelist, anything that needs two guests (840 with a setup, 779, 843 of another player).
 
 ## Master server (877–887)
 

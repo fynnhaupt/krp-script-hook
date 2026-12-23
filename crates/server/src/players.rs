@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 
 use krp_script_hook_host::bytes::{float, int, pose, text, vector};
 use krp_script_hook_host::game;
-use krp_script_hook_sdk::server::{Kart, Player, PlayerId};
+use krp_script_hook_sdk::server::{Event, Kart, Player, PlayerId};
 use krp_script_hook_sdk::{Text, Vec3};
 
+use crate::bans;
 use crate::sessions::{self, Stall};
 
 const ENTRIES: usize = 0x4104C0;
@@ -31,6 +32,8 @@ const PIT_VIEW_TOLERANCE: f32 = 1.5;
 
 /// Engine call: removes a client, and bans it if wanted
 const REMOVE: i32 = 808;
+/// Engine call: whether a player is away
+const IS_AWAY: i32 = 801;
 
 thread_local! {
     /// Who has finished loading, as last seen: whom the scripts know
@@ -96,13 +99,15 @@ impl Entry<'_> {
     }
 
     fn player(&self) -> Player {
-        let on_track = int(self.0, 0x3114) != 0;
+        let is_spectator = int(self.0, 0xC) != 0;
+        // For a spectator the game leaves it as whoever had this entry before
+        let on_track = !is_spectator && int(self.0, 0x3114) != 0;
         Player {
             id: PlayerId(int(self.0, 0x1BC)),
             name: text(&self.0[0x10..0x50]),
             guid: guid(&self.0[0x1C0..0x1C0 + GUID_SIZE]),
             number: int(self.0, 0x208),
-            is_spectator: int(self.0, 0xC) != 0,
+            is_spectator,
             on_track,
             may_watch: false,
         }
@@ -112,7 +117,7 @@ impl Entry<'_> {
     fn kart(&self) -> Option<Kart> {
         let is_known = int(self.0, 0x224) != 0;
         let player = self.player();
-        (is_known && player.on_track && !player.is_spectator).then(|| Kart {
+        (is_known && player.on_track).then(|| Kart {
             number: player.number,
             pose: pose(self.0, 0x228),
             velocity: vector(self.0, 0x274),
@@ -177,21 +182,71 @@ pub fn karts() -> Vec<Kart> {
     entries().filter_map(|entry| entry.kart()).collect()
 }
 
-/// Notes that a player has finished loading.
+/// Notes that a player has finished loading, and is in the pit.
 pub fn join(id: PlayerId) -> Option<Player> {
-    let player = find(id)?;
+    let player = in_pit(find(id)?);
     JOINED.with_borrow_mut(|joined| joined.insert(id, player));
     Some(player)
 }
 
+/// Notes that a spectator whom the scripts know drives from now on.
+pub fn become_driver(id: PlayerId) -> Option<Player> {
+    is_joined(id).then(|| join(id)).flatten()
+}
+
+fn in_pit(player: Player) -> Player {
+    Player {
+        on_track: false,
+        ..player
+    }
+}
+
+/// What has changed since the last time about who is on the track. The game tells it nowhere.
+pub fn moves() -> Vec<Event> {
+    JOINED.with_borrow_mut(|joined| {
+        connected()
+            .filter_map(|player| {
+                let known = joined.get_mut(&player.id)?;
+                // Until the scripts are told that a spectator drives
+                if known.is_spectator {
+                    return None;
+                }
+                let before = std::mem::replace(known, player);
+                moved(&before, player)
+            })
+            .collect()
+    })
+}
+
+fn moved(before: &Player, now: Player) -> Option<Event> {
+    match (before.on_track, now.on_track) {
+        (false, true) => Some(Event::DroveOut(now)),
+        (true, false) => Some(Event::WentToPit(now)),
+        _ => None,
+    }
+}
+
+/// Somebody who isn't there any more.
+#[derive(Clone, Copy)]
+pub struct Gone {
+    /// As last seen
+    pub player: Player,
+    /// If the scripts believe that the kart is on the track: what ends that
+    pub went_to_pit: Option<Event>,
+}
+
 /// Forgets a player whom the scripts know. Must come before the game clears the entry.
-pub fn leave(id: PlayerId) -> Option<Player> {
+pub fn leave(id: PlayerId) -> Option<Gone> {
     let before = JOINED.with_borrow_mut(|joined| joined.remove(&id))?;
-    Some(find(id).unwrap_or(before))
+    let player = in_pit(find(id).unwrap_or(before));
+    Some(Gone {
+        player,
+        went_to_pit: moved(&before, player),
+    })
 }
 
 /// Forgets all; as for [`leave`].
-pub fn leave_all() -> Vec<Player> {
+pub fn leave_all() -> Vec<Gone> {
     let ids: Vec<_> = JOINED.with_borrow(|joined| joined.keys().copied().collect());
     ids.into_iter().filter_map(leave).collect()
 }
@@ -215,11 +270,32 @@ pub fn check_joined(id: PlayerId) -> Result<(), String> {
 
 pub fn kick(id: PlayerId) -> Result<(), String> {
     check_joined(id)?;
+    remove(id, false)
+}
+
+pub fn ban(id: PlayerId) -> Result<(), String> {
+    let Some(player) = joined(id) else {
+        return check_joined(id);
+    };
+    remove(id, true)?;
+    bans::add(player.guid);
+    Ok(())
+}
+
+fn remove(id: PlayerId, bans: bool) -> Result<(), String> {
     // SAFETY: a player is there only in a hooked game.
-    if unsafe { game::engine()(REMOVE, id.0, 0) } != 0 {
+    if unsafe { game::engine()(REMOVE, id.0, i32::from(bans)) } != 0 {
         return Err("the game didn't remove this player".into());
     }
     Ok(())
+}
+
+pub fn is_away(id: PlayerId) -> bool {
+    let mut is_away = 0_i32;
+    // SAFETY: a player is there only in a hooked game, and the answer has a place.
+    joined(id).is_some()
+        && unsafe { game::engine()(IS_AWAY, id.0, &raw mut is_away) } == 0
+        && is_away != 0
 }
 
 /// Fails while a restart would crash somebody's game, also that of somebody whom the scripts don't
@@ -317,6 +393,17 @@ mod tests {
         let spectator = with(&[(0xC, 1), (0x208, 0)]);
         assert!(Entry(&spectator).player().is_spectator);
         assert!(Entry(&spectator).kart().is_none());
+        // Left there by the driver who had the entry before
+        assert!(!Entry(&spectator).player().on_track);
+    }
+
+    #[test]
+    fn driving_out_and_coming_back_are_told_once_each() {
+        let driving = Entry(&entry()).player();
+        let parked = in_pit(driving);
+        assert!(matches!(moved(&parked, driving), Some(Event::DroveOut(max)) if max == driving));
+        assert!(matches!(moved(&driving, parked), Some(Event::WentToPit(max)) if max == parked));
+        assert!(moved(&driving, driving).is_none() && moved(&parked, parked).is_none());
     }
 
     #[test]
