@@ -180,8 +180,8 @@ impl Particles {
         check(script, api.last_error, status)
     }
 
-    /// Makes this many at once, as far as there is room for them. None come while what the source is
-    /// on doesn't show.
+    /// Makes this many at once, as far as there is room for them. None come while what the source
+    /// is on doesn't show.
     pub fn burst(&mut self, count: u32) {
         // SAFETY: on the main thread.
         unsafe { (self.0.api.burst_particles)(self.0.script, self.0.number, count) };
