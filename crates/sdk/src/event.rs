@@ -24,7 +24,7 @@ pub struct Flags {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StartLights {
-    /// How many red lights are on, from 0 to 4.
+    /// How many red lights are on, from 0 to 4. All 4 are on before a warm-up lap too.
     pub red: i32,
     /// The race has been started, in its first 20 seconds.
     pub is_green: bool,
@@ -33,7 +33,7 @@ pub struct StartLights {
 codes! {
     /// The light at the exit of the pit.
     PitLight {
-        /// There is no session.
+        /// No session runs, or the race is over.
         OFF = 0,
         /// Nobody may drive out.
         RED = 1,
@@ -105,8 +105,9 @@ impl Context {
 
     /// How long a driver has been driving the current lap, in milliseconds, by race number.
     ///
-    /// None before the driver has crossed the finish line for the first time, after a visit to the
-    /// pit until the next crossing, and while no lap counts, such as after the end of a session.
+    /// In a race the first lap begins with the start. Otherwise there is none before the driver has
+    /// crossed the finish line for the first time, nor after a visit to the pit until the next
+    /// crossing, nor while no lap counts, such as after the end of a session.
     pub fn lap_time(&self, number: i32) -> Option<i32> {
         // SAFETY: as above.
         self.ask(|out| unsafe { (self.api.lap_time)(self.script, number, out) })
@@ -134,7 +135,7 @@ impl Context {
         self.list(self.api.racing_line)
     }
 
-    /// The places in the pit where karts stand, each facing the way out.
+    /// The places in the pit where karts stand, each facing as its kart does.
     pub fn pit_stalls(&self) -> Vec<Pose> {
         self.list(self.api.pit_stalls)
     }

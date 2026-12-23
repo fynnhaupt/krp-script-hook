@@ -49,7 +49,7 @@ pub fn racing_line() -> Vec<TrackPosition> {
     }
 }
 
-/// Puts a place on the ground, whose height the game doesn't keep.
+/// Puts a stall exactly on the ground: the game keeps only the heights of its corners.
 fn on_ground(mut pose: Pose) -> Pose {
     let above = pose.position + Vec3::new(0.0, 1.0, 0.0);
     if let Some(ground) = state::ground(above) {

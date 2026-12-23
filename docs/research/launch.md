@@ -163,7 +163,7 @@ UI callbacks take `(panel, event, value, widget name)`. Event `9` is a click on 
 | Back to the pit | `0x11fcd0(0, 7, 0, null)`, the path of the button `ID_TOPIT` | `mtrack` |
 | Leave the session | `0x112790(0, 7, 0, null)`, the path of `ID_YES` in the exit dialog | `time_trial` |
 
-None of these paths uses the panel argument. Leaving the session this way also writes a new best lap to the profile folder: the time to `records.ini` (`0x112550`, observed), and the lap itself as a [trainer](replays.md#trainers) to `trainers\<track>_<kart>.trn` (`0x36810`, observed). So test runs should use a profile of their own (`-set profile`).
+45 round trips in a row between pit and track, with the hook's scripts running, went well: the kart stood in its stall each time, and the game's memory stayed the same after the first ones (observed). None of these paths uses the panel argument. Leaving the session this way also writes a new best lap to the profile folder: the time to `records.ini` (`0x112550`, observed), and the lap itself as a [trainer](replays.md#trainers) to `trainers\<track>_<kart>.trn` (`0x36810`, observed). So test runs should use a profile of their own (`-set profile`).
 
 ### Current screen
 

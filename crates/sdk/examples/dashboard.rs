@@ -14,23 +14,19 @@ use krp_script_hook_sdk::{
 const WIDTH: f32 = 360.0;
 const HEIGHT: f32 = 150.0;
 
-/// The colour of the light strip over the dashboard, and its text.
-fn signal(flags: Flags, lights: StartLights) -> Option<(Color, String)> {
-    let signal = |color, text: &str| Some((color, text.to_owned()));
-    if lights.red > 0 {
-        return Some((Color::RED, "● ".repeat(lights.red as usize)));
-    }
+/// The colour of the strip over the dashboard, and its text.
+fn signal(flags: Flags, lights: StartLights) -> Option<(Color, &'static str)> {
     if flags.yellow {
-        return signal(Color::YELLOW, "KART AHEAD");
+        return Some((Color::YELLOW, "KART AHEAD"));
     }
     if flags.chequered {
-        return signal(Color::WHITE, "FINISH");
+        return Some((Color::WHITE, "FINISH"));
     }
     if flags.white {
-        return signal(Color::WHITE, "LAST LAP");
+        return Some((Color::WHITE, "LAST LAP"));
     }
     if lights.is_green || flags.green {
-        return signal(Color::GREEN, "GO");
+        return Some((Color::GREEN, "GO"));
     }
     None
 }
@@ -88,7 +84,11 @@ impl Script for Dashboard {
             let time = format!("{minutes}:{:04.1}", f64::from(seconds / 100) / 10.0);
             draw.text((right + 10.0, y + 16.0), 30.0, Color::WHITE, &time);
         }
-        if let Some((color, text)) = signal(context.flags(kart.number), context.start_lights()) {
+        let lights = context.start_lights();
+        for light in 0..lights.red {
+            draw.circle((x + 25.0 + 40.0 * light as f32, y - 23.0), 17.0, Color::RED);
+        }
+        if let Some((color, text)) = signal(context.flags(kart.number), lights) {
             draw.rectangle((x, y - 40.0), WIDTH, 34.0, color);
             draw.text_with(
                 (x + WIDTH / 2.0, y - 38.0),
@@ -96,7 +96,7 @@ impl Script for Dashboard {
                 Color::BLACK,
                 Font::BOLD,
                 Align::CENTER,
-                &text,
+                text,
             );
         }
         let gear = match state.gear {

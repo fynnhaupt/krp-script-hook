@@ -309,6 +309,8 @@ Each list is an array of fixed-size entries starting with the id. The pointer mo
 
 The lookups take `(out index, id)` and return `0` when found. A paint entry holds the index of its owner (`int`, `0x0`; not set for suits), the id (`0x4`), the name (`0x24`) and the base folder (`0x88`).
 
+Bodywork entry: id, type (`+0x20`), paint folder (`+0x84`), name (`+0xE8`), version (`+0x14C`), base folder (`+0x164`). Helmet entry: id, driver type (`+0x20`), name (`+0x84`), base folder (`+0xE8`). Compared with the files in the `.pkz` archives: all 32 karts with name, categories, bodywork and driver type, the 14 stock tracks, the 18 bodyworks, the 3 helmets and their paints (observed). A paint of a bodywork is listed once for every bodywork that shares its paint folder, and ids of paints are in lower case (both observed). Bodywork paints have their owner in the list of bodyworks, kart paints in that of karts.
+
 The entries of karts, bodyworks and parts also hold the models and `gfx.cfg` values that the game has preloaded. Their offsets are in [kart-models.md](kart-models.md#preloaded-definitions), and how many of each kind can be preloaded in [Building from preloaded models](kart-models.md#building-from-preloaded-models).
 
 Kart entry. The fields were observed with the expected values, except those marked "read":
