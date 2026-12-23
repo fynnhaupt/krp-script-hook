@@ -16,6 +16,7 @@ pub mod outbox;
 pub mod places;
 pub mod results;
 pub mod scripts;
+pub mod talk;
 pub mod track;
 pub mod values;
 pub mod weather;

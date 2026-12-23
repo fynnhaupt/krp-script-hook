@@ -55,6 +55,10 @@ impl Game {
         fs::copy(dll, folder.join(format!("{name}.dll"))).unwrap();
     }
 
+    fn write(&self, script: &str, file: &str, text: &str) {
+        fs::write(self.scripts.join(script).join(file), text).unwrap();
+    }
+
     /// Lets a test script run a command in the next frame.
     fn command(&self, script: &str, line: &str) {
         fs::write(self.scripts.join(script).join("commands.txt"), line).unwrap();
@@ -282,6 +286,213 @@ fn a_message_that_is_too_long_is_refused() {
         let answer = logged("chatty").pop().unwrap();
         assert!(answer.contains(reason), "{answer}");
     }
+}
+
+#[test]
+fn a_message_goes_to_one_script_or_to_all_others_in_the_next_frame() {
+    let game = Game::new("talk");
+    for name in ["talk-a", "talk-b", "talk-c"] {
+        game.install(name, &built("test_script"));
+    }
+    host::start_all();
+    game.command(
+        "talk-b",
+        "talk talk-c hi one\ntalk all hi \"to all\"\ntalk talk-a hi three",
+    );
+    assert_eq!(
+        logged("talk-b"),
+        [
+            "talk to talk-c: Ok(())",
+            "talk to all: Ok(())",
+            "talk to talk-a: Ok(())"
+        ]
+    );
+    // Also for the one whose frame came after that of the sender
+    assert!(logged("talk-a").is_empty() && logged("talk-c").is_empty());
+    host::frame(0.01);
+    host::frame(0.01);
+    assert_eq!(
+        logged("talk-a"),
+        [
+            "hi from the script talk-b in frame 1: to all",
+            "hi from the script talk-b in frame 1: three"
+        ]
+    );
+    assert_eq!(
+        logged("talk-c"),
+        [
+            "hi from the script talk-b in frame 1: one",
+            "hi from the script talk-b in frame 1: to all"
+        ]
+    );
+    assert_eq!(logged("talk-b").len(), 3);
+}
+
+#[test]
+fn an_answer_to_a_script_comes_one_frame_later() {
+    let game = Game::new("answer");
+    game.install("asks", &built("test_script"));
+    game.install("answers", &built("test_script"));
+    host::start_all();
+    game.command("asks", "talk answers do \"talk asks re yes\"");
+    host::frame(0.01);
+    assert_eq!(logged("asks").len(), 1);
+    host::frame(0.01);
+    assert_eq!(
+        logged("asks")[1..],
+        ["re from the script answers in frame 2: yes"]
+    );
+}
+
+#[test]
+fn what_a_script_sends_in_an_event_or_a_message_of_the_server_waits_for_the_next_frame() {
+    let game = Game::new("talk-event");
+    game.install("relays", &built("test_script"));
+    game.install("receives", &built("test_script"));
+    host::start_all();
+    message_later("relays", "do", b"talk receives hi there");
+    host::frame(0.01);
+    assert!(logged("receives").is_empty());
+    host::frame(0.01);
+    assert_eq!(
+        logged("receives"),
+        ["hi from the script relays in frame 1: there"]
+    );
+}
+
+#[test]
+fn a_message_to_a_script_that_can_not_have_it_says_why() {
+    let game = Game::new("talk-wrong");
+    game.install("lonely", &built("test_script"));
+    game.install("gone", &built("test_script"));
+    host::start_all();
+    game.command("gone", "panic");
+    for (line, reason) in [
+        ("talk nobody hi there".to_owned(), "no script nobody runs"),
+        ("talk gone hi there".to_owned(), "no script gone runs"),
+        ("talk Lonely hi there".to_owned(), "no script Lonely runs"),
+        (
+            "talk lonely hi me".to_owned(),
+            "lonely is this script itself",
+        ),
+        (
+            format!("talk all {} x", "n".repeat(65)),
+            "the message's name has 65 bytes, more than 64",
+        ),
+        (
+            format!("talk all hi {}", "x".repeat(262_145)),
+            "the message has 262145 bytes, more than 262144",
+        ),
+        // Nobody has to be there
+        (format!("talk all hi {}", "x".repeat(262_144)), "Ok(())"),
+    ] {
+        game.command("lonely", &line);
+        let answer = logged("lonely").pop().unwrap();
+        assert!(answer.contains(reason), "{answer}");
+    }
+    game.command("lonely", "runs lonely gone nobody");
+    let answers = logged("lonely").split_off(7);
+    assert_eq!(
+        answers,
+        [
+            "lonely runs: true",
+            "gone runs: false",
+            "nobody runs: false"
+        ]
+    );
+}
+
+#[test]
+fn a_script_can_send_only_so_much_to_others_in_a_frame() {
+    let game = Game::new("talk-limit");
+    game.install("floods", &built("test_script"));
+    game.install("endures", &built("test_script"));
+    host::start_all();
+    for (size, count, reason) in [
+        (0, 256, "256 messages"),
+        (262_144, 16, "4456448 bytes, more than 4194304"),
+        // It counts anew in each frame
+        (0, 256, "256 messages"),
+    ] {
+        let before = logged("endures").len();
+        game.command("floods", &format!("burst {size}"));
+        let answer = logged("floods").pop().unwrap();
+        assert!(answer.starts_with(&format!("sent {count}: ")), "{answer}");
+        assert!(answer.contains(reason), "{answer}");
+        // Another script still can
+        game.command("endures", "talk floods hi there");
+        assert_eq!(logged("endures").len(), before + count + 1);
+        assert!(logged("endures").pop().unwrap().contains("Ok(())"));
+    }
+}
+
+#[test]
+fn a_crash_in_a_message_of_a_script_switches_off_only_the_receiver() {
+    let game = Game::new("talk-crash");
+    for name in ["bad-advice", "falls", "unmoved"] {
+        game.install(name, &built("test_script"));
+    }
+    game.write("unmoved", "hear.txt", "");
+    host::start_all();
+    game.command(
+        "bad-advice",
+        "talk falls do \"talk all last words\"\ntalk falls do fault\ntalk falls do name\ntalk unmoved hi there",
+    );
+    host::frame(0.01);
+    assert_eq!(host::running(), ["bad-advice", "unmoved"]);
+    assert_eq!(
+        logged("falls").last().unwrap(),
+        "do from the script bad-advice in frame 1: fault"
+    );
+    host::frame(0.01);
+    // What it had sent comes before the news of its end
+    assert_eq!(
+        logged("unmoved"),
+        [
+            "ScriptStarted { name: \"bad-advice\" }",
+            "ScriptStarted { name: \"falls\" }",
+            "hi from the script bad-advice in frame 1: there",
+            "last from the script falls in frame 2: words",
+            "ScriptStopped { name: \"falls\" }",
+        ]
+    );
+}
+
+#[test]
+fn nothing_that_waited_comes_after_all_scripts_have_stopped() {
+    let game = Game::new("talk-again");
+    for name in ["old-sender", "old-listener"] {
+        game.install(name, &built("test_script"));
+    }
+    game.write("old-listener", "hear.txt", "");
+    host::start_all();
+    game.command("old-sender", "talk all hi there");
+    host::stop_all();
+    host::start_all();
+    host::frame(0.01);
+    assert_eq!(
+        logged("old-listener"),
+        [
+            "ScriptStarted { name: \"old-sender\" }",
+            "goodbye",
+            "ScriptStarted { name: \"old-sender\" }"
+        ]
+    );
+}
+
+#[test]
+fn a_message_of_a_script_is_none_of_the_server() {
+    let game = Game::new("talk-kinds");
+    game.install("mixed", &built("test_script"));
+    game.install("sly", &built("test_script"));
+    host::start_all();
+    message_later("mixed", "hi", b"server");
+    game.command("sly", "talk mixed hi script");
+    host::frame(0.01);
+    assert_eq!(
+        logged("mixed"),
+        ["hi: server", "hi from the script sly in frame 1: script"]
+    );
 }
 
 #[test]

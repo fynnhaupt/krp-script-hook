@@ -43,7 +43,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 19,
+    minor: 20,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -187,6 +187,8 @@ pub enum Call {
     /// An input that the script has registered as a hotkey was pressed, with a
     /// [`ControllerInput`].
     ControllerHotkey = 8,
+    /// Another script in the same process has sent a message, with a [`ScriptMessage`].
+    ScriptMessage = 9,
 }
 
 /// The data of [`Call::Message`] for a script of a player.
@@ -197,6 +199,29 @@ pub struct Message {
     pub name: Str,
     /// What was sent with it.
     pub data: Bytes,
+}
+
+/// The data of [`Call::ScriptMessage`], for scripts of players and for server scripts.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptMessage {
+    /// The name of the script that has sent it.
+    pub script: Str,
+    /// The message's name.
+    pub name: Str,
+    /// What was sent with it.
+    pub data: Bytes,
+}
+
+impl ScriptMessage {
+    /// A copy of the script's name, the message's name and the data.
+    ///
+    /// # Safety
+    /// All parts must be valid.
+    pub(crate) unsafe fn read(&self) -> (String, String, Vec<u8>) {
+        // SAFETY: guaranteed by the caller.
+        unsafe { (self.script.read(), self.name.read(), self.data.read()) }
+    }
 }
 
 /// The data of [`Call::Frame`].
@@ -704,6 +729,13 @@ pub struct Api {
     pub fit_tyre_set: unsafe extern "C" fn(ScriptId, set: i32) -> Status,
     /// Makes a tyre set new.
     pub renew_tyre_set: unsafe extern "C" fn(ScriptId, set: i32) -> Status,
+    /// Whether a script with this name runs in the same process.
+    pub runs_script: unsafe extern "C" fn(ScriptId, script: Str) -> bool,
+    /// Sends a message to all other scripts in the same process.
+    pub send_script_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
+    /// Sends a message to the script with this name in the same process.
+    pub send_script_message_to:
+        unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
 }
 
 impl std::fmt::Debug for Api {

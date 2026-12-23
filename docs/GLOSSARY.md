@@ -51,6 +51,10 @@ _Avoid_: partner, peer, client script
 A name and some bytes that a script sends to its counterpart. Not a chat message, which players read.
 _Avoid_: event, packet, net event
 
+**Script message**:
+A name and some bytes that a script sends to other scripts in the same process: in one player's game, or on one server. Comes with the sender's name, and never from the other side of the connection.
+_Avoid_: message (that is the counterpart's), call, event
+
 **Command**:
 A line that a player writes into the chat with `/` in front and that only the server script gets that registered its name. Not the game's own, which start with `!`.
 _Avoid_: slash command, chat command (when the chat is clear)

@@ -149,6 +149,20 @@ Examples:
 - [`server_ghost_start`](crates/sdk/examples/server_ghost_start.rs): lets everybody drive through the others for the first seconds of a race
 - [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts and the best lap on the players' screens and tell the server who has seen them
 
+### Scripts that work together
+
+Scripts in the same game, and server scripts on the same server, can send each other script messages by name. Both hear when the other one starts, and a script message arrives with the next frame:
+
+```rust
+// In one script
+context.send_script_message_to("horn", "sound", b"")?;
+
+// In the script `horn`
+fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) { /* ... */ }
+```
+
+[`menu`](crates/sdk/examples/menu.rs) sounds the horn of [`horn`](crates/sdk/examples/horn.rs) that way. Its panel also shows tabs, a list to choose from and a colour.
+
 ## Crates
 
 The repository is a Cargo workspace; every crate lives in `crates/`:

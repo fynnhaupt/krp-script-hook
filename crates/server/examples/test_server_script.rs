@@ -1,6 +1,6 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
-//! in a file of that name, and `welcome.txt` goes to the next player who runs the counterpart. It logs
+//! in a file of that name, `hear.txt` makes it log which other scripts start and stop, and `welcome.txt` goes to the next player who runs the counterpart. It logs
 //! every event, message and applicant; a message with the name `do` is a command.
 //!
 //! `refuse.txt` has lines such as `11 Zoe`: the code of a refusal, and the name, GUID or address of
@@ -232,6 +232,15 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
                 player => context.send_message_to(PlayerId(number(player)), name, text.as_bytes()),
             }
         }
+        // To another script, or to `all`
+        "talk" => {
+            let mut words = rest.splitn(3, ' ');
+            let [to, name, text] = [0; 3].map(|_| words.next().unwrap_or_default());
+            match to {
+                "all" => context.send_script_message(name, text.as_bytes()),
+                script => context.send_script_message_to(script, name, text.as_bytes()),
+            }
+        }
         "share" => {
             let mut words = rest.splitn(3, ' ');
             let [to, key, value] = [0; 3].map(|_| words.next().unwrap_or_default());
@@ -300,9 +309,13 @@ fn take(context: &Context, file: &str) -> String {
 
 impl Script for TestScript {
     fn load(context: &mut Context) -> Result<Self> {
-        match take(context, "load.txt").as_str() {
-            "refuse" => return Err(Error::new("no, thanks")),
-            command => misbehave(command),
+        for command in take(context, "load.txt").lines() {
+            if command == "refuse" {
+                return Err(Error::new("no, thanks"));
+            }
+            if act(context, command).is_none() {
+                misbehave(command);
+            }
         }
         Ok(Self {
             frames: 0,
@@ -333,6 +346,10 @@ impl Script for TestScript {
             if let Some(player) = command.strip_prefix("reach ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {}", context.can_act_on(player)));
+                continue;
+            }
+            if let Some(script) = command.strip_prefix("runs-script ") {
+                log.info(format!("{command}: {}", context.runs_script(script)));
                 continue;
             }
             if let Some(player) = command.strip_prefix("away ") {
@@ -397,7 +414,23 @@ impl Script for TestScript {
         }
     }
 
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let text = String::from_utf8_lossy(data);
+        let line = format!("{name} from the script {script}: {text}");
+        context.log().info(line);
+        if name == "do" && act(context, &text).is_none() {
+            misbehave(&text);
+        }
+    }
+
     fn event(&mut self, context: &mut Context, event: &Event) {
+        if matches!(
+            event,
+            Event::ScriptStarted { .. } | Event::ScriptStopped { .. }
+        ) && !context.folder().join("hear.txt").exists()
+        {
+            return;
+        }
         context.log().info(format!("{event:?}"));
         // As early as a script can: the text is a message for the player
         if let Event::CounterpartStarted(player) = event {

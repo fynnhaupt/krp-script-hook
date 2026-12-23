@@ -1,4 +1,5 @@
-//! A menu that opens with Ctrl+F6: it changes a text over the picture.
+//! A menu that opens with Ctrl+F6: it changes a text over the picture, and sounds the horn of the
+//! script in `horn.rs` with a message, if that one runs.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example menu`, and copy
 //! `target\release\examples\menu.dll` to `scripts\menu\menu.dll` in the game's folder.
@@ -7,12 +8,22 @@ use krp_script_hook_sdk::{
     Align, Color, Context, Font, Hotkey, Key, Panel, Result, Script, script,
 };
 
+const FONTS: [(&str, Font); 3] = [
+    ("Normal", Font::NORMAL),
+    ("Bold", Font::BOLD),
+    ("Mono", Font::MONO),
+];
+
 struct Menu {
     panel: Panel,
     is_open: bool,
     text: String,
     is_shown: bool,
     size: f32,
+    color: Color,
+    /// The place in the list
+    font: usize,
+    page: usize,
 }
 
 impl Script for Menu {
@@ -27,6 +38,9 @@ impl Script for Menu {
             text: "Hello".to_owned(),
             is_shown: true,
             size: 60.0,
+            color: Color::YELLOW,
+            font: 1,
+            page: 0,
         })
     }
 
@@ -41,22 +55,35 @@ impl Script for Menu {
         if self.is_shown {
             let draw = context.draw();
             let at = (draw.width() / 2.0, 40.0);
-            let (font, align) = (Font::BOLD, Align::CENTER);
-            draw.text_with(at, self.size, Color::YELLOW, font, align, &self.text);
+            let (_, font) = FONTS[self.font];
+            draw.text_with(at, self.size, self.color, font, Align::CENTER, &self.text);
         }
         if !self.is_open {
             return;
         }
         let shown = self.panel.show(context, |ui| {
-            ui.checkbox("Show the text", &mut self.is_shown);
-            ui.slider("Size", &mut self.size, 20.0..=200.0);
-            if ui.text_field("Text", &mut self.text) {
-                ui.context().log().info("the text has changed");
-            }
-            ui.space();
-            if ui.button("Reset") {
-                self.text = "Hello".to_owned();
-                self.size = 60.0;
+            ui.tabs(&mut self.page, &["Text", "Look", "Horn"]);
+            match self.page {
+                0 => {
+                    ui.checkbox("Show the text", &mut self.is_shown);
+                    if ui.text_field("Text", &mut self.text) {
+                        ui.context().log().info("the text has changed");
+                    }
+                }
+                1 => {
+                    ui.slider("Size", &mut self.size, 20.0..=200.0);
+                    ui.choice("Font", &mut self.font, &FONTS.map(|(name, _)| name));
+                    ui.color("Colour", &mut self.color);
+                }
+                _ if !ui.context().runs_script("horn") => ui.label("The script horn doesn't run"),
+                _ => {
+                    if ui.button("Sound the horn")
+                        && let Err(error) =
+                            ui.context().send_script_message_to("horn", "sound", &[])
+                    {
+                        ui.context().log().warning(error.to_string());
+                    }
+                }
             }
         });
         self.is_open = shown.unwrap_or_else(|error| {

@@ -7,6 +7,9 @@ use krp_script_hook_host::scripts::{
     self, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, attempt, copy,
     give, give_list, taken, with,
 };
+use krp_script_hook_host::talk::{
+    Presence, api_runs_script, api_send_script_message, api_send_script_message_to,
+};
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
     Aid, BodyworkPart, BoundInput, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control,
@@ -224,6 +227,9 @@ static API: Api = Api {
     tyre_sets: api_tyre_sets,
     fit_tyre_set: api_fit_tyre_set,
     renew_tyre_set: api_renew_tyre_set,
+    runs_script: api_runs_script,
+    send_script_message: api_send_script_message,
+    send_script_message_to: api_send_script_message_to,
 };
 
 static KIND: Kind = Kind {
@@ -236,6 +242,7 @@ static KIND: Kind = Kind {
         "a script for a dedicated server: put it into the scripts folder of that server",
     ),
     forget,
+    tell_presence,
 };
 
 /// Sets where the scripts are.
@@ -268,6 +275,16 @@ fn forget(id: ScriptId) {
     view::remove(id);
     hidden::remove(id);
     watch::release(id);
+}
+
+/// Tells a script that another one has started or stopped.
+fn tell_presence(id: ScriptId, script: &str, presence: Presence) {
+    let name = script.into();
+    let event = match presence {
+        Presence::Started => Event::ScriptStarted { name },
+        Presence::Stopped => Event::ScriptStopped { name },
+    };
+    scripts::call(id, Call::Event, &event);
 }
 
 /// Tells every script what happened.

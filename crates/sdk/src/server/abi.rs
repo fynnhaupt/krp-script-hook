@@ -17,12 +17,14 @@ use crate::{
     Pose, Segment, Session, SessionKind, Standing, Text, TrackInfo, TrackPosition, Vec3, Weather,
 };
 
-pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
+pub use crate::abi::{
+    Ask, Bytes, Call, Frame, List, ScriptId, ScriptMessage, Status, Str, Version,
+};
 
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 12,
+    minor: 13,
 };
 
 /// The name of the function that a server script exports; see [`Entry`].
@@ -43,8 +45,9 @@ pub struct Descriptor {
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
     /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event),
-    /// [`Call::Message`] with a [`Message`], [`Call::Command`] with a [`CommandCall`], and
-    /// [`Call::Applicant`] with a [`Question`].
+    /// [`Call::Message`] with a [`Message`], [`Call::Command`] with a [`CommandCall`],
+    /// [`Call::Applicant`] with a [`Question`], and [`Call::ScriptMessage`] with a
+    /// [`ScriptMessage`].
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
@@ -321,6 +324,13 @@ pub struct Api {
     pub hide_hud: unsafe extern "C" fn(ScriptId, Target, HudPart) -> Status,
     /// See [`Context::release_hud`](super::Context::release_hud).
     pub release_hud: unsafe extern "C" fn(ScriptId, Target, HudPart),
+    /// See [`Context::runs_script`](super::Context::runs_script).
+    pub runs_script: unsafe extern "C" fn(ScriptId, script: Str) -> bool,
+    /// See [`Context::send_script_message`](super::Context::send_script_message).
+    pub send_script_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
+    /// See [`Context::send_script_message_to`](super::Context::send_script_message_to).
+    pub send_script_message_to:
+        unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
 }
 
 impl std::fmt::Debug for Api {

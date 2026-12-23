@@ -473,11 +473,23 @@ pub enum Event {
     /// it has a krp-script-hook that knows how. Comes a moment after
     /// [`PlayerJoined`](Self::PlayerJoined), or never.
     HookReady(Player),
+    /// Another script on this server has started, whichever of the two was first. Messages
+    /// can go to it, and all of its own come after this.
+    ScriptStarted {
+        /// Its name.
+        name: Text<768>,
+    },
+    /// Another script on this server has crashed, and is switched off. Its last messages came
+    /// before this. Doesn't come when all scripts stop together, as the server ends.
+    ScriptStopped {
+        /// Its name.
+        name: Text<768>,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 18;
+    pub(crate) const COUNT: u32 = 20;
 }
 
 #[cfg(test)]

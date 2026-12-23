@@ -159,6 +159,9 @@
 //!   whom it is from is certain. So check it, and don't log or answer all of it.
 //! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
 //!
+//! Server scripts can send script messages to each other as well, see
+//! [Script messages](crate#script-messages).
+//!
 //! # Shared state
 //!
 //! For what holds until it changes, such as the score of a match, a server script sets a value under
@@ -265,6 +268,7 @@ mod data;
 mod programme;
 #[doc(hidden)]
 pub mod runtime;
+mod scripts;
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -356,6 +360,13 @@ pub trait Script: Sized + 'static {
     fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
         let _ = (context, call);
         Ok(())
+    }
+
+    /// Another script on this server has sent a message; `script` is its name. See
+    /// [Script messages](crate#script-messages). Runs before the next
+    /// [`frame`](Self::frame), after the [events](Self::event).
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let _ = (context, script, name, data);
     }
 
     /// The script ends, as the server closes. Isn't called after a crash.
@@ -581,7 +592,7 @@ impl Context {
         unsafe { (self.api.runs_counterpart)(self.script, player) }
     }
 
-    /// Sends a message to everybody who runs the counterpart.
+    /// Sends a script message to everybody who runs the counterpart.
     ///
     /// # Errors
     ///
@@ -597,7 +608,7 @@ impl Context {
         })
     }
 
-    /// Sends a message to one player.
+    /// Sends a script message to one player.
     ///
     /// # Errors
     ///

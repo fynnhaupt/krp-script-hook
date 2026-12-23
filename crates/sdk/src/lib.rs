@@ -68,6 +68,50 @@
 //! The server script can also [share values](server#shared-state) that hold until it changes them:
 //! [`Context::state`] reads one, and [`Event::StateChanged`] tells of a change.
 //!
+//! # Script messages
+//!
+//! Scripts that run side by side, in one player's game or on one server, can send each other script
+//! messages. That works the same for both kinds of script, and needs no connection:
+//!
+//! ```
+//! use krp_script_hook_sdk::{Context, Event, Result, Script};
+//!
+//! # struct Lights { are_on: bool }
+//! impl Script for Lights {
+//! #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self { are_on: false }) }
+//!     fn event(&mut self, context: &mut Context, event: &Event) {
+//!         if let Event::ScriptStarted { name } = event
+//!             && *name == "dashboard"
+//!             && let Err(error) = context.send_script_message_to("dashboard", "lights", b"off")
+//!         {
+//!             context.log().warning(error.to_string());
+//!         }
+//!     }
+//!
+//!     fn script_message(&mut self, _context: &mut Context, script: &str, name: &str, data: &[u8]) {
+//!         if script == "dashboard" && name == "switch" {
+//!             self.are_on = data == b"on";
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! - [`Context::send_script_message_to`] sends a message to the script with a name, and
+//!   [`Context::send_script_message`] to all others. [`Script::script_message`] gets them, with the
+//!   sender's name. `send_message` and `message` have nothing to do with it: those are for the
+//!   counterpart, which has the same name on the other side of the connection.
+//! - They arrive with the next frame, before [`Script::frame`], once each and in the order they were
+//!   sent. Hotkeys come before their frame, so what a script sends in [`Script::hotkey`] arrives with
+//!   that one. The answer to a message arrives one frame after it at the earliest.
+//! - [`Event::ScriptStarted`] and [`Event::ScriptStopped`] tell of the other scripts, and
+//!   [`Context::runs_script`] asks for one. All scripts start one after another, so in
+//!   [`Script::load`] some of the others don't run yet: wait for the event before sending to one.
+//! - Messages that still wait are lost when all scripts stop, or when the one they are for crashes.
+//! - A name has at most 64 bytes and the data 256 KiB. A script can send 256 messages and 4 MiB in
+//!   each frame, counting a message to all once. More gives an error, and nothing is sent.
+//! - Turning values into bytes is up to the scripts. Another script can be newer or older than
+//!   expected, so check what comes.
+//!
 //! # Threads
 //!
 //! The hook calls a script on the game's main thread, and only there can the game be called. That
@@ -109,6 +153,7 @@ mod panel;
 mod replay;
 #[doc(hidden)]
 pub mod runtime;
+mod scripts;
 pub mod server;
 mod session;
 mod settings;
@@ -176,6 +221,13 @@ pub trait Script: Sized + 'static {
     /// message. Runs before the next [`frame`](Self::frame).
     fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) {
         let _ = (context, name, data);
+    }
+
+    /// Another script in the player's game has sent a message; `script` is its name. See
+    /// [Script messages](crate#script-messages). Runs before the next
+    /// [`frame`](Self::frame).
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let _ = (context, script, name, data);
     }
 
     /// The script ends, as the game closes or the player joins [a server](crate#on-a-server). Isn't

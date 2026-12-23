@@ -5,13 +5,16 @@ use std::path::Path;
 use krp_script_hook_host::scripts::{
     self, Kind, api_folder, api_last_error, api_log, api_name, ask, attempt, give, give_list,
 };
+use krp_script_hook_host::talk::{
+    Presence, api_runs_script, api_send_script_message, api_send_script_message_to,
+};
 use krp_script_hook_sdk::abi::ENTRY as PLAYER_ENTRY;
 use krp_script_hook_sdk::server::abi::{
-    self, Api, Bytes, Command, Plan, ScreenText, ScriptId, Status, Str, Target,
+    self, Api, Bytes, Call, Command, Plan, ScreenText, ScriptId, Status, Str, Target,
 };
 use krp_script_hook_sdk::server::{
-    Driver, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player, PlayerId,
-    ServerInfo, Tone, Track,
+    Driver, Event, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player,
+    PlayerId, ServerInfo, Tone, Track,
 };
 use krp_script_hook_sdk::{
     Checkpoint, Ground, HudPart, KartState, KartValue, Lap, Offence, Pose, Segment, Session,
@@ -93,6 +96,9 @@ static API: Api = Api {
     release_kart_value: api_release_kart_value,
     hide_hud: api_hide_hud,
     release_hud: api_release_hud,
+    runs_script: api_runs_script,
+    send_script_message: api_send_script_message,
+    send_script_message_to: api_send_script_message_to,
 };
 
 static KIND: Kind = Kind {
@@ -105,6 +111,7 @@ static KIND: Kind = Kind {
         "a script for players: it belongs into the scripts folder of a player's game",
     ),
     forget,
+    tell_presence,
 };
 
 /// Frees what a script owned.
@@ -118,6 +125,16 @@ fn forget(id: ScriptId) {
 /// Sets where the scripts are.
 pub fn init(scripts_folder: &Path) {
     scripts::init(scripts_folder, &KIND);
+}
+
+/// Tells a script that another one has started or stopped.
+fn tell_presence(id: ScriptId, script: &str, presence: Presence) {
+    let name = script.into();
+    let event = match presence {
+        Presence::Started => Event::ScriptStarted { name },
+        Presence::Stopped => Event::ScriptStopped { name },
+    };
+    scripts::call(id, Call::Event, &event);
 }
 
 unsafe extern "C" fn api_players(_id: ScriptId, out: *mut Player, room: usize) -> usize {
