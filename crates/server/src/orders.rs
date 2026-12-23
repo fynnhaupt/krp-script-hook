@@ -5,17 +5,17 @@ use krp_script_hook_host::bytes::int;
 use krp_script_hook_sdk::SessionKind;
 use krp_script_hook_sdk::server::{Order, Player, PlayerId};
 
-/// The commands that the game's server module takes
+/// The orders that the game's server module takes, by its numbers
 const START_SESSION: i32 = 1;
 const CHANGE_GRID: i32 = 2;
 const DISQUALIFY: i32 = 3;
 const RESET_TRACK: i32 = 4;
 
-/// The sessions that somebody can start, as the command numbers them: from practice to final
+/// The sessions that somebody can start, as the order numbers them: from practice to final
 const SESSIONS: std::ops::RangeInclusive<i32> = 1..=7;
 
-/// A command for the game's server module, with its data. None for one that the game ignores.
-pub fn command(number: i32, data: &[u8]) -> Option<Order> {
+/// An order for the game's server module, with its data. None for one that the game ignores.
+pub fn numbered(number: i32, data: &[u8]) -> Option<Order> {
     let first = || (data.len() >= 4).then(|| int(data, 0));
     match number {
         START_SESSION => {
@@ -48,27 +48,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_command_is_what_the_game_does_with_it() {
+    fn an_order_is_what_the_game_does_with_its_number() {
         let data = |value: i32| value.to_le_bytes();
         assert_eq!(
-            command(1, &data(2)),
+            numbered(1, &data(2)),
             Some(Order::StartSession(SessionKind::QUALIFYING))
         );
         assert_eq!(
-            command(1, &data(7)),
+            numbered(1, &data(7)),
             Some(Order::StartSession(SessionKind::FINAL))
         );
-        assert_eq!(command(2, &[]), Some(Order::ChangeGrid));
+        assert_eq!(numbered(2, &[]), Some(Order::ChangeGrid));
         assert_eq!(
-            command(3, &data(44)),
+            numbered(3, &data(44)),
             Some(Order::Disqualify { number: 44 })
         );
-        assert_eq!(command(4, &[]), Some(Order::ResetTrackSurface));
+        assert_eq!(numbered(4, &[]), Some(Order::ResetTrackSurface));
         // Only a changed game sends these
-        assert_eq!(command(1, &data(0)), None);
-        assert_eq!(command(1, &data(8)), None);
-        assert_eq!((command(1, &[2]), command(3, &[])), (None, None));
-        assert_eq!((command(0, &data(1)), command(5, &data(1))), (None, None));
+        assert_eq!(numbered(1, &data(0)), None);
+        assert_eq!(numbered(1, &data(8)), None);
+        assert_eq!((numbered(1, &[2]), numbered(3, &[])), (None, None));
+        assert_eq!((numbered(0, &data(1)), numbered(5, &data(1))), (None, None));
     }
 
     #[test]

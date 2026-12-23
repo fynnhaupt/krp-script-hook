@@ -471,8 +471,9 @@ pub enum Event {
     /// ignores what it doesn't know, so let a line that is only for scripts start with that.
     OperatorLine(Text<300>),
     /// The [poll](super#polls) of this script has ended: its time is up, or
-    /// [`Context::end_poll`](super::Context::end_poll) ended it. Comes only to this script, and not
-    /// after [`Context::cancel_poll`](super::Context::cancel_poll).
+    /// [`Context::end_poll`](super::Context::end_poll) ended it. Comes only to this script. A poll
+    /// that was [cancelled](super::Context::cancel_poll) has none, but if its time ran out just before, this
+    /// still comes.
     PollEnded(PollState),
     /// A player has started one of the [game's own polls](super#polls).
     GamePollStarted {

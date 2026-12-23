@@ -27,7 +27,8 @@ const CLIENT_SIZE: usize = 4568;
 const CLIENT_COUNT: usize = 0x9A22A0;
 /// In a connection: the network address
 const ADDRESS: usize = 0x8;
-/// The level of the player's rights: 0, or 2 for an admin
+/// The level of the player's rights: 0, or 2 for an admin. The game knows a level 1 too, but gives it
+/// to nobody
 const LEVEL: usize = 0x4C;
 /// Whether the player may vote in the game's own poll, and the vote
 const MAY_VOTE: usize = 0x10E4;
@@ -90,15 +91,19 @@ impl Client<'_> {
     }
 }
 
-fn clients() -> impl Iterator<Item = Client<'static>> {
+/// The addresses of the connections.
+fn client_places() -> impl Iterator<Item = usize> {
     let count = if game::is_hooked() {
         // SAFETY: static data.
         unsafe { game::read::<i32>(CLIENT_COUNT) }.max(0) as usize
     } else {
         0
     };
-    (0..count).map(|index| {
-        let place = game::base() + CLIENTS + CLIENT_SIZE * index;
+    (0..count).map(|index| game::base() + CLIENTS + CLIENT_SIZE * index)
+}
+
+fn clients() -> impl Iterator<Item = Client<'static>> {
+    client_places().map(|place| {
         // SAFETY: static data, with as many as the number says, which changes only while the game
         // runs and not while a script or the hook does.
         Client(unsafe { std::slice::from_raw_parts(place as *const u8, CLIENT_SIZE) })
@@ -222,9 +227,13 @@ pub fn level(id: PlayerId) -> i32 {
 
 /// Changes the level on the server alone. Returns the state of the delivery to this player.
 pub fn set_level(id: PlayerId, level: i32) -> Option<*mut u8> {
-    let place = client(id)?.0.as_ptr().cast_mut();
-    // SAFETY: static data that can be written, in the record of a player who is there. The slice is
-    // gone, and this is the main thread.
+    // Both have the same order
+    let (place, _) = client_places()
+        .zip(clients())
+        .find(|(_, client)| client.id() == id && client.state() != 0)?;
+    let place = place as *mut u8;
+    // SAFETY: static data that can be written, in the record of a player who is there. No slice of it
+    // is in use, and this is the main thread.
     unsafe {
         place.add(LEVEL).cast::<i32>().write_unaligned(level);
         Some(place.add(DELIVERY))

@@ -200,7 +200,8 @@ impl Commands {
             return vec![unknown(&name)];
         }
         let mut lines = vec!["Commands:".to_owned()];
-        for name in self.0.keys() {
+        let vote = polls::takes_votes().then_some(polls::VOTE);
+        for name in self.0.keys().map(String::as_str).chain(vote) {
             if let Some(line) = lines.last_mut() {
                 // Names are ASCII, so this is their size in every code page
                 if line.len() + " /".len() + name.len() > chat::MOST_BYTES {

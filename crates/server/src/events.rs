@@ -108,7 +108,8 @@ fn tell_left(gone: Gone, reason: LeaveReason) {
     commands::leave(player.id);
     mutes::leave(player.id);
     admins::leave(player.id);
-    // Behind a vote that still waits for the next frame
+    // At once, as the poll may end in this frame, and behind a vote that still waits for the next one
+    polls::leave(player.id);
     scripts::later(move || polls::leave(player.id));
     scripts::event_later(Event::PlayerLeft { player, reason });
 }

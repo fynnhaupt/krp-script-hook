@@ -16,6 +16,8 @@ use crate::{chat, players};
 pub const VOTE: &str = "vote";
 /// In seconds
 const LENGTHS: std::ops::RangeInclusive<u32> = 5..=3600;
+/// More than a server has places
+const MOST_VOTES: u32 = 1000;
 /// What comes before the result
 const OVER: &str = "Poll over.";
 
@@ -26,6 +28,17 @@ struct Poll {
     end: Instant,
     /// The place of the answer that each player has voted for
     votes: BTreeMap<PlayerId, usize>,
+}
+
+/// How an answer is offered, with its votes if they are to be read.
+fn choice(number: usize, answer: &str, votes: Option<u32>) -> String {
+    let votes = votes.map_or_else(String::new, |votes| format!(" ({votes})"));
+    format!("/{VOTE} {number}: {answer}{votes}")
+}
+
+/// An answer in the result.
+fn total(answer: &str, votes: u32, end: &str) -> String {
+    format!("{answer}: {votes}{end}")
 }
 
 /// Joins texts to lines that the chat takes. Each text must fit into a line behind the start.
@@ -69,9 +82,9 @@ impl Poll {
             if self.answers[..index].contains(answer) {
                 return Err(format!("there are two answers {answer:?}"));
             }
-            // The longest that is written with it: it can have as many votes as a server has places
-            chat::line(&format!("{OVER} {answer}: 1000,"))?;
-            chat::line(&format!("/vote {MOST}: {answer} (1000)"))?;
+            // The longest that is written with it
+            chat::line(&format!("{OVER} {}", total(answer, MOST_VOTES, ",")))?;
+            chat::line(&choice(MOST, answer, Some(MOST_VOTES)))?;
         }
         if self.question.trim().is_empty() {
             return Err("a poll has a question".into());
@@ -106,7 +119,7 @@ impl Poll {
         let answers = (1..).zip(&self.answers);
         self.with_headline(
             now,
-            answers.map(|(number, answer)| format!("/{VOTE} {number}: {answer}")),
+            answers.map(|(number, answer)| choice(number, answer, None)),
         )
     }
 
@@ -115,8 +128,7 @@ impl Poll {
         let answers = (1..).zip(self.answers.iter().zip(self.count()));
         self.with_headline(
             now,
-            answers
-                .map(|(number, (answer, votes))| format!("/{VOTE} {number}: {answer} ({votes})")),
+            answers.map(|(number, (answer, votes))| choice(number, answer, Some(votes))),
         )
     }
 
@@ -132,7 +144,7 @@ impl Poll {
         lines(
             OVER,
             answers.map(|(index, (answer, votes))| {
-                format!("{answer}: {votes}{}", if index < last { "," } else { "" })
+                total(answer, votes, if index < last { "," } else { "" })
             }),
         )
     }
@@ -233,13 +245,12 @@ pub fn state(owner: ScriptId) -> Option<PollState> {
     })
 }
 
-/// Ends the poll of a script at the next frame.
+/// Ends the poll of a script with the votes so far.
 pub fn end(owner: ScriptId) {
-    RUNNING.with_borrow_mut(|running| {
-        if let Some(poll) = running.as_mut().filter(|poll| poll.owner == owner) {
-            poll.end = Instant::now();
-        }
-    });
+    let ended = RUNNING.with_borrow_mut(|running| running.take_if(|poll| poll.owner == owner));
+    if let Some(poll) = ended {
+        tell_result(poll);
+    }
 }
 
 /// Ends the poll of a script without a result.
@@ -253,13 +264,16 @@ pub fn cancel(owner: ScriptId) {
 /// Counts the votes if the time is up.
 pub fn frame() {
     let now = Instant::now();
-    let Some(poll) = RUNNING.with_borrow_mut(|running| running.take_if(|poll| poll.end <= now))
-    else {
-        return;
-    };
+    let ended = RUNNING.with_borrow_mut(|running| running.take_if(|poll| poll.end <= now));
+    if let Some(poll) = ended {
+        tell_result(poll);
+    }
+}
+
+/// Tells the players at once, and the script with the next events: its own call may be running.
+fn tell_result(poll: Poll) {
     tell_all(&poll.result());
-    let state = poll.state(players::all().len(), now);
-    // The script's own call may be running: this comes with the events of the frame
+    let state = PollState::new(&poll.count(), players::all().len() as u32, 0.0);
     scripts::later(move || {
         scripts::call(poll.owner, Call::Event, &Event::PollEnded(state));
     });
@@ -267,6 +281,10 @@ pub fn frame() {
 
 /// Asks somebody who has just joined.
 pub fn join(player: PlayerId) {
+    // One that starts before the next frame asks him with all others
+    if RUNNING.with_borrow(Option::is_none) {
+        return;
+    }
     scripts::later(move || {
         let lines = RUNNING.with_borrow(|running| {
             let poll = running.as_ref();
@@ -352,6 +370,20 @@ mod tests {
             ]
         );
         assert_eq!(poll.result(), ["Poll over. Yes: 0, No: 1"]);
+    }
+
+    #[test]
+    fn who_leaves_takes_the_vote_along_and_can_vote_again() {
+        RUNNING.set(Some(poll(&["Yes", "No"])));
+        super::vote(MAX, "1");
+        super::vote(ZOE, "2");
+        leave(MAX);
+        let count = || RUNNING.with_borrow(|running| running.as_ref().unwrap().count());
+        assert_eq!(count(), [0, 1]);
+        super::vote(MAX, "2");
+        assert_eq!(count(), [0, 2]);
+        RUNNING.set(None);
+        assert_eq!(super::vote(MAX, "1"), ["There is no poll now"]);
     }
 
     #[test]

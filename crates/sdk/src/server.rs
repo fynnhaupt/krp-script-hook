@@ -167,7 +167,8 @@
 //!
 //! </div>
 //!
-//! [`Event::AdminOrder`] tells what an admin orders from his game. It comes after the fact.
+//! [`Event::AdminOrder`] tells what an admin orders from his game. It comes after the fact, and also from
+//! one who still loads, so before his [`Event::PlayerJoined`].
 //!
 //! # Messages
 //!
@@ -592,7 +593,7 @@ impl Context {
     /// - It has 2 to [`MOST_ANSWERS`](Poll::MOST_ANSWERS) answers, all different, and takes 5 to 3,600
     ///   seconds.
     /// - The question and each answer must fit into a line, as for [`send_chat`](Self::send_chat). There
-    ///   the server adds up to 25 bytes to each of them.
+    ///   the server adds up to 20 bytes to each of them.
     pub fn start_poll(&mut self, poll: &Poll) -> Result<()> {
         let answers: Vec<_> = poll.answers.iter().map(|answer| Str::new(answer)).collect();
         let poll = abi::Poll {
@@ -625,8 +626,8 @@ impl Context {
     }
 
     /// Stops the [game's own poll](self#polls) that runs. The players read that it was rejected, and
-    /// [`Event::GamePollEnded`] comes with the votes so far. A player can start the next one 45 seconds
-    /// later.
+    /// [`Event::GamePollEnded`] comes with the votes so far. The game allows the next one 60
+    /// seconds after the start of this one.
     ///
     /// # Errors
     ///

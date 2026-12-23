@@ -18,10 +18,11 @@ const SEND: usize = 0x2FA800;
 /// The client message with the player's level
 const LEVEL: i32 = 0x0E;
 
-/// Client messages with an order, and the level that each one needs
+/// Client messages with an order
 const REMOVE: i32 = 0x30;
 const RESTART: i32 = 0x32;
-const COMMAND: i32 = 0x34;
+const NUMBERED: i32 = 0x34;
+/// The level of an admin
 const FULL: i32 = 2;
 
 /// An order as it comes from a client.
@@ -42,8 +43,8 @@ fn decode(message: &[u8]) -> Option<Sent> {
             bans: int(message, 8) != 0,
         }),
         RESTART => Some(Sent::Order(Order::RestartEvent)),
-        COMMAND if message.len() >= 8 => {
-            orders::command(int(message, 4), &message[8..]).map(Sent::Order)
+        NUMBERED if message.len() >= 8 => {
+            orders::numbered(int(message, 4), &message[8..]).map(Sent::Order)
         }
         _ => None,
     }
@@ -54,7 +55,7 @@ pub fn hear(player: PlayerId, message: &[u8]) {
     let Some(sent) = decode(message) else {
         return;
     };
-    // The game ignores the others. There is no other level than 0 and full
+    // The game ignores the others
     if !is_admin(player) {
         return;
     }
@@ -62,13 +63,14 @@ pub fn hear(player: PlayerId, message: &[u8]) {
         Sent::Removal { player, bans } => orders::removal(player, bans, players::find),
         Sent::Order(order) => Some(order),
     };
-    if let (Some(player), Some(order)) = (players::joined(player), order) {
+    // Also one who still loads, such as right after a restart: the game does what he orders
+    if let (Some(player), Some(order)) = (players::find(player), order) {
         scripts::event_later(Event::AdminOrder { player, order });
     }
 }
 
 thread_local! {
-    /// Whose game has the lists for admins although he is none any more. It adds each list to those
+    /// Whose game has the lists for admins, as far as the hook knows. He may be none any more. The game adds each list to those
     /// that it has, so he must not get them again.
     static HAVE_LISTS: RefCell<BTreeSet<PlayerId>> = RefCell::default();
 }

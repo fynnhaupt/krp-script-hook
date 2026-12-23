@@ -15,12 +15,12 @@ const NUMBER: usize = 0xE062B0;
 const START: usize = 0xE062B4;
 /// Who began it
 const STARTER: usize = 0xE062B8;
-/// What it is about, and for a removal the player, for a command its number
+/// What it is about, and for a removal the player, else the number of the order
 const KIND: usize = 0xE062BC;
 const SUBJECT: usize = 0xE062C0;
 /// More than this part of the votes must be for it, in percent
 const NEEDED: usize = 0xE062C4;
-/// The data of a command. More of it doesn't matter here
+/// The data of the order. More of it doesn't matter here
 const DATA: usize = 0xE062CC;
 const DATA_SIZE: usize = 4;
 /// The engine's time in milliseconds
@@ -31,7 +31,7 @@ const LENGTH: i32 = 15_000;
 /// The kinds
 const BAN: i32 = 1;
 const KICK: i32 = 2;
-const COMMAND: i32 = 10;
+const NUMBERED: i32 = 10;
 
 #[derive(Clone, Copy)]
 struct Known {
@@ -58,10 +58,10 @@ fn is_running() -> bool {
 fn order() -> Option<Order> {
     let subject = read(SUBJECT);
     match read(KIND) {
-        COMMAND => {
+        NUMBERED => {
             // SAFETY: as above.
             let data: [u8; DATA_SIZE] = unsafe { game::read(DATA) };
-            orders::command(subject, &data)
+            orders::numbered(subject, &data)
         }
         kind @ (BAN | KICK) => orders::removal(subject, kind == BAN, players::find),
         _ => None,
@@ -115,9 +115,8 @@ pub fn stop() -> Result<(), String> {
     IS_STOPPED.set(true);
     // SAFETY: static data of the engine, which reads it on this thread once per turn.
     unsafe {
-        let place = |offset: usize| (game::base() + offset) as *mut i32;
-        place(NEEDED).write(100);
-        place(START).write(read(TIME).wrapping_sub(LENGTH));
+        game::write(NEEDED, 100);
+        game::write(START, read(TIME).wrapping_sub(LENGTH));
     }
     Ok(())
 }
