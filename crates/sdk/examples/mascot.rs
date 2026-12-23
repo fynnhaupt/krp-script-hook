@@ -5,8 +5,8 @@
 //! `target\release\examples\mascot.dll` to `scripts\mascot\mascot.dll` in the game's folder.
 
 use krp_script_hook_sdk::{
-    Color, Context, Hotkey, Key, Lamp, LampLight, Mount, Pose, Result, Script, Vec3, WorldObject,
-    script,
+    Color, Context, Event, Hotkey, Key, Lamp, LampLight, Mount, Pose, Result, Script, Vec3,
+    WorldObject, script,
 };
 
 /// Behind the seat, seen from the kart
@@ -37,6 +37,7 @@ fn load_up(context: &mut Context, kart: i32) -> Result<Load> {
     let mut ball = context.create_ball(Vec3::default(), 0.08, ORANGE)?;
     ball.attach(kart, Mount::CHASSIS, &Pose::upright(LAMP, 0.0))?;
     let lamp = context.create_lamp(&LampLight {
+        color: Color::BLACK,
         radius: 1.0,
         ..LampLight::default()
     })?;
@@ -90,16 +91,30 @@ impl Script for Mascot {
             }
         }
         let is_lit = self.seconds % 1.0 < 0.5;
-        if let Some(load) = &mut self.load
-            && let Some(state) = context.kart_state(load.kart)
-        {
+        if let Some(load) = &mut self.load {
             load.ball.set_opacity(if is_lit { 1.0 } else { 0.3 });
+            // Not on the track, so there is nothing to light
+            let position = context
+                .kart_state(load.kart)
+                .map(|state| state.pose.point(LAMP));
+            let color = match position {
+                Some(_) if is_lit => ORANGE,
+                _ => Color::BLACK,
+            };
             load.lamp.set(&LampLight {
-                position: state.pose.point(LAMP),
-                color: if is_lit { ORANGE } else { Color::BLACK },
+                position: position.unwrap_or_default(),
+                color,
                 radius: 1.0,
                 ..LampLight::default()
             });
+        }
+    }
+
+    fn event(&mut self, _context: &mut Context, event: &Event) {
+        // The kart is gone, and the next track has other places
+        if matches!(event, Event::Closed) {
+            self.load = None;
+            self.marshals.clear();
         }
     }
 }

@@ -46,7 +46,7 @@ const PARTS: [usize; 19] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paint {
     pub path: CString,
-    textures: BTreeSet<Vec<u8>>,
+    pub textures: BTreeSet<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

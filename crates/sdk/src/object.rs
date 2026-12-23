@@ -68,8 +68,8 @@ impl Part {
     }
 }
 
-/// Everything here but [`detach`](Self::detach) needs an object that shows, so a
-/// [solid box](Context::create_solid_box) gives an error.
+/// All this needs an object that shows: a [solid box](Context::create_solid_box) has no parts, and
+/// gives an error elsewhere.
 impl WorldObject {
     fn check(&self, status: Status) -> Result<()> {
         let Handle { script, api, .. } = self.0;
@@ -139,8 +139,8 @@ impl WorldObject {
         self.check(unsafe { (api.set_glow)(script, self.0.number, Str::new(texture), color) })
     }
 
-    /// Puts a `.pnt` file on the model. It replaces the textures of the same names; the others stay
-    /// as they are, also from a paint before it. A relative path starts at the script's
+    /// Puts a `.pnt` file on the model. It replaces the textures of the same names, of which there
+    /// must be one; the others stay as they are, also from a paint before it. A relative path starts at the script's
     /// [folder](Context::folder).
     pub fn set_paint(&mut self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref().to_string_lossy();

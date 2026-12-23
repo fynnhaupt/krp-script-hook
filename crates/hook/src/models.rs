@@ -1,7 +1,7 @@
 //! The parts, animations, textures and shadows of the models that scripts have put into the world.
 //! From `docs/research/model-files.md`.
 
-use std::ffi::{CString, c_int};
+use std::ffi::{CStr, CString, c_int};
 use std::path::Path;
 
 use krp_script_hook_sdk::abi::ScriptId;
@@ -132,16 +132,18 @@ pub fn set_animation(
     Ok(())
 }
 
+fn find_texture(model: c_int, name: &CStr) -> Option<c_int> {
+    let mut texture = 0;
+    // SAFETY: the model exists, and the engine reads the text and writes a number.
+    let failed = unsafe { game::engine()(FIND_TEXTURE, &raw mut texture, model, name.as_ptr()) };
+    (failed == 0 && texture != 0).then_some(texture)
+}
+
 /// The model of an object and the number of a texture of it.
 fn texture(script: ScriptId, object: u32, name: &str) -> Result<(c_int, c_int), Refusal> {
     let handle = model(script, object)?;
-    let mut texture = 0;
-    let text = ansi::encode(name);
-    // SAFETY: the model exists, and the engine reads the text and writes a number.
-    let failed = unsafe { game::engine()(FIND_TEXTURE, &raw mut texture, handle, text.as_ptr()) };
-    if failed != 0 || texture == 0 {
-        return Err(Refusal::Failed(format!("the model has no texture {name}")));
-    }
+    let texture = find_texture(handle, &ansi::encode(name))
+        .ok_or_else(|| Refusal::Failed(format!("the model has no texture {name}")))?;
     Ok((handle, texture))
 }
 
@@ -174,6 +176,12 @@ pub fn set_glow(script: ScriptId, object: u32, name: &str, color: Color) -> Resu
 pub fn set_paint(script: ScriptId, object: u32, file: &Path) -> Result<(), Refusal> {
     let handle = model(script, object)?;
     let paint = looks::read_paint(file)?;
+    let fits = |name: &Vec<u8>| {
+        CString::new(name.as_slice()).is_ok_and(|name| find_texture(handle, &name).is_some())
+    };
+    if !paint.textures.iter().any(fits) {
+        return Err("the model has none of the textures that the paint has".into());
+    }
     // SAFETY: the model exists, and the engine reads the text.
     unsafe { game::engine()(looks::REPAINT, handle, paint.path.as_ptr()) };
     Ok(())
@@ -195,12 +203,14 @@ pub fn cast_shadow(script: ScriptId, object: u32, casts: bool) -> Result<(), Ref
             if call(CREATE_SHADOW, &raw mut shadow, SHADOW_SIZE) != 0 || shadow == 0 {
                 return Err("the game can't make a shadow".into());
             }
+            // At once, as the next call reads a file and can crash
+            objects::change(object, |object| object.shadow = shadow);
             call(ADD_TO_SHADOW, shadow, handle, file.as_ptr());
         } else {
+            objects::change(object, |object| object.shadow = 0);
             call(FREE_SHADOW, before);
         }
     }
-    objects::change(object, |object| object.shadow = shadow);
     Ok(())
 }
 

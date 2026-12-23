@@ -155,19 +155,28 @@ pub fn close() {
     free_all(|_, _| true);
 }
 
+/// Switches all lamps.
+fn switch(is_on: bool) {
+    LAMPS.with_borrow(|lamps| {
+        for (_, handle) in lamps.values() {
+            let place = RECORDS + RECORD_SIZE * *handle as usize;
+            // SAFETY: as in `write`; it is the first field.
+            unsafe { game::write(place, c_int::from(is_on)) };
+        }
+    });
+}
+
 /// Runs something while all lamps are off.
 pub fn darken(run: impl FnOnce()) {
-    let switch = |is_on: c_int| {
-        LAMPS.with_borrow(|lamps| {
-            for (_, handle) in lamps.values() {
-                // SAFETY: as in `write`; it is the first field.
-                unsafe { game::write(RECORDS + RECORD_SIZE * *handle as usize, is_on) };
-            }
-        });
-    };
-    switch(0);
+    switch(false);
     run();
-    switch(1);
+    switch(true);
+}
+
+/// For every frame: switches on what a crash in [`darken`] has left off, as the engine would give
+/// its place to another light.
+pub fn frame() {
+    switch(true);
 }
 
 #[cfg(test)]

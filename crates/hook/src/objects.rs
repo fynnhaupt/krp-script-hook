@@ -86,7 +86,7 @@ pub struct Object {
     pub shadow: c_int,
     opacity: f32,
     attachment: Option<Attachment>,
-    /// Its kart doesn't show, or is gone
+    /// Its place on the kart is unknown yet, or its kart doesn't show or is gone
     is_lost: bool,
     /// The view that doesn't show it, or `0`
     hidden_view: c_int,
@@ -150,8 +150,11 @@ pub fn find_file(path: &str, folder: &Path) -> Result<CString, Refusal> {
         .ok_or_else(|| Refusal::Failed(format!("the game can't use the path {}", own.display())))
 }
 
-/// Makes a model, and gives the file it is from.
-fn make_model(shape: &ObjectShape, folder: &Path) -> Result<(c_int, Option<CString>), Refusal> {
+/// Makes a model, and gives the file it is from and its opacity.
+fn make_model(
+    shape: &ObjectShape,
+    folder: &Path,
+) -> Result<(c_int, Option<CString>, f32), Refusal> {
     let mut source = None;
     let mut handle: c_int = 0;
     let out = &raw mut handle;
@@ -213,7 +216,7 @@ fn make_model(shape: &ObjectShape, folder: &Path) -> Result<(c_int, Option<CStri
         fade_parts(handle, opacity);
         hide(handle, opacity <= 0.0);
     }
-    Ok((handle, source))
+    Ok((handle, source, opacity))
 }
 
 fn hide(handle: c_int, is_hidden: bool) {
@@ -362,17 +365,11 @@ pub fn create(
             "there are {MAXIMUM_OBJECTS} objects already"
         )));
     }
-    let opacity = match shape {
-        ObjectShape::Box { color, .. }
-        | ObjectShape::Ball { color, .. }
-        | ObjectShape::Cylinder { color, .. } => color.alpha,
-        _ => 1.0,
-    };
-    let (kind, file) = match shape {
-        ObjectShape::SolidBox { size } => (Kind::Solid(make_solid(*size)?), None),
+    let (kind, file, opacity) = match shape {
+        ObjectShape::SolidBox { size } => (Kind::Solid(make_solid(*size)?), None, 1.0),
         _ => {
-            let (handle, file) = make_model(shape, folder)?;
-            (Kind::Model(handle), file)
+            let (handle, file, opacity) = make_model(shape, folder)?;
+            (Kind::Model(handle), file, opacity)
         }
     };
     place_kind(&kind, &pose);
@@ -472,10 +469,14 @@ pub fn attach(
 
 pub fn detach(script: ScriptId, number: u32) {
     if let Ok(handle) = model(script, number) {
-        change(number, |object| object.attachment = None);
-        set_hidden_view(number, handle, 0);
-        set_lost(number, handle, false);
+        end_attachment(number, handle, false);
     }
+}
+
+fn end_attachment(number: u32, handle: c_int, is_lost: bool) {
+    change(number, |object| object.attachment = None);
+    set_hidden_view(number, handle, 0);
+    set_lost(number, handle, is_lost);
 }
 
 /// The attached objects, with their models.
@@ -513,9 +514,7 @@ pub fn frame() {
 fn leave(is_gone: impl Fn(i32) -> bool) {
     for (number, handle, attachment) in attached() {
         if is_gone(attachment.kart) {
-            change(number, |object| object.attachment = None);
-            set_hidden_view(number, handle, 0);
-            set_lost(number, handle, true);
+            end_attachment(number, handle, true);
         }
     }
 }

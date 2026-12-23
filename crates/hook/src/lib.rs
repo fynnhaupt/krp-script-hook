@@ -146,6 +146,7 @@ fn frame() {
     vehicle::frame();
     karts::frame();
     objects::frame();
+    lamps::frame();
     host::frame(elapsed);
     camera::frame(elapsed);
     view::frame();
