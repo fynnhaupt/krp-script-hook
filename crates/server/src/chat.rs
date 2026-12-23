@@ -90,7 +90,7 @@ fn written(message: &[u8]) -> Option<(&[u8], bool)> {
 /// Looks at a client message before the game does. Returns whether the game must not get it: a line of
 /// the chat that is a command, that comes from a muted player, or that is too long. The game's own
 /// text field allows only what fits, and the server would write past the place for the text.
-pub fn keeps(player: PlayerId, message: &[u8]) -> bool {
+pub fn drops(player: PlayerId, message: &[u8]) -> bool {
     let Some((text, is_for_all)) = written(message) else {
         return false;
     };
@@ -104,7 +104,7 @@ pub fn keeps(player: PlayerId, message: &[u8]) -> bool {
         }
         return true;
     }
-    is_for_all && commands::take(player, &ansi::decode(text)) || mutes::silences(player)
+    is_for_all && commands::take(player, &ansi::decode(text)) || mutes::holds_back(player)
 }
 
 /// The line of the operator that the server is handling.
@@ -162,15 +162,15 @@ mod tests {
     fn only_lines_of_the_chat_are_looked_at() {
         assert_eq!(written(&message(&[0x1F, 1], b"hello\0")), None);
         assert_eq!(written(&message(&[0x1D, 3], b"hello\0")), None);
-        assert!(!keeps(PlayerId(11), &message(&[0x28, 1], &[b'x'; 500])));
+        assert!(!drops(PlayerId(11), &message(&[0x28, 1], &[b'x'; 500])));
     }
 
     #[test]
-    fn only_a_line_that_is_too_long_for_the_server_is_kept_without_scripts() {
+    fn without_scripts_only_a_line_that_is_too_long_for_the_server_is_dropped() {
         for head in [&[0x1D, 1][..], &[0x1D, 2, 11]] {
-            let keeps = |size| keeps(PlayerId(11), &message(head, &vec![b'/'; size]));
-            assert!(!keeps(0) && !keeps(99));
-            assert!(keeps(100) && keeps(1300));
+            let drops = |size| drops(PlayerId(11), &message(head, &vec![b'/'; size]));
+            assert!(!drops(0) && !drops(99));
+            assert!(drops(100) && drops(1300));
         }
     }
 }

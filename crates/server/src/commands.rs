@@ -12,7 +12,7 @@ use krp_script_hook_sdk::server::{Player, PlayerId};
 
 use crate::{chat, players};
 
-/// The hook's own command
+/// The server hook's own command
 const HELP: &str = "help";
 const MOST_NAME: usize = 20;
 const MOST_ARGUMENTS: usize = 8;
@@ -43,6 +43,11 @@ impl Command {
         }
         for (index, argument) in self.arguments.iter().enumerate() {
             check_name(&argument.name)?;
+            if ![ArgumentKind::WORD, ArgumentKind::NUMBER, ArgumentKind::TEXT]
+                .contains(&argument.kind)
+            {
+                return Err(format!("there is no {:?}", argument.kind));
+            }
             let (before, behind) = (&self.arguments[..index], &self.arguments[index + 1..]);
             if before.iter().any(|other| other.name == argument.name) {
                 return Err(format!("there are two arguments {:?}", argument.name));
@@ -121,12 +126,11 @@ fn split_word(text: &str) -> (&str, &str) {
     (word, rest.trim_start())
 }
 
-/// The part of a line behind its `/`, if it can be a command. Control characters become spaces.
+/// The part of a line behind its `/`, if it starts with one. Control characters become spaces.
 fn behind_slash(line: &str) -> Option<String> {
     let line = line.replace(char::is_control, " ");
     let command = line.trim().strip_prefix('/')?;
-    let is_named = command.chars().next().is_some_and(|c| !c.is_whitespace());
-    is_named.then(|| command.to_owned())
+    Some(command.trim_start().to_owned())
 }
 
 /// A command of a script, as a player has written it.
@@ -146,7 +150,7 @@ impl Commands {
         command.check(name)?;
         let name = name.to_ascii_lowercase();
         if name == HELP {
-            return Err(format!("/{HELP} is the hook's own command").into());
+            return Err(format!("/{HELP} is krp-server's own command").into());
         }
         if let Some(known) = self.0.get(&name)
             && known.owner != command.owner
@@ -165,7 +169,8 @@ impl Commands {
     fn read(&self, line: &str) -> Result<Written, Vec<String>> {
         let (name, rest) = split_word(line);
         let name = name.to_ascii_lowercase();
-        if name == HELP {
+        // Somebody who writes only `/` wants to know what there is
+        if name == HELP || name.is_empty() {
             return Err(self.help(rest));
         }
         let command = self.0.get(&name).ok_or_else(|| vec![unknown(&name)])?;
@@ -254,7 +259,12 @@ thread_local! {
 pub unsafe fn register(owner: ScriptId, command: &abi::Command) -> Result<(), Refusal> {
     // SAFETY: guaranteed by the caller.
     let (name, help, arguments) = unsafe {
-        let arguments = std::slice::from_raw_parts(command.arguments, command.argument_count);
+        // Without arguments, a script may pass no list
+        let arguments = if command.argument_count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(command.arguments, command.argument_count)
+        };
         let arguments = arguments.iter().map(|argument| Argument {
             name: argument.name.read(),
             kind: argument.kind,
@@ -454,6 +464,7 @@ mod tests {
         ];
         assert_eq!(answers("help"), list);
         assert_eq!(answers("Help help"), list);
+        assert_eq!(answers(""), list);
         let about = ["Write /penalty <driver> <why> [note]", "Does something"];
         assert_eq!(answers("help penalty"), about);
         assert_eq!(answers("help /Penalty please"), about);
@@ -503,7 +514,8 @@ mod tests {
             assert!(fails(name, vec![]).contains("is not 1 to 20 letters"));
             assert!(fails("best", vec![word(name)]).contains("is not 1 to 20 letters"));
         }
-        assert!(fails("Help", vec![]).contains("hook's own"));
+        assert!(fails("best", vec![argument("a", ArgumentKind(3))]).contains("ArgumentKind(3)"));
+        assert!(fails("Help", vec![]).contains("krp-server's own"));
         assert!(fails("best", vec![word("a"), word("a")]).contains("two arguments"));
         assert!(fails("best", vec![text("a"), word("b")]).contains("nothing can follow"));
         assert!(fails("best", vec![optional(word("a")), word("b")]).contains("only optional"));
@@ -517,12 +529,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_word_right_behind_a_slash_is_a_command() {
+    fn everything_behind_a_slash_is_a_command() {
         assert_eq!(behind_slash("/best").unwrap(), "best");
         assert_eq!(behind_slash("  /ban 7 ").unwrap(), "ban 7");
         // Only a changed game sends these
         assert_eq!(behind_slash("/ban\u{7}7\r\nx").unwrap(), "ban 7  x");
-        for line in ["", "best", "/", "/ best", "and/or"] {
+        // A typing error must not show it to all
+        assert_eq!(behind_slash("/ ban 7").unwrap(), "ban 7");
+        assert_eq!(behind_slash("/").unwrap(), "");
+        for line in ["", "best", "and/or"] {
             assert_eq!(behind_slash(line), None, "{line:?}");
         }
     }

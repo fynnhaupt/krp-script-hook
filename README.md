@@ -92,7 +92,7 @@ context.register_command(
 )?;
 ```
 
-Nobody else sees such a line. The hook tells the player when he has written it wrong, and `/help` lists the commands of all scripts.
+Nobody else sees such a line. The server tells the player when he has written it wrong, and `/help` lists the commands of all scripts.
 
 A server script and a script of the same name in the players' games can send each other messages, for example to show a text of the server on the players' screens. Both have to lie in a folder with that name, one in the server's `scripts` folder and one in the game's:
 

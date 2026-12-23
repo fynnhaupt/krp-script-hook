@@ -91,7 +91,8 @@ pub fn unmute(script: ScriptId, player: PlayerId) -> Result<(), String> {
 }
 
 pub fn is_muted(player: PlayerId) -> bool {
-    players::joined(player).is_some_and(|player| MUTES.with_borrow(|mutes| mutes.is_muted(&player)))
+    // Also one who still loads, as a changed game can write then already
+    players::find(player).is_some_and(|player| MUTES.with_borrow(|mutes| mutes.is_muted(&player)))
 }
 
 /// Ends what a script has muted.
@@ -105,7 +106,7 @@ pub fn leave(player: PlayerId) {
 }
 
 /// A player writes something. Returns whether nobody must get it.
-pub fn silences(player: PlayerId) -> bool {
+pub fn holds_back(player: PlayerId) -> bool {
     if !is_muted(player) {
         return false;
     }

@@ -84,7 +84,7 @@
 //!
 //! - Nobody else sees a command, no script gets it as an [`Event::Chat`], and it isn't in the
 //!   server's chat log. The player reads the own line as always.
-//! - The hook checks the arguments. If one is missing, too many or not a number, the script isn't
+//! - The server checks the arguments. If one is missing, too many or not a number, the script isn't
 //!   called, and the player reads `Write /penalty <driver> <seconds>`. The error that
 //!   [`Script::command`] returns goes to the player too.
 //! - `/help` lists the commands of all scripts, and `/help penalty` tells how one is used.
@@ -93,7 +93,7 @@
 //!   script has one, it is chat like all else.
 //! - Everybody can write every command and sees it in the list. Who may use it is up to the script:
 //!   check [`Player::guid`], not the name, which a player chooses.
-//! - The arguments come from a player, so a changed game can send any text in them. The hook keeps to
+//! - The arguments come from a player, so a changed game can send any text in them. The server keeps to
 //!   what fits in a line of the chat, and takes out control characters.
 //! - Each player can write five commands at once, and then one per second. What is more is dropped, and
 //!   the player is told so.
@@ -391,8 +391,8 @@ impl Context {
     /// # Errors
     ///
     /// The first script that registers a name keeps it; for others this fails with
-    /// [`Error::Taken`](crate::Error::Taken). The scripts start in the order of their names. `help` is the
-    /// hook's own.
+    /// [`Error::Taken`](crate::Error::Taken). The scripts start in the order of their names. `help` belongs to
+    /// krp-server itself.
     ///
     /// It also fails for what players can't write or read:
     ///
@@ -426,7 +426,8 @@ impl Context {
     /// get no [`Event::Chat`] for it. He is told that he is muted when he tries. His
     /// [commands](self#commands) still work.
     ///
-    /// It goes by the licence, so it holds when he comes back. It ends with [`unmute`](Self::unmute), or
+    /// It goes by the licence, so it holds when he leaves and comes back: a script can end it only while
+    /// he is there. It ends with [`unmute`](Self::unmute), or
     /// when this script or the server stops. If several scripts have muted him, each has to end it.
     pub fn mute(&mut self, player: PlayerId) -> Result<()> {
         // SAFETY: on the main thread.

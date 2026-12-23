@@ -401,7 +401,7 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("kick 11", "no player with the number 11"),
         ("mute 11", "no player with the number 11"),
         ("unmute 11", "no player with the number 11"),
-        ("register help", "the hook's own command"),
+        ("register help", "krp-server's own command"),
         ("register two:words why", "is not 1 to 20 letters"),
         ("disqualify 7", "no server"),
         ("ban 11", "no player with the number 11"),

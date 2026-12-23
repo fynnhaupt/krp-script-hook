@@ -152,7 +152,7 @@ unsafe extern "C" fn on_client_message(client: *mut c_int, reader: *mut Reader) 
             if is_refused {
                 note(*client);
             }
-            is_refused |= chat::keeps(PlayerId(*client), message);
+            is_refused |= chat::drops(PlayerId(*client), message);
         }
     });
     if is_refused {
