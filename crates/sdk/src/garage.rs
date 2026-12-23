@@ -38,7 +38,8 @@ pub struct TyreSet {
 /// change single items of the setup, see [`change_setup`](Context::change_setup).
 impl Context {
     /// The setups that the player has saved for this kart on this track, sorted by name. Those that
-    /// come with a kart aren't among them.
+    /// come with a kart aren't among them, nor those with a [name](Self::save_setup) that a script
+    /// can't use.
     pub fn saved_setups(&self) -> Vec<SavedSetup> {
         self.list(self.api.saved_setups)
     }
@@ -66,7 +67,8 @@ impl Context {
     }
 
     /// Saves the present setup of the player's kart, with the player's notes, for this kart on this
-    /// track. The garage lists it and shows it as the loaded one. Works on the track too.
+    /// track. The garage lists it and shows it as the loaded one. Works on the track too, but
+    /// not while the player has the garage open.
     ///
     /// Fails if there is a setup of this name, in capital or small letters. A name takes up to 95
     /// bytes. It can't have `<>:"/\|?*` or characters that the system's code page doesn't have, end

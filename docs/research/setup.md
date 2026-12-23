@@ -334,6 +334,8 @@ So a script or tool can prepare a kart before the event: put the `.stp` and `def
 | `0x67BA40` | `[kart_setup]` `fixed` | the server's setup replaces the player's |
 | `0x67BA44` | `allow_fuel_change`, `allow_tyres_change`, `allow_finalratio_change` | what stays free: bits `1` fuel, `2` tyres and pressures, `4` sprockets |
 
+With a fixed setup, `0x28e40` overwrites the player's values with the server's setup, or with the defaults if the server gives none. The server's file is `<dir><track>\[<layout>\]<kart>\<file_name>.stp`, from `dir` and `file_name` in `[kart_setup]`.
+
 ### What the garage allows
 
 Read, in `0xcf6b0`, `0xd40b0` and `0x28e40`:
@@ -343,8 +345,6 @@ Read, in `0xcf6b0`, `0xd40b0` and `0x28e40`:
 - Another tyre type takes the type's first set and its default pressures.
 - "Reset" makes any set new (492), with a fixed setup too. The button is missing where sets are limited.
 - Saving (`0xc7760`) under a name that is taken asks first (`0xd1a30`). The loaded setup then has the new name.
-
-With a fixed setup, `0x28e40` overwrites the player's values with the server's setup, or with the defaults if the server gives none. The server's file is `<dir><track>\[<layout>\]<kart>\<file_name>.stp`, from `dir` and `file_name` in `[kart_setup]`.
 
 ## Garage screen
 

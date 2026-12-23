@@ -33,6 +33,7 @@ mod screenshot;
 mod session_message;
 mod settings;
 mod setup;
+mod setup_files;
 mod sounds;
 mod state;
 mod swap;

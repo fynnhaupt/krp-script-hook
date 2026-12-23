@@ -29,6 +29,9 @@ const CARBURETTOR: usize = 0x23CD0;
 const SPROCKETS: usize = 0x24690;
 
 const ITEM_COUNT: usize = 51;
+/// Where the gears begin in a record, and how many have room there.
+pub const FIRST_GEAR: usize = 14;
+pub const MOST_GEARS: usize = 10;
 pub type Record = [i32; ITEM_COUNT];
 
 const DESCRIPTION_SIZE: usize = 7520;
@@ -185,7 +188,7 @@ impl Description {
     }
 
     pub fn gears(&self) -> usize {
-        self.int(GEARS).clamp(0, 10) as usize
+        self.int(GEARS).clamp(0, MOST_GEARS as i32) as usize
     }
 
     /// The index that a new kart starts with, for items with a range.
@@ -196,15 +199,11 @@ impl Description {
         }
     }
 
-    /// The first item that names something the kart doesn't have. The engine would read foreign
-    /// memory for it, while it puts numbers within their limits.
-    pub fn not_offered(&self, record: &Record) -> Option<SetupItem> {
-        SetupItem::ALL.iter().copied().find(|item| {
-            let choices = self.choices(*item);
-            // Without a choice, the index is 0
-            let is_offered = (0..self.count(choices).max(1)).contains(&record[item.0 as usize]);
-            !matches!(choices, Choices::Range(_) | Choices::Nothing) && !is_offered
-        })
+    /// Whether a setup's choice for an item is one of the kart's. What the kart doesn't have, it
+    /// ignores.
+    pub fn offers(&self, record: &Record, item: SetupItem) -> bool {
+        let count = self.count(self.choices(item));
+        count == 0 || (0..count).contains(&record[item.0 as usize])
     }
 
     /// Puts the changes into a record, if the kart offers all of them.
@@ -488,22 +487,27 @@ mod tests {
     }
 
     #[test]
-    fn finds_what_a_setup_has_and_the_kart_has_not() {
-        let not_offered = |item: SetupItem, index: i32| {
+    fn knows_whether_a_setup_fits_the_kart() {
+        let offers = |item: SetupItem, index: i32| {
             let mut record = [0; ITEM_COUNT];
             record[item.0 as usize] = index;
-            description().not_offered(&record)
+            description().offers(&record, item)
         };
-        assert_eq!(not_offered(SetupItem::TYRE_TYPE, 1), None);
-        // The engine puts numbers within their limits
-        assert_eq!(not_offered(SetupItem::CAMBER_LEFT, 99), None);
+        for (item, index) in [
+            (SetupItem::TYRE_TYPE, 1),
+            (SetupItem::CAMBER_LEFT, 7),
+            // The kart has no gears
+            (SetupItem::GEAR_1, 5),
+        ] {
+            assert!(offers(item, index), "{item:?}");
+        }
         for (item, index) in [
             (SetupItem::TYRE_TYPE, 2),
             (SetupItem::TYRE_SET, -1),
-            (SetupItem::FRONT_HUBS, 1),
+            (SetupItem::CAMBER_LEFT, 8),
             (SetupItem::FLOOR_PAN, 2),
         ] {
-            assert_eq!(not_offered(item, index), Some(item));
+            assert!(!offers(item, index), "{item:?}");
         }
     }
 

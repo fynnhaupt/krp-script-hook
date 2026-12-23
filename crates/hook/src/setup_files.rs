@@ -1,0 +1,339 @@
+//! The files of the player's setups: their names, their folder and what is in them. From
+//! `docs/research/setup.md`.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use krp_script_hook_host::bytes::int;
+
+use crate::ansi;
+use crate::setup::{FIRST_GEAR, MOST_GEARS, Record};
+
+const LONGEST_NAME: usize = 95;
+/// A name for what isn't a complete setup yet.
+const UNFINISHED: &str = "krp-script-hook.tmp";
+const ENDING: &str = "stp";
+
+// ---- Names ----
+
+/// Whether a setup can have this name: one that stays in its folder, that Windows can store, and
+/// that means nothing else to the game.
+pub fn check_name(name: &str) -> Result<(), String> {
+    const FORBIDDEN: &str = "<>:\"/\\|?*";
+    /// The garage's own entries
+    const TAKEN: [&str; 3] = ["-Default-", "-None-", "--------"];
+    if name.is_empty() {
+        return Err("a setup needs a name".into());
+    }
+    if name.len() > LONGEST_NAME {
+        return Err(format!(
+            "the name takes {} bytes, more than {LONGEST_NAME}",
+            name.len()
+        ));
+    }
+    if name
+        .chars()
+        .any(|letter| letter.is_control() || FORBIDDEN.contains(letter))
+    {
+        return Err(format!("{name:?} has a character that a name can't have"));
+    }
+    if name.starts_with(' ') || name.ends_with([' ', '.']) {
+        return Err(format!(
+            "{name:?} begins or ends with what a name can't begin or end with"
+        ));
+    }
+    if TAKEN.iter().any(|taken| taken.eq_ignore_ascii_case(name)) || is_device(name) {
+        return Err(format!("{name:?} means something else"));
+    }
+    if ansi::decode(ansi::encode(name).as_bytes()) != name {
+        return Err(format!(
+            "{name:?} has a character that the game doesn't know"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether Windows takes a file of this name for a device, whatever its ending.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_uppercase();
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || port.is_some_and(|number| {
+            let mut letters = number.chars();
+            let is_number = |letter: char| letter.is_ascii_digit() || "¹²³".contains(letter);
+            letters.next().is_some_and(is_number) && letters.next().is_none()
+        })
+}
+
+// ---- The folder of a kart and a track ----
+
+/// The player's setups for a kart on a track.
+pub struct Folder(pub PathBuf);
+
+pub fn failed(path: &Path, error: &io::Error) -> String {
+    format!("{}: {error}", path.display())
+}
+
+impl Folder {
+    pub fn file(&self, name: &str) -> PathBuf {
+        self.0.join(format!("{name}.{ENDING}"))
+    }
+
+    /// The names of the setups, sorted. Files that a script can't load are left out.
+    pub fn names(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(&self.0) else {
+            // The game makes it with the first setup
+            return vec![];
+        };
+        let mut names: Vec<_> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| {
+                let file = entry.file_name().into_string().ok()?;
+                let (name, ending) = file.rsplit_once('.')?;
+                let is_setup = ending.eq_ignore_ascii_case(ENDING) && check_name(name).is_ok();
+                is_setup.then(|| name.to_owned())
+            })
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
+    /// Saves a setup with a function that writes it to a path. What was there stays until the new
+    /// one is complete.
+    pub fn save(
+        &self,
+        name: &str,
+        overwrites: bool,
+        write: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let file = self.file(name);
+        if !overwrites && fs::symlink_metadata(&file).is_ok() {
+            return Err(format!("there is a setup {name:?} already"));
+        }
+        fs::create_dir_all(&self.0).map_err(|error| failed(&self.0, &error))?;
+        let unfinished = self.0.join(UNFINISHED);
+        let result = write(&unfinished)
+            .and_then(|()| fs::rename(&unfinished, &file).map_err(|error| failed(&file, &error)));
+        if result.is_err() {
+            let _ = fs::remove_file(&unfinished);
+        }
+        result
+    }
+}
+
+// ---- Setup files ----
+
+/// Everything but the values of the gears and the notes.
+const FIXED_SIZE: usize = 210;
+const MOST_NOTES: usize = 499;
+/// No setup is larger.
+pub const LARGEST: usize = FIXED_SIZE + 4 * MOST_GEARS + MOST_NOTES;
+
+/// Reads a setup file for a kart with so many gears. The game's own loader checks only the kart,
+/// and a damaged file makes it write to foreign memory.
+pub fn parse(file: &[u8], kart: &str, gears: usize) -> Result<Record, String> {
+    const START: [u8; 6] = [0x4C, 0x71, 0x7C, 0x6C, 0x14, 0x01];
+    const VALUES: usize = 38;
+    if !file.starts_with(&START) || file.len() < FIXED_SIZE {
+        return Err("it isn't a setup".into());
+    }
+    let owner = ansi::text(&file[START.len()..VALUES]);
+    if owner != kart {
+        return Err(format!("it is for the kart {owner}"));
+    }
+    let order = (3..=13)
+        .chain([1, 2])
+        .chain(FIRST_GEAR..FIRST_GEAR + gears.min(MOST_GEARS))
+        .chain(24..=32)
+        .chain([0])
+        .chain(33..=50);
+    let mut record: Record = [0; _];
+    let mut place = VALUES;
+    let damaged = || "it is damaged".to_owned();
+    let end = VALUES + 4 * order.clone().count();
+    if file.len() < end + 8 {
+        return Err(damaged());
+    }
+    for item in order {
+        record[item] = int(file, place);
+        place += 4;
+    }
+    let notes = usize::try_from(int(file, end)).ok();
+    if notes.is_none_or(|notes| notes > MOST_NOTES || file.len() != end + 8 + notes) {
+        return Err(damaged());
+    }
+    Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_stays_in_its_folder() {
+        for good in [
+            "quali",
+            "My setup 2.1",
+            "Größe",
+            "..x",
+            "default",
+            "COM",
+            "com10",
+        ] {
+            assert_eq!(check_name(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "..\\x",
+            "../x",
+            "a/b",
+            "C:x",
+            "x:stream",
+            "*x",
+            "\\x",
+            ":x",
+            "<x>",
+            "a\"b",
+            "a|b",
+            "a?",
+            "a\nb",
+            "a\0b",
+            " x",
+            "x ",
+            "x.",
+            "NUL",
+            "nul.txt",
+            "Com1",
+            "LPT9.a",
+            "COM²",
+            "con ",
+            "-default-",
+            "-NONE-",
+            "--------",
+            "漢字",
+        ] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_name(&"x".repeat(LONGEST_NAME)).is_ok());
+        assert!(check_name(&"x".repeat(LONGEST_NAME + 1)).is_err());
+    }
+
+    /// A folder that isn't there yet, for one test.
+    fn folder(test: &str) -> Folder {
+        let name = format!("krp-script-hook-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        Folder(folder.join("track").join("kart"))
+    }
+
+    fn write(text: &'static str) -> impl FnOnce(&Path) -> Result<(), String> {
+        move |file| fs::write(file, text).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_setup_is_only_overwritten_on_purpose() {
+        let folder = folder("overwrite");
+        assert!(folder.names().is_empty());
+        folder.save("b", false, write("first")).unwrap();
+        folder.save("A", false, write("other")).unwrap();
+        // Windows takes both for the same name
+        for name in ["b", "B"] {
+            let refused = folder.save(name, false, |_| panic!("wrote it"));
+            assert!(refused.unwrap_err().contains("already"));
+        }
+        let read = || fs::read_to_string(folder.file("b")).unwrap();
+        assert_eq!(read(), "first");
+        // An attempt that fails halfway leaves the old one
+        let failing = |file: &Path| {
+            fs::write(file, "half").unwrap();
+            Err("full".to_owned())
+        };
+        assert_eq!(folder.save("b", true, failing), Err("full".into()));
+        assert_eq!(
+            (read(), folder.names()),
+            ("first".into(), vec!["A".into(), "b".into()])
+        );
+        assert!(!folder.0.join(UNFINISHED).exists());
+        folder.save("b", true, write("second")).unwrap();
+        assert_eq!(read(), "second");
+        fs::remove_dir_all(folder.0.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn lists_only_setups_that_can_be_loaded() {
+        let folder = folder("list");
+        fs::create_dir_all(folder.0.join("folder.stp")).unwrap();
+        for file in [
+            "x.STP",
+            "x.stt",
+            "default.ini",
+            "漢字.stp",
+            "stp",
+            "v1.2.stp",
+        ] {
+            fs::write(folder.0.join(file), "").unwrap();
+        }
+        assert_eq!(folder.names(), ["v1.2", "x"]);
+        fs::remove_dir_all(folder.0.parent().unwrap().parent().unwrap()).unwrap();
+    }
+
+    /// A file as the engine writes it, whose values are the numbers of their items.
+    fn file(gears: usize, notes: &str) -> Vec<u8> {
+        let mut file = vec![0x4C, 0x71, 0x7C, 0x6C, 0x14, 0x01];
+        let mut kart = [0_u8; 32];
+        kart[..5].copy_from_slice(b"c_kf1");
+        file.extend(kart);
+        let order = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1, 2];
+        let gears = (14..14 + gears as i32).collect::<Vec<_>>();
+        let rest = [24, 25, 26, 27, 28, 29, 30, 31, 32, 0];
+        let order = order.into_iter().chain(gears).chain(rest).chain(33..=50);
+        file.extend(order.flat_map(i32::to_le_bytes));
+        file.extend((notes.len() as i32).to_le_bytes());
+        file.extend(notes.as_bytes());
+        file.extend(0_i32.to_le_bytes());
+        file
+    }
+
+    #[test]
+    fn reads_a_setup_file() {
+        assert_eq!(file(0, "").len(), FIXED_SIZE);
+        let record = parse(&file(6, "for rain"), "c_kf1", 6).unwrap();
+        for (item, value) in record.into_iter().enumerate() {
+            let expected = if (20..24).contains(&item) {
+                0
+            } else {
+                item as i32
+            };
+            assert_eq!(value, expected);
+        }
+    }
+
+    #[test]
+    fn refuses_files_that_would_harm_the_game() {
+        let good = file(0, "notes");
+        let read = |file: &[u8]| parse(file, "c_kf1", 0);
+        assert!(read(&good).is_ok());
+        for size in 0..good.len() {
+            assert!(read(&good[..size]).is_err(), "{size} bytes");
+        }
+        assert!(read(&[good.as_slice(), &[0]].concat()).is_err());
+        assert!(read(&file(1, "notes")).is_err());
+        assert!(read(&file(0, &"x".repeat(MOST_NOTES))).is_ok());
+        assert!(read(&file(0, &"x".repeat(MOST_NOTES + 1))).is_err());
+        assert!(parse(&good, "c_kf3", 0).unwrap_err().contains("c_kf1"));
+        let mut negative = good.clone();
+        let notes = good.len() - 13;
+        negative[notes..notes + 4].copy_from_slice(&(-8_i32).to_le_bytes());
+        assert!(read(&negative).is_err());
+        let mut other = good;
+        other[0] = 0;
+        assert!(read(&other).is_err());
+    }
+}
