@@ -11,6 +11,7 @@ use crate::change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldV
 use crate::content::{
     InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
 };
+use crate::controller::{BoundInput, Controller, ControllerInput, ForceFeedback};
 use crate::data::{
     Checkpoint, Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing,
     Text, TrackInfo, TrackPosition, Vec3,
@@ -40,7 +41,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 16,
+    minor: 17,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -181,6 +182,9 @@ pub enum Call {
     /// Somebody wants to join the server, with a
     /// [`server::abi::Question`](crate::server::abi::Question). Only for server scripts.
     Applicant = 7,
+    /// An input that the script has registered as a hotkey was pressed, with a
+    /// [`ControllerInput`].
+    ControllerHotkey = 8,
 }
 
 /// The data of [`Call::Message`] for a script of a player.
@@ -218,6 +222,8 @@ pub type SetKart<T> = unsafe extern "C" fn(ScriptId, kart: i32, T) -> Status;
 
 /// Writes one thing, or returns [`NOTHING`].
 pub type Ask<T> = unsafe extern "C" fn(ScriptId, out: *mut T) -> Status;
+/// Asks something about an input of a controller.
+pub type AskInput<T> = unsafe extern "C" fn(ScriptId, *const ControllerInput) -> T;
 /// Writes at most `room` things and returns how many there are.
 pub type List<T> = unsafe extern "C" fn(ScriptId, out: *mut T, room: usize) -> usize;
 
@@ -623,6 +629,32 @@ pub struct Api {
     pub drive_out: unsafe extern "C" fn(ScriptId) -> Status,
     /// Takes the player's kart into the pit.
     pub go_to_pit: unsafe extern "C" fn(ScriptId) -> Status,
+    /// The controllers.
+    pub controllers: List<Controller>,
+    /// The value of an input.
+    pub controller_value: AskInput<f32>,
+    /// An input as a button.
+    pub controller_button: AskInput<Button>,
+    /// The inputs that went down since the last frame.
+    pub pressed_inputs: List<ControllerInput>,
+    /// Copies the name of an input. As `last_error`.
+    pub input_name: unsafe extern "C" fn(
+        ScriptId,
+        *const ControllerInput,
+        buffer: *mut c_char,
+        size: usize,
+    ) -> usize,
+    /// What a driving control is bound to.
+    pub control_inputs:
+        unsafe extern "C" fn(ScriptId, Control, out: *mut BoundInput, room: usize) -> usize,
+    /// Registers an input as a hotkey.
+    pub register_controller_hotkey: AskInput<Status>,
+    /// Gives an input back.
+    pub release_controller_hotkey: AskInput<()>,
+    /// Adds to the force on the player's wheel, for this frame.
+    pub add_force_feedback: unsafe extern "C" fn(ScriptId, force: f32) -> Status,
+    /// The force on the player's wheel.
+    pub force_feedback: Ask<ForceFeedback>,
 }
 
 impl std::fmt::Debug for Api {

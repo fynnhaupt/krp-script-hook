@@ -309,6 +309,52 @@ fn a_hotkey_belongs_to_the_first_script_until_that_is_gone() {
 }
 
 #[test]
+fn an_input_of_a_controller_belongs_to_the_first_script_until_that_is_gone() {
+    let game = Game::new("pads");
+    game.install("early", &built("test_script"));
+    game.install("late", &built("test_script"));
+    host::start_all();
+    let command = "pads hotkey \"wheel BUTTON 3\"";
+    game.command("early", command);
+    game.command("late", command);
+    let answer = logged("late").pop().unwrap();
+    assert!(answer.contains("early"), "{answer}");
+    game.command("early", "panic");
+    game.command("late", command);
+    let answer = logged("late").pop().unwrap();
+    assert_eq!(answer, "hotkey wheel BUTTON 3: ok");
+}
+
+#[test]
+fn without_a_wheel_there_is_a_name_but_no_force() {
+    let game = Game::new("no-wheel");
+    game.install("driver", &built("test_script"));
+    host::start_all();
+    game.command(
+        "driver",
+        "pads list\npads name \"wheel AXIS 2\"\npads value \"wheel AXIS 2\"\npads bound 0\npads feel",
+    );
+    let answers = [
+        "list: []",
+        "name wheel AXIS 2: Axis 2 +",
+        "value wheel AXIS 2: 0",
+        "bound 0: []",
+        "feel: None",
+    ];
+    assert_eq!(logged("driver"), answers);
+}
+
+#[test]
+fn a_force_that_could_hurt_is_refused() {
+    let game = Game::new("force");
+    game.install("shaker", &built("test_script"));
+    host::start_all();
+    game.command("shaker", "pads force 10.5");
+    let answer = logged("shaker").pop().unwrap();
+    assert!(answer.contains("10.5"), "{answer}");
+}
+
+#[test]
 fn says_what_is_wrong() {
     let game = Game::new("wrong");
     game.install("ancient", &built("old_script"));

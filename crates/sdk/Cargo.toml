@@ -59,6 +59,10 @@ name = "announcer"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "rough_ground"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "server_announcer"
 crate-type = ["cdylib"]
 

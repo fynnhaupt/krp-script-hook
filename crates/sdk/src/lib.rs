@@ -94,6 +94,7 @@ pub mod abi;
 mod change;
 mod content;
 mod context;
+mod controller;
 mod data;
 mod draw;
 mod error;
@@ -116,6 +117,7 @@ mod world;
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
 pub use content::*;
 pub use context::Context;
+pub use controller::*;
 pub use data::*;
 pub use draw::*;
 pub use error::{Error, Result};
@@ -148,6 +150,11 @@ pub trait Script: Sized + 'static {
     /// A hotkey from [`Context::register_hotkey`] was pressed.
     fn hotkey(&mut self, context: &mut Context, hotkey: Hotkey) {
         let _ = (context, hotkey);
+    }
+
+    /// An input from [`Context::register_controller_hotkey`] was pressed.
+    fn controller_hotkey(&mut self, context: &mut Context, input: &ControllerInput) {
+        let _ = (context, input);
     }
 
     /// Something happened in the game. Runs before the [`frame`](Self::frame) that shows it.
