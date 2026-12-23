@@ -20,7 +20,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use krp_script_hook_sdk::server::{Argument, Command, CommandCall, Context, Event, Player, Script};
+use krp_script_hook_sdk::server::{
+    Applicant, Argument, Command, CommandCall, Context, Player, Refusal, Script,
+};
 use krp_script_hook_sdk::{Error, Offence, Result, server_script};
 
 struct Marshal {
@@ -47,10 +49,6 @@ impl Marshal {
         self.marshals
             .iter()
             .any(|guid| player.guid == guid.as_str())
-    }
-
-    fn is_banned(&self, player: &Player) -> bool {
-        self.banned.iter().any(|guid| player.guid == guid.as_str())
     }
 
     fn ban(&mut self, context: &mut Context, number: i32) -> Result<()> {
@@ -92,13 +90,12 @@ impl Script for Marshal {
         })
     }
 
-    fn event(&mut self, context: &mut Context, event: &Event) {
-        if let Event::PlayerJoined(player) = event
-            && self.is_banned(player)
-            && let Err(error) = context.ban(player.id)
-        {
-            context.log().warning(error.to_string());
-        }
+    fn refuses(&mut self, _context: &Context, applicant: &Applicant) -> Option<Refusal> {
+        let is_banned = self
+            .banned
+            .iter()
+            .any(|guid| applicant.guid == guid.as_str());
+        is_banned.then_some(Refusal::BLACKLISTED)
     }
 
     fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {

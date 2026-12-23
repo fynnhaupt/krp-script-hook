@@ -254,6 +254,41 @@ pub trait Script: Sized + 'static {
         let _ = (context, event);
     }
 
+    /// Somebody wants to join: whether this script refuses that, and why. Without this function it
+    /// refuses nobody.
+    ///
+    /// ```
+    /// # use krp_script_hook_sdk::Result;
+    /// use krp_script_hook_sdk::server::{Applicant, Context, Refusal, Script};
+    /// # struct Guests { list: Vec<String> }
+    ///
+    /// impl Script for Guests {
+    /// #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self { list: vec![] }) }
+    ///     fn refuses(&mut self, _context: &Context, applicant: &Applicant) -> Option<Refusal> {
+    ///         let is_guest = self.list.iter().any(|guid| applicant.guid == guid.as_str());
+    ///         (!is_guest).then_some(Refusal::NOT_LISTED)
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// Runs before the player loads anything, and at once: the player's game waits for the answer. So
+    /// be quick, and do nothing here but answer, which is why the context can only be asked. The first
+    /// script that refuses decides, and the others aren't asked. If one crashes here, it is switched
+    /// off and refuses nobody any more.
+    ///
+    /// Who isn't refused can still fail at the game's own checks, so the player is only there with
+    /// [`Event::PlayerJoined`]. After a [restart of the event](Context::restart_event) all players
+    /// join again, and are asked about again.
+    ///
+    /// A spectator who [becomes a driver](Event::BecameDriver) later isn't asked about again.
+    ///
+    /// Go by the [`guid`](Applicant::guid) where you can: the game checks the licence, but a name is
+    /// free to choose.
+    fn refuses(&mut self, context: &Context, applicant: &Applicant) -> Option<Refusal> {
+        let _ = (context, applicant);
+        None
+    }
+
     /// The [counterpart](self#messages) of this script in a player's game has sent a message. Runs
     /// before the next [`frame`](Self::frame), in order with the [events](Self::event).
     ///
@@ -456,8 +491,7 @@ impl Context {
     /// of the event doesn't end the ban, and nothing else lifts it.
     ///
     /// For a ban that lasts, keep the [`guid`](Player::guid) in a file in the
-    /// [script's folder](Self::folder), and ban whom [`Event::PlayerJoined`] tells of with one from
-    /// it.
+    /// [script's folder](Self::folder), and [refuse](Script::refuses) whoever comes with one from it.
     pub fn ban(&mut self, player: PlayerId) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.ban)(self.script, player) })
@@ -635,6 +669,42 @@ impl Context {
     /// place. Who had left before the race isn't in it. Empty in other sessions.
     pub fn starting_grid(&self) -> Vec<i32> {
         self.list(self.api.starting_grid)
+    }
+
+    /// Changes the starting grid of the race that has begun: the drivers with these race numbers get
+    /// the first places, in this order. All others follow in the order they had, so an empty list
+    /// changes nothing. The players' games get the new grid at once.
+    ///
+    /// Call it as soon as the race begins, with its [`PRE_START`](crate::SessionState::PRE_START):
+    ///
+    /// ```
+    /// # use krp_script_hook_sdk::Result;
+    /// use krp_script_hook_sdk::SessionState;
+    /// use krp_script_hook_sdk::server::{Context, Event, Script};
+    /// # struct Reversed;
+    ///
+    /// impl Script for Reversed {
+    /// #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self) }
+    ///     fn event(&mut self, context: &mut Context, event: &Event) {
+    ///         if let Event::SessionState(SessionState::PRE_START) = event {
+    ///             let mut grid = context.starting_grid();
+    ///             grid.reverse();
+    ///             if let Err(error) = context.set_grid(&grid) {
+    ///                 context.log().warning(error.to_string());
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Outside a race, and once the start has begun. Also as soon as one driver is on the track: the
+    /// game disqualifies whoever isn't on his place for 5 seconds. And for a number that isn't on the
+    /// [grid](Self::starting_grid) or is there twice. The grid is as before then.
+    pub fn set_grid(&mut self, first: &[i32]) -> Result<()> {
+        // SAFETY: on the main thread, and the list lives until the call returns.
+        self.check(unsafe { (self.api.set_grid)(self.script, first.as_ptr(), first.len()) })
     }
 
     /// The penalties that a driver has got in the race that runs, by race number, the oldest first.

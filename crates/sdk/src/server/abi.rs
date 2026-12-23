@@ -6,7 +6,10 @@
 
 use std::ffi::{c_char, c_void};
 
-use super::data::{Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track};
+use super::data::{
+    Applicant, Driver, EventWeather, HookVersion, Kart, Player, PlayerId, Refusal, ServerInfo,
+    Track,
+};
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
     Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
@@ -18,7 +21,7 @@ pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Versi
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 10,
+    minor: 11,
 };
 
 /// The name of the function that a server script exports; see [`Entry`].
@@ -39,7 +42,8 @@ pub struct Descriptor {
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
     /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event),
-    /// [`Call::Message`] with a [`Message`], and [`Call::Command`] with a [`CommandCall`].
+    /// [`Call::Message`] with a [`Message`], [`Call::Command`] with a [`CommandCall`], and
+    /// [`Call::Applicant`] with a [`Question`].
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
@@ -115,6 +119,16 @@ pub struct Value {
     pub name: Str,
     /// What was written for it.
     pub text: Str,
+}
+
+/// The data of [`Call::Applicant`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Question {
+    /// Who wants to join.
+    pub applicant: Applicant,
+    /// Where the script writes a refusal. It stays as it is if the script lets him in.
+    pub refusal: *mut Refusal,
 }
 
 /// An [`EventPlan`](super::EventPlan): what is null stays.
@@ -270,6 +284,8 @@ pub struct Api {
     pub unmute: unsafe extern "C" fn(ScriptId, PlayerId) -> Status,
     /// See [`Context::is_muted`](super::Context::is_muted).
     pub is_muted: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
+    /// See [`Context::set_grid`](super::Context::set_grid). Takes a list of race numbers.
+    pub set_grid: unsafe extern "C" fn(ScriptId, first: *const i32, count: usize) -> Status,
 }
 
 impl std::fmt::Debug for Api {

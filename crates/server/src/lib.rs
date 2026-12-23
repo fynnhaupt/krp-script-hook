@@ -17,7 +17,9 @@ mod chat;
 pub mod commands;
 mod event;
 mod events;
+mod grid;
 pub mod host;
+pub mod joining;
 pub mod messages;
 mod mutes;
 mod packets;
@@ -277,7 +279,7 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
             answer = messages::receive(a).then_some(0);
         }),
         PLAYER_CONNECTS => protect("a new player", || {
-            answer = bans::refuses(a).then_some(bans::REFUSED);
+            answer = joining::refuses(a);
         }),
         _ => protect("an event", || events::before(id, a, b)),
     }

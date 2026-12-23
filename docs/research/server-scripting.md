@@ -20,6 +20,8 @@ Everything here was done on the main thread, from the detour of the network tick
 | Disqualify a driver | `0x131790(race number)` | [only in a race](#disqualifying) |
 | Give a time penalty | `0x12fb40(0x572410, race number, offence, float seconds)` | only in a race; rounded up; the sixth [disqualifies](sessions.md#penalties) |
 | Drop a driver to last | `0x12fe60(0x572410, race number, offence)` | only in a race, and only [before the first lap](sessions.md#penalties) does it change the order (read); counts as one of the five penalties |
+| Refuse somebody before he loads | [a code from game event 8](network.md#refusing-somebody) | asked again after a restart of the event |
+| Set the starting grid | [write it and send message 10](#the-starting-grid) | only before anybody is on the track |
 | Ban a player | engine call 808 with `1`, and refuse his GUID in game event 8 | [the game's own ban](network.md#bans) misses who comes back from another port |
 | See who is away | engine call 801 | the player's game reports it after 300 s without input |
 | Read the server's name and places | engine calls 812 and 821 | |
@@ -259,6 +261,20 @@ A penalty with `0x12fb40` was also refused with `1` on a testing day; it works o
 - A second start within the 5 s replaces the first: qualify and then final gave the final.
 - Without any driver, the new session ends and the server waits again, see [dedicated-server.md](dedicated-server.md#console-remote-admin-and-log).
 
+### The starting grid
+
+`0x132cf0` makes the grid once, as the race starts, and message 5 brings it to the clients. From then on nobody works it out again (read): both sides look into the record of the session, at [`+0x24D0`](sessions.md#session-record-11528-bytes). For the stall of a kart, the check that it stands there, the lanes of a rolling start and the order before the first lap that is all they have.
+
+To change it, write the server's `int[50]` and send message 10 with engine call 790 (`9`, `10`, data, `608`): session, group, the 50 race numbers, and the two lists of shifts, 50 `int` each, which are `0` without an admin's edit. The client's handler `0x142e20` writes them into its own record in any state of the race; the flag `grid_edit` is only for the admin's screen and state `4096` (read).
+
+- Observed with a guest and three [simulated drivers](#simulated-drivers), four times in state `256`: server and guest had the same number on every place, and both had the new order in the standings. `0x141080` gave the guest his new stall in his own game.
+- He drove out onto his new place, the second instead of the fourth, stood there for 110 s without a penalty, and the race started.
+- **Not once a kart is on the track**: in state `256` whoever is out of his stall for 5 s is out ([step 1](sessions.md#race-step-by-step)). A driver who leaves the pit in the same moment as the server sends the grid can still be hit by that.
+- `0x13ea00` with mode `1` does the same work in state `4096`, but its order doesn't follow the list in all cases (read).
+- What the plugins of a client got in `RaceSession` keeps the old grid: no callback comes for message 10 (observed: none in the guest's log).
+
+**Not possible: another length for a session that runs.** The remaining time goes to the clients only with message 5, and the laps of a race come from the client's own copy of the event settings, which he gets as he loads (read). Changed on the server alone, both sides would disagree about the last lap.
+
 ## Starting the event again
 
 Engine call 775 reads the [settings](network.md#event-settings) (536 bytes), 772 starts again with changed ones. `!restart` is the same without a change. It takes 0.2 to 0.35 s, in which the server does nothing else.
@@ -419,6 +435,17 @@ The guest's game closed three times by the check's own doing: calls of `0xccba0`
 - **Tucking**: the probe sent `1` with engine call 508, but the guest never tucked, as `+0x24AE8` of his kart was `1` ([a known obstacle](engine-calls.md#tucking)). So "tucked" was `0` on both sides here too.
 
 Not covered: a second real driver.
+
+### Starting grid and refusing (2026-12-23, `release14`)
+
+Five starts of a dedicated server with `--private` on `krptest`, one guest, and three simulated drivers with a lap in the qualifying.
+
+- **Grid**: as [above](#the-starting-grid). The hook refused a change in the qualifying, with an unknown and with a double number, with the guest on the track, and in the race. Each time server and guest kept the grid that they had. The example `server_sprint_cup` turned the first four round by itself.
+- **Refusing**: by name, by GUID and by address, with five codes; the texts are in [network.md](network.md#refusing-somebody). After an event restart the guest was refused as he pressed "Start". Without the rule he got in.
+- **A crash in the question**: the script was switched off, and the guest got in.
+- **Bans**: the example `server_marshal` refused a GUID from its file after a new start of the server, and the hook refused a banned guest who came from another port.
+
+Not covered: a second real driver, a grid for a rolling start, two groups, a player with IPv6, and a refusal while the game itself would refuse too.
 
 ### Weather for everybody (2026-12-23, `release14`)
 
