@@ -398,7 +398,7 @@ Not covered: a second real driver; a setup that a player changes in the garage b
 
 ### Weather for everybody (2026-12-23, `release14`)
 
-Five runs of a dedicated server with `--private`: two with the new hook in the guest's game, one that forbids scripts of players, one with a guest without a hook, and one with the hook of the version before. Two of them were without the dynamic surface. One guest on the same PC, in the pit and driving. Read in the guest's game: wetness `0x95AEBC`, world 1 from `0x95D438`, sky `0x8F15B4`, and the block `0x410120`.
+Six runs of a dedicated server with `--private`: three with the new hook in the guest's game, one that forbids scripts of players, one with a guest without a hook, and one with the hook of the version before. Three of them were without the dynamic surface. One guest on the same PC, in the pit and driving. Read in the guest's game: wetness `0x95AEBC`, world 1 from `0x95D438`, sky `0x8F15B4`, and the block `0x410120`.
 
 | Check | Result |
 | ----- | ------ |
@@ -410,6 +410,8 @@ Five runs of a dedicated server with `--private`: two with the new hook in the g
 | Release, and a crash of the script | the weather of the settings, on both sides; the wetness too |
 | `772` while the weather was held | the server had the weather of the settings again |
 | A script in the guest's game holds a sky, a wetness and later a density | it kept them through changes on the server and 11 s of the server's drying, and at release had the server's newest weather. The density stayed until its own release |
+| The server changes to exactly the wetness that the guest's script holds, 1 or 0 | after the release he had the server's |
+| Another server script changes weather or wetness meanwhile | refused |
 | The server forbids scripts of players | the same as with a hook |
 | Guest without a hook, or with an older one | wetness and block at once, world 1 and sky as before; without a hook all after the next session start |
 | 337 without the dynamic surface | works; 317, 327 and 349 do nothing and don't fail |
