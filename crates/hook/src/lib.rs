@@ -4,11 +4,13 @@ mod camera;
 mod chat;
 mod contacts;
 pub mod events;
+mod flags;
 mod fonts;
 mod forces;
 mod hidden;
 pub mod host;
 mod input;
+mod installed;
 mod karts;
 mod looks;
 pub mod messages;
@@ -17,12 +19,15 @@ mod overlay;
 mod paint;
 mod parts;
 mod permission;
+mod pit;
+mod places;
 mod race;
 mod replay;
 mod scene;
 mod screen;
 mod screenshot;
 mod session_message;
+mod settings;
 mod setup;
 mod sounds;
 mod state;
@@ -148,6 +153,7 @@ fn frame() {
     weather::frame(elapsed);
     // Last, as another screen may have no kart and no weather
     replay::frame();
+    pit::frame();
 }
 
 /// Before anything else of a frame, so that scripts are gone before the game has a kart for the

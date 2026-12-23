@@ -11,6 +11,7 @@ pub mod kart;
 pub mod limit;
 pub mod log;
 pub mod outbox;
+pub mod places;
 pub mod results;
 pub mod scripts;
 pub mod track;

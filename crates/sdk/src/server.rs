@@ -176,6 +176,7 @@ use crate::{
 };
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
+pub use crate::Checkpoint;
 pub use data::*;
 
 /// A script for a dedicated server. Register it with [`server_script!`](crate::server_script).

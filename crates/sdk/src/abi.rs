@@ -8,15 +8,20 @@
 use std::ffi::{c_char, c_void};
 
 use crate::change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
+use crate::content::{
+    InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
+};
 use crate::data::{
-    Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing, Text,
-    TrackInfo, TrackPosition, Vec3,
+    Checkpoint, Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing,
+    Text, TrackInfo, TrackPosition, Vec3,
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
+use crate::event::{EventRules, Flags, PitLight, StartLights};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
 use crate::kart::{BodyworkPart, Contact, KartInfo, TorquePoint};
 use crate::replay::{Replay, TimeSpan};
 use crate::session::{ChatLine, Light, SessionPlan, Weather};
+use crate::settings::Settings;
 use crate::sound::{GameSound, Playback, SoundGroup};
 use crate::view::{HudPart, KartPart, ViewValue};
 use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
@@ -34,7 +39,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 14,
+    minor: 15,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -547,6 +552,40 @@ pub struct Api {
     /// The torque of a kart's engine.
     pub torque_curve:
         unsafe extern "C" fn(ScriptId, number: i32, out: *mut TorquePoint, room: usize) -> usize,
+    /// The flags that a driver is shown.
+    pub flags: unsafe extern "C" fn(ScriptId, number: i32, out: *mut Flags) -> Status,
+    /// The lights that start a race.
+    pub start_lights: Ask<StartLights>,
+    /// The light at the exit of the pit.
+    pub pit_light: Ask<PitLight>,
+    /// How long a driver has been driving the current lap, in milliseconds.
+    pub lap_time: unsafe extern "C" fn(ScriptId, number: i32, out: *mut i32) -> Status,
+    /// Whether a driver has finished the session.
+    pub has_finished: unsafe extern "C" fn(ScriptId, number: i32) -> bool,
+    /// What the event asks of the players.
+    pub rules: Ask<EventRules>,
+    /// What the player has chosen in the game's options.
+    pub settings: Ask<Settings>,
+    /// The karts that are installed.
+    pub installed_karts: List<InstalledKart>,
+    /// The tracks that are installed.
+    pub installed_tracks: List<InstalledTrack>,
+    /// The bodyworks that are installed.
+    pub installed_bodyworks: List<InstalledBodywork>,
+    /// The helmets that are installed.
+    pub installed_helmets: List<InstalledHelmet>,
+    /// The paints that are installed.
+    pub installed_paints: List<InstalledPaint>,
+    /// The fastest way around the track.
+    pub racing_line: List<TrackPosition>,
+    /// The places in the pit.
+    pub pit_stalls: List<Pose>,
+    /// The lines that a kart must cross on every lap.
+    pub checkpoints: List<Checkpoint>,
+    /// Drives out of the pit.
+    pub drive_out: unsafe extern "C" fn(ScriptId) -> Status,
+    /// Takes the player's kart into the pit.
+    pub go_to_pit: unsafe extern "C" fn(ScriptId) -> Status,
 }
 
 impl std::fmt::Debug for Api {

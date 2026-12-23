@@ -2,6 +2,7 @@
 //! say, which a test puts into its folder: misbehaving too. Words in quotes stay together.
 //! A message with the name `do` is such a line.
 
+mod dash;
 mod stream;
 
 use krp_script_hook_sdk::{
@@ -12,6 +13,7 @@ use krp_script_hook_sdk::{
     WorldValue, script,
 };
 
+use dash::Dash;
 use stream::{Check, Stream};
 
 struct TestScript {
@@ -24,6 +26,7 @@ struct TestScript {
     sounds: Sounds,
     stream: Option<Stream>,
     check: Check,
+    dash: Dash,
 }
 
 /// What the test has put into the world.
@@ -871,6 +874,14 @@ impl TestScript {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },
+            "dash" => match self.dash.answer(context, arguments) {
+                Some(lines) => {
+                    for line in lines {
+                        log.info(format!("{}: {line}", arguments.join(" ")));
+                    }
+                }
+                None => log.error("wrong arguments"),
+            },
             "view" => match change_view(context, arguments) {
                 Some(result) => log.info(format!("{}: {result}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
@@ -902,11 +913,13 @@ impl Script for TestScript {
             sounds: Sounds::default(),
             stream: None,
             check: Check::default(),
+            dash: Dash::default(),
         })
     }
 
     fn frame(&mut self, context: &mut Context) {
         self.run_commands(context);
+        self.dash.frame(context);
         let log = context.log();
         self.stream
             .take_if(|stream| stream.send(log, |name, data| context.send_message(name, data)));

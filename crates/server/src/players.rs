@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 use krp_script_hook_host::bytes::{float, int, pose, text, vector};
 use krp_script_hook_host::game;
 use krp_script_hook_host::kart::{BLOCK_SIZE, Block};
+use krp_script_hook_host::places::Stall;
 use krp_script_hook_sdk::server::{Event, Kart, Player, PlayerId};
 use krp_script_hook_sdk::{KartState, Text, Vec3};
 
 use crate::bans;
 use crate::sessions;
-use crate::track::Stall;
 
 const ENTRIES: usize = 0x4104C0;
 const ENTRY_SIZE: usize = 13_872;

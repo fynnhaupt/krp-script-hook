@@ -88,10 +88,12 @@
 
 pub mod abi;
 mod change;
+mod content;
 mod context;
 mod data;
 mod draw;
 mod error;
+mod event;
 mod input;
 mod kart;
 mod log;
@@ -101,21 +103,25 @@ mod replay;
 pub mod runtime;
 pub mod server;
 mod session;
+mod settings;
 mod sound;
 mod view;
 mod world;
 
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
+pub use content::*;
 pub use context::Context;
 pub use data::*;
 pub use draw::*;
 pub use error::{Error, Result};
+pub use event::*;
 pub use input::*;
 pub use kart::*;
 pub use log::Log;
 pub use panel::{Panel, Ui};
 pub use replay::*;
 pub use session::*;
+pub use settings::*;
 pub use sound::*;
 pub use view::*;
 pub use world::*;

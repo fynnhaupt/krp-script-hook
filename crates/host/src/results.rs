@@ -93,6 +93,8 @@ pub struct Current {
     pub session: i32,
     pub group: i32,
     pub state: i32,
+    /// Where the event has the record, as an RVA
+    pub record: usize,
     /// The event has begun to fill the record of this session
     pub is_in_use: bool,
 }
@@ -120,6 +122,7 @@ impl Side {
             session,
             group,
             state,
+            record: record as usize - game::base(),
             // SAFETY: a record starts with this.
             is_in_use: unsafe { record.read() } != 0,
         })

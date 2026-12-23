@@ -368,3 +368,26 @@ fn without_the_game_nothing_can_be_hidden_watched_or_photographed() {
     }
     assert!(!game.scripts.join("blind/pictures").exists());
 }
+
+#[test]
+fn without_the_game_a_dashboard_is_empty() {
+    let game = Game::new("no-dash");
+    game.install("dash", &built("test_script"));
+    host::start_all();
+    for (line, expected) in [
+        ("dash rules", "rules: None"),
+        ("dash karts", "karts: 0"),
+        ("dash line", "line: 0"),
+        ("dash checkpoints", "checkpoints: 0"),
+    ] {
+        game.command("dash", line);
+        assert_eq!(logged("dash").last().unwrap(), expected);
+    }
+    game.command("dash", "dash settings");
+    assert!(logged("dash").pop().unwrap().contains("METRIC"));
+    for line in ["dash out", "dash back"] {
+        game.command("dash", line);
+        let answer = logged("dash").pop().unwrap();
+        assert!(answer.contains("works only in a test session"), "{answer}");
+    }
+}

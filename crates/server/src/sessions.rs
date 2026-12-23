@@ -5,12 +5,13 @@ use std::ffi::c_int;
 
 use krp_script_hook_host::bytes::{int, text};
 use krp_script_hook_host::game;
+use krp_script_hook_host::places::Stall;
 use krp_script_hook_host::results::{self, Current, MOST_KARTS, SERVER};
 use krp_script_hook_sdk::server::Driver;
 use krp_script_hook_sdk::{DriverState, EventKind, Lap, Session, SessionKind, Standing};
 
 use crate::players::{self, GUID_SIZE};
-use crate::track::{self, Stall};
+use crate::track;
 
 const DISQUALIFY: usize = 0x131790;
 const START_SESSION: usize = 0x139000;
