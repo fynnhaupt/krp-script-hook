@@ -345,6 +345,22 @@ fn an_answer_to_a_script_comes_one_frame_later() {
 }
 
 #[test]
+fn what_a_script_sends_in_an_event_or_a_message_of_the_server_waits_for_the_next_frame() {
+    let game = Game::new("talk-event");
+    game.install("relays", &built("test_script"));
+    game.install("receives", &built("test_script"));
+    host::start_all();
+    message_later("relays", "do", b"talk receives hi there");
+    host::frame(0.01);
+    assert!(logged("receives").is_empty());
+    host::frame(0.01);
+    assert_eq!(
+        logged("receives"),
+        ["hi from the script relays in frame 1: there"]
+    );
+}
+
+#[test]
 fn a_message_to_a_script_that_can_not_have_it_says_why() {
     let game = Game::new("talk-wrong");
     game.install("lonely", &built("test_script"));

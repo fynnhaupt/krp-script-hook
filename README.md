@@ -124,7 +124,7 @@ Examples:
 
 ### Scripts that work together
 
-Scripts in the same game, and server scripts on the same server, can send each other messages by name. Both hear when the other one starts, and a message arrives in the next frame:
+Scripts in the same game, and server scripts on the same server, can send each other script messages by name. Both hear when the other one starts, and a script message arrives with the next frame:
 
 ```rust
 // In one script

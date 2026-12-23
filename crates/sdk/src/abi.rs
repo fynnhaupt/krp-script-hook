@@ -201,6 +201,17 @@ pub struct ScriptMessage {
     pub data: Bytes,
 }
 
+impl ScriptMessage {
+    /// A copy of the script's name, the message's name and the data.
+    ///
+    /// # Safety
+    /// All parts must be valid.
+    pub(crate) unsafe fn read(&self) -> (String, String, Vec<u8>) {
+        // SAFETY: guaranteed by the caller.
+        unsafe { (self.script.read(), self.name.read(), self.data.read()) }
+    }
+}
+
 /// The data of [`Call::Frame`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

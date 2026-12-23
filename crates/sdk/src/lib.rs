@@ -64,10 +64,10 @@
 //! The server script can also [share values](server#shared-state) that hold until it changes them:
 //! [`Context::state`] reads one, and [`Event::StateChanged`] tells of a change.
 //!
-//! # Messages between scripts
+//! # Script messages
 //!
-//! Scripts that run side by side, in one player's game or on one server, can send each other messages
-//! too. That works the same for both kinds of script, and needs no connection:
+//! Scripts that run side by side, in one player's game or on one server, can send each other script
+//! messages. That works the same for both kinds of script, and needs no connection:
 //!
 //! ```
 //! use krp_script_hook_sdk::{Context, Event, Result, Script};
@@ -96,8 +96,9 @@
 //!   [`Context::send_script_message`] to all others. [`Script::script_message`] gets them, with the
 //!   sender's name. `send_message` and `message` have nothing to do with it: those are for the
 //!   counterpart, which has the same name on the other side of the connection.
-//! - They arrive in the next frame, before [`Script::frame`], once each and in the order they were
-//!   sent. So a script gets the answer to a message in the frame after that at the earliest.
+//! - They arrive with the next frame, before [`Script::frame`], once each and in the order they were
+//!   sent. Hotkeys come before their frame, so what a script sends in [`Script::hotkey`] arrives with
+//!   that one. The answer to a message arrives one frame after it at the earliest.
 //! - [`Event::ScriptStarted`] and [`Event::ScriptStopped`] tell of the other scripts, and
 //!   [`Context::runs_script`] asks for one. All scripts start one after another, so in
 //!   [`Script::load`] some of the others don't run yet: wait for the event before sending to one.
@@ -208,7 +209,7 @@ pub trait Script: Sized + 'static {
     }
 
     /// Another script in the player's game has sent a message; `script` is its name. See
-    /// [Messages between scripts](crate#messages-between-scripts). Runs before the next
+    /// [Script messages](crate#script-messages). Runs before the next
     /// [`frame`](Self::frame).
     fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
         let _ = (context, script, name, data);

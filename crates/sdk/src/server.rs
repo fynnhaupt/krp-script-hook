@@ -111,8 +111,8 @@
 //!   whom it is from is certain. So check it, and don't log or answer all of it.
 //! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
 //!
-//! Server scripts can send messages to each other as well, see
-//! [Messages between scripts](crate#messages-between-scripts).
+//! Server scripts can send script messages to each other as well, see
+//! [Script messages](crate#script-messages).
 //!
 //! # Shared state
 //!
@@ -217,7 +217,7 @@ pub trait Script: Sized + 'static {
     }
 
     /// Another script on this server has sent a message; `script` is its name. See
-    /// [Messages between scripts](crate#messages-between-scripts). Runs before the next
+    /// [Script messages](crate#script-messages). Runs before the next
     /// [`frame`](Self::frame), after the [events](Self::event).
     fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
         let _ = (context, script, name, data);
@@ -385,7 +385,7 @@ impl Context {
         unsafe { (self.api.runs_counterpart)(self.script, player) }
     }
 
-    /// Sends a message to everybody who runs the counterpart.
+    /// Sends a script message to everybody who runs the counterpart.
     ///
     /// # Errors
     ///
@@ -401,7 +401,7 @@ impl Context {
         })
     }
 
-    /// Sends a message to one player.
+    /// Sends a script message to one player.
     ///
     /// # Errors
     ///

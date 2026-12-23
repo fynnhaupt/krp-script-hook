@@ -344,6 +344,8 @@ pub fn call_all<T>(kind: Call, data: &T) {
 
 /// Calls every script once.
 pub fn frame(elapsed: f32) {
+    // First, as the scripts can send messages while they hear of events
+    talk::begin_frame();
     for tell in with(|host| std::mem::take(&mut host.events)) {
         tell();
     }

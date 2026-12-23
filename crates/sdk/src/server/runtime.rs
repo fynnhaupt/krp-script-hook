@@ -82,14 +82,7 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
             script.message(&mut context, &message.player, &name, &data);
         } else if kind == Call::ScriptMessage as u32 {
             // SAFETY: this kind comes with a message, whose parts are valid during the call.
-            let (sender, name, data) = unsafe {
-                let message = &*data.cast::<ScriptMessage>();
-                (
-                    message.script.read(),
-                    message.name.read(),
-                    message.data.read(),
-                )
-            };
+            let (sender, name, data) = unsafe { (*data.cast::<ScriptMessage>()).read() };
             script.script_message(&mut context, &sender, &name, &data);
         }
         OK

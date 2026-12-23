@@ -400,11 +400,11 @@ impl Ui<'_> {
     /// ```
     pub fn tabs(&mut self, selected: &mut usize, names: &[impl AsRef<str>]) -> bool {
         const SPACE: f32 = 2.0;
-        let widget = self.next();
         let row = self.area;
         let step = (row.width + SPACE) / names.len().max(1) as f32;
         let before = *selected;
         for (index, name) in names.iter().enumerate() {
+            let widget = self.next();
             self.area = Area {
                 at: Point {
                     x: row.at.x + index as f32 * step,
@@ -431,7 +431,7 @@ impl Ui<'_> {
         self.advance();
         let has_changed = *selected != before;
         if has_changed {
-            // They belong to widgets of the page before
+            // The numbers belong to other widgets on another page
             self.typing = None;
             self.open = None;
         }
@@ -1022,6 +1022,11 @@ mod tests {
         let (sky, kart) = (place("Sky"), place("Kart"));
         player.press(kart.x, kart.y);
         player.release(kart.x, kart.y + 100.0);
+        assert_eq!(page.get(), 1);
+        player.press(sky.x, sky.y);
+        player.release(kart.x, kart.y);
+        player.press(kart.x, kart.y);
+        player.release(sky.x, sky.y);
         assert_eq!(page.get(), 1);
         player.click("Sky");
         assert_eq!(page.get(), 0);

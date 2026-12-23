@@ -114,10 +114,23 @@ pub fn clear() {
     TALK.take();
 }
 
-/// Tells the scripts what has waited for this frame. What they send meanwhile waits for the next
-/// one.
+/// A frame begins: what has waited is for this one, and what the scripts send from now on is for
+/// the next one.
+pub fn begin_frame() {
+    TALK.with_borrow_mut(|talk| {
+        let Talk {
+            waiting, current, ..
+        } = talk;
+        current.append(waiting);
+    });
+}
+
+/// Tells the scripts what has waited for this frame. If a script is being called, it goes on
+/// waiting.
 pub fn deliver(tell_presence: fn(ScriptId, &str, Presence)) {
-    TALK.with_borrow_mut(|talk| talk.current = std::mem::take(&mut talk.waiting));
+    if scripts::is_calling() {
+        return;
+    }
     // Nothing is borrowed while a script runs, and one that crashes takes its own items along
     while let Some(Item { from, script, news }) = TALK.with_borrow_mut(Talk::next) {
         match news {
