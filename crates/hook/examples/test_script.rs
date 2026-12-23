@@ -652,6 +652,12 @@ fn change_effect(world: &mut World, context: &mut Context, arguments: &[String])
             number(first + 2)?,
         ))
     };
+    // `0` is the player's
+    let player = context.player_kart().map(|kart| kart.number);
+    let kart = |index: usize| match number(index)? as i32 {
+        0 => player,
+        number => Some(number),
+    };
     let color = |first: usize| {
         let color = Color::rgb(number(first)?, number(first + 1)?, number(first + 2)?);
         Some(color.alpha(number(first + 3)?))
@@ -732,7 +738,7 @@ fn change_effect(world: &mut World, context: &mut Context, arguments: &[String])
         }
         // attach number kart mount x y z
         "attach" => world.particles.get_mut(number(0)? as usize)?.attach(
-            number(1)? as i32,
+            kart(1)?,
             Mount(number(2)? as i32),
             &Pose::upright(vector(3)?, 0.0),
         ),
@@ -757,7 +763,7 @@ fn change_effect(world: &mut World, context: &mut Context, arguments: &[String])
             .map(|new| world.trails.push(new)),
         // follow number kart mount x y z
         "follow" => world.trails.get_mut(number(0)? as usize)?.attach(
-            number(1)? as i32,
+            kart(1)?,
             Mount(number(2)? as i32),
             &Pose::upright(vector(3)?, 0.0),
         ),
