@@ -58,6 +58,9 @@ impl DayAndNight {
         let shown = self.panel.show(context, |ui| {
             clicks.day = ui.checkbox("Let the day pass", &mut self.is_passing);
             ui.slider("Seconds for a day", &mut self.day, 10.0..=600.0);
+            let minutes = (self.hour * 60.0) as u32;
+            let clock = format!("{}:{:02}", minutes / 60, minutes % 60);
+            ui.progress(&clock, self.hour / 24.0);
             ui.space();
             for (name, conditions) in [
                 ("Rain", Conditions::RAIN),

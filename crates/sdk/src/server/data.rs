@@ -341,10 +341,6 @@ impl fmt::Display for HookVersion {
 #[repr(C, u32)]
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "scripts get a reference, and a box can't cross the C interface"
-)]
 pub enum Event {
     /// A player has finished loading and is there. Messages reach the player from now on.
     PlayerJoined(Player),

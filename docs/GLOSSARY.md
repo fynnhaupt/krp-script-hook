@@ -51,6 +51,10 @@ _Avoid_: partner, peer, client script
 A name and some bytes that a script sends to its counterpart. Not a chat message, which players read.
 _Avoid_: event, packet, net event
 
+**Script message**:
+A name and some bytes that a script sends to other scripts in the same process: in one player's game, or on one server. Comes with the sender's name, and never from the other side of the connection.
+_Avoid_: message (that is the counterpart's), call, event
+
 **Shared state**:
 The values that a server script sets under keys and its counterparts can read, for all players or for one. Only the newest value of a key counts, unlike with messages, which all arrive.
 _Avoid_: synced data, variables, state bag

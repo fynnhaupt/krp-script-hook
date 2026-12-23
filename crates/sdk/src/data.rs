@@ -687,10 +687,6 @@ codes! {
 #[repr(C, u32)]
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "scripts get a reference, and a box can't cross the C interface"
-)]
 pub enum Event {
     /// The player joined an event or opened a replay file. The session and the karts follow.
     Opened(EventKind),
