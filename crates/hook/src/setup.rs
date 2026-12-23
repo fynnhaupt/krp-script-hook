@@ -1,9 +1,12 @@
 //! Reads and changes the setup of the player's kart. The layout of the setup and of the kart's
 //! description is from `docs/research/setup.md`.
 
-use krp_script_hook_sdk::{KartInfo, SetupChange, SetupChoices, SetupItem, TorquePoint};
+use krp_script_hook_sdk::{
+    EventRules, KartInfo, SetupChange, SetupChoices, SetupItem, TorquePoint,
+};
 
 use crate::game;
+use crate::settings;
 use crate::state;
 use crate::vehicle::{self, Refusal, Vehicle};
 
@@ -276,8 +279,40 @@ pub fn choice(kart: i32, item: SetupItem, index: i32) -> Option<String> {
     Description::new(vehicle, &record(vehicle)).name(item, index)
 }
 
+/// Whether the player may choose an item in the garage. Another tyre set of the same type is always
+/// allowed, and one of another type needs a change of the type too.
+fn is_free(rules: &EventRules, item: SetupItem) -> bool {
+    !rules.has_fixed_setup
+        || match item {
+            SetupItem::FUEL => rules.can_change_fuel,
+            SetupItem::FRONT_SPROCKET | SetupItem::REAR_SPROCKET => rules.can_change_final_ratio,
+            SetupItem::TYRE_TYPE
+            | SetupItem::PRESSURE_FRONT_LEFT
+            | SetupItem::PRESSURE_FRONT_RIGHT
+            | SetupItem::PRESSURE_REAR_LEFT
+            | SetupItem::PRESSURE_REAR_RIGHT => rules.can_change_tyres,
+            SetupItem::TYRE_SET => true,
+            _ => false,
+        }
+}
+
+fn check_rules(rules: &EventRules, changes: &[SetupChange]) -> Result<(), String> {
+    let fixed = changes.iter().find(|change| !is_free(rules, change.item));
+    fixed.map_or(Ok(()), |change| {
+        Err(format!(
+            "the event has a fixed setup with its own {:?}",
+            change.item
+        ))
+    })
+}
+
 pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
     let vehicle = vehicle::find(kart)?;
+    let is_player = state::player_vehicle().is_some_and(|(number, _)| number == kart);
+    // The karts of scripts are only in this game
+    if is_player && let Some(rules) = settings::rules() {
+        check_rules(&rules, changes)?;
+    }
     let mut record = record(vehicle);
     let mut types = record;
     for change in changes {
@@ -343,7 +378,6 @@ pub fn change(kart: i32, changes: &[SetupChange]) -> Result<(), Refusal> {
         }
     }
 
-    let is_player = state::player_vehicle().is_some_and(|(number, _)| number == kart);
     if !is_player {
         return Ok(());
     }
@@ -463,6 +497,42 @@ mod tests {
         // Electric karts have the choices of fuel too
         description.0[0] = 1;
         assert_eq!(description.info().tank, 0.0);
+    }
+
+    #[test]
+    fn a_fixed_setup_leaves_free_what_the_server_says() {
+        let free = |rules: EventRules| -> Vec<_> {
+            let items = SetupItem::ALL.iter().copied();
+            items.filter(|item| is_free(&rules, *item)).collect()
+        };
+        assert_eq!(free(EventRules::default()), SetupItem::ALL);
+        let fixed = EventRules {
+            has_fixed_setup: true,
+            ..EventRules::default()
+        };
+        assert_eq!(free(fixed), [SetupItem::TYRE_SET]);
+        let fuel = EventRules {
+            can_change_fuel: true,
+            ..fixed
+        };
+        assert_eq!(free(fuel), [SetupItem::FUEL, SetupItem::TYRE_SET]);
+        let final_ratio = EventRules {
+            can_change_final_ratio: true,
+            ..fixed
+        };
+        let sprockets = [SetupItem::FRONT_SPROCKET, SetupItem::REAR_SPROCKET];
+        assert_eq!(free(final_ratio)[..2], sprockets);
+        let tyres = EventRules {
+            can_change_tyres: true,
+            ..fixed
+        };
+        let tyre_items = [26, 27, 29, 30, 31, 32].map(SetupItem);
+        assert_eq!(free(tyres), tyre_items);
+
+        let set = change(SetupItem::TYRE_SET, 1);
+        assert_eq!(check_rules(&fixed, &[set]), Ok(()));
+        let error = check_rules(&fixed, &[set, change(SetupItem::TOE, 1)]).unwrap_err();
+        assert!(error.contains("TOE"), "{error}");
     }
 
     #[test]

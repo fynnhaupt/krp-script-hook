@@ -479,6 +479,10 @@ impl Context {
     /// It counts at once, even while driving, but for the gears, part of the
     /// [brake leverage](SetupItem::BRAKE_LEVERAGE) and what a new kart starts with: those wait until the kart is next [placed](Self::place_kart). Another
     /// [tyre type](SetupItem::TYRE_TYPE) without a [set](SetupItem::TYRE_SET) takes its first set.
+    ///
+    /// Where the event has a [fixed setup](crate::EventRules::has_fixed_setup), the player's kart
+    /// takes only what the server leaves free, and another tyre set of the same type: this fails if
+    /// the changes have any other item. Karts that a script has spawned take everything.
     pub fn change_setup(&mut self, kart: i32, changes: &[SetupChange]) -> Result<()> {
         if changes.is_empty() {
             return Err(Error::new("no changes given"));
