@@ -70,6 +70,10 @@ crate-type = ["cdylib"]
 name = "server_marshal"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "server_track_limits"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

@@ -8,11 +8,14 @@ use krp_script_hook_host::scripts::{
 use krp_script_hook_sdk::abi::{ENTRY as PLAYER_ENTRY, FAILED};
 use krp_script_hook_sdk::server::abi::{self, Api, Bytes, ScriptId, Status, Str};
 use krp_script_hook_sdk::server::{
-    Driver, EventWeather, Kart, Player, PlayerId, ServerInfo, Track,
+    Checkpoint, Driver, EventWeather, Kart, Player, PlayerId, ServerInfo, Track,
 };
-use krp_script_hook_sdk::{Lap, Offence, Session, SessionKind, Standing, TrackInfo};
+use krp_script_hook_sdk::{
+    Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, TrackInfo,
+    TrackPosition, Vec3,
+};
 
-use crate::{chat, event, messages, penalties, players, server, sessions};
+use crate::{chat, event, messages, penalties, players, server, sessions, track};
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
 
@@ -45,6 +48,14 @@ static API: Api = Api {
     is_away: api_is_away,
     server: api_server,
     close_server: api_close_server,
+    kart_state: api_kart_state,
+    centre_line: api_centre_line,
+    ground: api_ground,
+    track_position: api_track_position,
+    track_pose: api_track_pose,
+    checkpoints: api_checkpoints,
+    pit_stalls: api_pit_stalls,
+    grid: api_grid,
 };
 
 static KIND: Kind = Kind {
@@ -196,4 +207,52 @@ unsafe extern "C" fn api_server(_id: ScriptId, out: *mut ServerInfo) -> Status {
 
 unsafe extern "C" fn api_close_server(id: ScriptId) -> Status {
     attempt(id, server::close)
+}
+
+unsafe extern "C" fn api_kart_state(_id: ScriptId, number: i32, out: *mut KartState) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || players::kart_state(number)) }
+}
+
+unsafe extern "C" fn api_centre_line(_id: ScriptId, out: *mut Segment, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, track::centre_line) }
+}
+
+unsafe extern "C" fn api_ground(_id: ScriptId, below: Vec3, out: *mut Ground) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || track::ground(below)) }
+}
+
+unsafe extern "C" fn api_track_position(
+    _id: ScriptId,
+    point: Vec3,
+    out: *mut TrackPosition,
+) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || track::track_position(point)) }
+}
+
+unsafe extern "C" fn api_track_pose(
+    _id: ScriptId,
+    position: TrackPosition,
+    out: *mut Pose,
+) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, || track::track_pose(position)) }
+}
+
+unsafe extern "C" fn api_checkpoints(_id: ScriptId, out: *mut Checkpoint, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, track::checkpoints) }
+}
+
+unsafe extern "C" fn api_pit_stalls(_id: ScriptId, out: *mut Pose, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, track::pit_stalls) }
+}
+
+unsafe extern "C" fn api_grid(_id: ScriptId, out: *mut Pose, room: usize) -> usize {
+    // SAFETY: the script passes a list with this much room.
+    unsafe { give_list(out, room, track::grid) }
 }

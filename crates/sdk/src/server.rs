@@ -117,7 +117,10 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 
 use crate::context::{ask, check, fill, text};
-use crate::{Lap, Log, Offence, Result, Session, SessionKind, Standing, TrackInfo};
+use crate::{
+    Ground, KartState, Lap, Log, Offence, Pose, Result, Segment, Session, SessionKind, Standing,
+    TrackInfo, TrackPosition, Vec3,
+};
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use data::*;
@@ -230,6 +233,23 @@ impl Context {
     /// come.
     pub fn karts(&self) -> Vec<Kart> {
         self.list(self.api.karts)
+    }
+
+    /// The full state of a kart by its race number, if it is on the track. As new as
+    /// [`karts`](Self::karts).
+    ///
+    /// **Don't trust it.** It is what the player's own game says about the kart, and a changed game
+    /// can say anything. The server doesn't check it, so take it for a display or a hint to a
+    /// marshal, not as a proof. Only the ground under the wheels is the server's own answer, for
+    /// the place where the player's game says the kart is.
+    ///
+    /// Players' games don't send everything: what [`KartState`] and [`Wheel`](crate::Wheel) have
+    /// only for the player's kart, or not for the karts of other players, is `0` for every kart
+    /// here. The rest is rounded, such as the throttle to 0.01 and the engine speed to 45
+    /// revolutions per minute.
+    pub fn kart_state(&self, number: i32) -> Option<KartState> {
+        // SAFETY: on the main thread, with a place for the answer.
+        ask(|out| unsafe { (self.api.kart_state)(self.script, number, out) })
     }
 
     /// Writes to everybody, as the server. A text has no line breaks and at most 99 bytes in the
@@ -448,6 +468,51 @@ impl Context {
         self.check(unsafe {
             (self.api.restart_event)(self.script, pointer(&plan.track), pointer(&plan.weather))
         })
+    }
+}
+
+/// # The track
+///
+/// While the server has an event. Points and places are the same as for a script in a player's game.
+impl Context {
+    /// The pieces of the track's centre line, in driving direction.
+    pub fn centre_line(&self) -> Vec<Segment> {
+        self.list(self.api.centre_line)
+    }
+
+    /// The highest ground below a point, or up to half a metre above it. Walls and objects don't
+    /// count.
+    pub fn ground(&self, below: Vec3) -> Option<Ground> {
+        // SAFETY: on the main thread, with a place for the answer.
+        ask(|out| unsafe { (self.api.ground)(self.script, below, out) })
+    }
+
+    /// Where a point is along the track, if there is ground.
+    pub fn track_position(&self, point: Vec3) -> Option<TrackPosition> {
+        // SAFETY: as above.
+        ask(|out| unsafe { (self.api.track_position)(self.script, point, out) })
+    }
+
+    /// The place on the ground of a position along the track, facing in driving direction.
+    pub fn track_pose(&self, position: TrackPosition) -> Option<Pose> {
+        // SAFETY: as above.
+        ask(|out| unsafe { (self.api.track_pose)(self.script, position, out) })
+    }
+
+    /// The lines that a kart must cross on every lap, in the order of the track's file. They are
+    /// the game's only track limits: whoever misses one has cut.
+    pub fn checkpoints(&self) -> Vec<Checkpoint> {
+        self.list(self.api.checkpoints)
+    }
+
+    /// The middle of each pit stall, facing as its kart does.
+    pub fn pit_stalls(&self) -> Vec<Pose> {
+        self.list(self.api.pit_stalls)
+    }
+
+    /// The middle of each place of the starting grid, the pole first, facing as its kart does.
+    pub fn grid(&self) -> Vec<Pose> {
+        self.list(self.api.grid)
     }
 }
 

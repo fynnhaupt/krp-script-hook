@@ -6,13 +6,16 @@
 
 use std::ffi::{c_char, c_void};
 
-use super::data::{Driver, EventWeather, Kart, Player, PlayerId, ServerInfo, Track};
-use crate::{Lap, Offence, Session, SessionKind, Standing, TrackInfo};
+use super::data::{Checkpoint, Driver, EventWeather, Kart, Player, PlayerId, ServerInfo, Track};
+use crate::{
+    Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, TrackInfo,
+    TrackPosition, Vec3,
+};
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 4 };
+pub const VERSION: Version = Version { major: 0, minor: 5 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -108,6 +111,24 @@ pub struct Api {
     pub server: Ask<ServerInfo>,
     /// See [`Context::close_server`](super::Context::close_server).
     pub close_server: unsafe extern "C" fn(ScriptId) -> Status,
+    /// See [`Context::kart_state`](super::Context::kart_state).
+    pub kart_state: unsafe extern "C" fn(ScriptId, number: i32, out: *mut KartState) -> Status,
+    /// See [`Context::centre_line`](super::Context::centre_line).
+    pub centre_line: List<Segment>,
+    /// See [`Context::ground`](super::Context::ground).
+    pub ground: unsafe extern "C" fn(ScriptId, below: Vec3, out: *mut Ground) -> Status,
+    /// See [`Context::track_position`](super::Context::track_position).
+    pub track_position:
+        unsafe extern "C" fn(ScriptId, point: Vec3, out: *mut TrackPosition) -> Status,
+    /// See [`Context::track_pose`](super::Context::track_pose).
+    pub track_pose:
+        unsafe extern "C" fn(ScriptId, position: TrackPosition, out: *mut Pose) -> Status,
+    /// See [`Context::checkpoints`](super::Context::checkpoints).
+    pub checkpoints: List<Checkpoint>,
+    /// See [`Context::pit_stalls`](super::Context::pit_stalls).
+    pub pit_stalls: List<Pose>,
+    /// See [`Context::grid`](super::Context::grid).
+    pub grid: List<Pose>,
 }
 
 impl std::fmt::Debug for Api {

@@ -6,15 +6,19 @@ use std::collections::BTreeMap;
 
 use krp_script_hook_host::bytes::{float, int, pose, text, vector};
 use krp_script_hook_host::game;
+use krp_script_hook_host::kart::{BLOCK_SIZE, Block};
 use krp_script_hook_sdk::server::{Event, Kart, Player, PlayerId};
-use krp_script_hook_sdk::{Text, Vec3};
+use krp_script_hook_sdk::{KartState, Text, Vec3};
 
 use crate::bans;
-use crate::sessions::{self, Stall};
+use crate::sessions;
+use crate::track::Stall;
 
 const ENTRIES: usize = 0x4104C0;
 const ENTRY_SIZE: usize = 13_872;
 const ENTRY_COUNT: usize = 100;
+/// In an entry: the state of the kart, from what the player's game sends
+const STATE: usize = 0x210;
 pub const GUID_SIZE: usize = 9;
 
 /// The connections: whom the server sends what
@@ -124,6 +128,12 @@ impl Entry<'_> {
             speed: float(self.0, 0x280),
         })
     }
+
+    /// None in the same cases as for [`kart`](Self::kart).
+    fn state(&self) -> Option<KartState> {
+        let block = self.0[STATE..STATE + BLOCK_SIZE].try_into().ok()?;
+        self.player().on_track.then(|| Block(block).decode())?
+    }
 }
 
 /// The text that the game makes of a GUID, without the zeros at its end.
@@ -180,6 +190,12 @@ pub fn all() -> Vec<Player> {
 
 pub fn karts() -> Vec<Kart> {
     entries().filter_map(|entry| entry.kart()).collect()
+}
+
+pub fn kart_state(number: i32) -> Option<KartState> {
+    entries()
+        .find(|entry| entry.player().number == number && entry.player().on_track)?
+        .state()
 }
 
 /// Notes that a player has finished loading, and is in the pit.
@@ -374,6 +390,8 @@ mod tests {
         let kart = entry.kart().unwrap();
         assert_eq!((kart.number, kart.speed), (7, 14.5));
         assert_eq!(kart.pose.position.z, 3.0);
+        let state = entry.state().unwrap();
+        assert_eq!((state.pose, state.speed), (kart.pose, kart.speed));
     }
 
     #[test]
@@ -387,9 +405,11 @@ mod tests {
     #[test]
     fn only_who_drives_has_a_kart() {
         assert!(Entry(&with(&[(0x3114, 0)])).kart().is_none());
+        assert!(Entry(&with(&[(0x3114, 0)])).state().is_none());
         // Without a place yet, but the restart must know
         let unknown = with(&[(0x224, 0)]);
-        assert!(Entry(&unknown).kart().is_none() && Entry(&unknown).player().on_track);
+        assert!(Entry(&unknown).kart().is_none() && Entry(&unknown).state().is_none());
+        assert!(Entry(&unknown).player().on_track);
         let spectator = with(&[(0xC, 1), (0x208, 0)]);
         assert!(Entry(&spectator).player().is_spectator);
         assert!(Entry(&spectator).kart().is_none());

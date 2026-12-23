@@ -294,6 +294,19 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         logged("lost"),
         ["server None", "session None", "track None", "0 tracks"]
     );
+    server.command("lost", "kart 7\ntrack\nplace 1 2 3");
+    let answers = logged("lost").split_off(4);
+    assert_eq!(
+        answers[..5],
+        [
+            "kart 7 None",
+            "line []",
+            "checkpoints []",
+            "pit []",
+            "grid []"
+        ]
+    );
+    assert!(answers[5].ends_with(": None, None, None"), "{}", answers[5]);
     for (command, reason) in [
         ("say hello", "no server"),
         ("tell 11 hello", "no server"),
