@@ -264,7 +264,7 @@ pub struct Wheel {
     pub on_ground: bool,
     /// What it stands on.
     pub surface: Surface,
-    /// How wet the ground is there, 0 to 1. Only for the player's kart.
+    /// How wet the ground is there, 0 to 1.
     pub wetness: f32,
     /// The load on it, in newtons. Only for the player's kart.
     pub load: f32,
@@ -782,10 +782,13 @@ pub enum Event {
     /// two karts it comes once, and the player's kart is its `number`.
     ///
     /// A kart that slides along a wall can bounce off it, and touches it anew each time. While it
-    /// still touches the same thing with one part, hits with another part aren't told.
+    /// still touches the same thing with one part, hits with another part aren't told. Nor is,
+    /// while the game draws no track, as in the pit, a hit shorter than a frame if the same two hit
+    /// each other before. While the player watches a replay, contacts aren't told either.
     Contact(Contact),
     /// A kart has stopped touching something, also because one of them has left the track. Always
-    /// follows a [`Contact`](Self::Contact), with the same numbers.
+    /// follows a [`Contact`](Self::Contact), with the same numbers. Doesn't come if the event
+    /// closes meanwhile.
     ContactEnded {
         #[allow(missing_docs)]
         number: i32,

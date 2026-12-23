@@ -79,9 +79,10 @@ impl Context {
     /// What a kart touches right now, by its race number. A wall, an object or another kart comes
     /// several times if several parts of the kart touch it, such as the body and a wheel.
     ///
-    /// A part that has come off no longer belongs to the kart. The ground and cones don't count, nor do the [solid boxes](Self::create_solid_box) of
-    /// scripts: the game doesn't keep contacts with them. It keeps at most 20 contacts of all karts
-    /// together. Empty while the player watches a replay.
+    /// A part that has come off no longer belongs to the kart. The ground and cones don't count,
+    /// nor do the [solid boxes](Self::create_solid_box) of scripts: the game doesn't keep contacts
+    /// with them. It keeps at most 20 contacts of all karts together. Empty while the player
+    /// watches a replay.
     ///
     /// **Karts of other players** are where the network says, so what they touch here can differ
     /// from what happens in their own game. Between two of them the game notes only when they first
