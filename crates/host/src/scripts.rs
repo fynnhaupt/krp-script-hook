@@ -18,7 +18,8 @@ use windows_sys::Win32::System::LibraryLoader::{
     AddDllDirectory, GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LoadLibraryExW,
 };
 
-use crate::{guard, log};
+use crate::talk::Presence;
+use crate::{guard, log, talk};
 
 /// A kind of script: for players or for a server.
 pub struct Kind {
@@ -34,6 +35,8 @@ pub struct Kind {
     pub other: (&'static CStr, &'static str),
     /// Frees what a script owned
     pub forget: fn(ScriptId),
+    /// Tells a script that the one with this name has started or stopped
+    pub tell_presence: fn(ScriptId, &str, Presence),
 }
 
 // SAFETY: `api` leads to a static that never changes.
@@ -103,6 +106,11 @@ fn installed() -> Vec<String> {
     names
 }
 
+/// The numbers of the scripts that run.
+pub fn ids() -> Vec<ScriptId> {
+    with(|host| host.scripts.keys().copied().collect())
+}
+
 /// The names of the scripts that run.
 pub fn running() -> Vec<String> {
     with(|host| {
@@ -114,7 +122,7 @@ pub fn running() -> Vec<String> {
 }
 
 /// The number of the script with this name, if it runs.
-fn find(name: &str) -> Option<ScriptId> {
+pub fn find(name: &str) -> Option<ScriptId> {
     with(|host| {
         let mut scripts = host.scripts.iter();
         scripts.find_map(|(id, script)| (script.name == name).then_some(*id))
@@ -158,6 +166,7 @@ fn start(name: &str) -> Result<(), String> {
             },
         );
     });
+    talk::started(id, name);
     let api = with(|host| host.kind().api).cast();
     let mut state = std::ptr::null_mut();
     // SAFETY: the script gets the hook's own functions and a place for its state.
@@ -267,7 +276,7 @@ fn note_crash(name: &str) {
 /// Stops all scripts. Must not run while a script is called. Returns whether [`start_all`] can
 /// start any of them again: not those that crash while they stop.
 pub fn stop_all() -> bool {
-    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
+    let ids = ids();
     let mut can_return = false;
     for id in ids {
         if call_with(id, Call::Unload, std::ptr::null()) {
@@ -278,6 +287,7 @@ pub fn stop_all() -> bool {
     }
     // Not for those that start later
     with(|host| host.events.clear());
+    talk::clear();
     can_return
 }
 
@@ -286,8 +296,10 @@ pub fn stop_all() -> bool {
 fn remove(id: ScriptId) -> String {
     // First of all, so that a crash further down doesn't leave a crashed script running
     let script = with(|host| host.scripts.remove(&id));
+    let name = script.map(|script| script.name).unwrap_or_default();
+    talk::stopped(id, &name);
     with(|host| host.kind().forget)(id);
-    script.map(|script| script.name).unwrap_or_default()
+    name
 }
 
 /// Counts a call into a script while it runs. The call must come back even if the script crashes.
@@ -325,8 +337,7 @@ fn call_with(id: ScriptId, kind: Call, data: *const c_void) -> bool {
 }
 
 pub fn call_all<T>(kind: Call, data: &T) {
-    let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());
-    for id in ids {
+    for id in ids() {
         call(id, kind, data);
     }
 }
@@ -335,6 +346,9 @@ pub fn call_all<T>(kind: Call, data: &T) {
 pub fn frame(elapsed: f32) {
     for tell in with(|host| std::mem::take(&mut host.events)) {
         tell();
+    }
+    if let Some(kind) = with(|host| host.kind) {
+        talk::deliver(kind.tell_presence);
     }
     call_all(Call::Frame, &abi::Frame { elapsed });
 }

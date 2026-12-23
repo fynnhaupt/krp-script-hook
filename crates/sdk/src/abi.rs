@@ -40,7 +40,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 16,
+    minor: 18,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -175,12 +175,26 @@ pub enum Call {
     /// The script's counterpart has sent a message, with a [`Message`], or on a server with a
     /// [`server::abi::Message`](crate::server::abi::Message).
     Message = 5,
+    /// Another script in the same process has sent a message, with a [`ScriptMessage`].
+    ScriptMessage = 7,
 }
 
 /// The data of [`Call::Message`] for a script of a player.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Message {
+    /// The message's name.
+    pub name: Str,
+    /// What was sent with it.
+    pub data: Bytes,
+}
+
+/// The data of [`Call::ScriptMessage`], for scripts of players and for server scripts.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ScriptMessage {
+    /// The name of the script that has sent it.
+    pub script: Str,
     /// The message's name.
     pub name: Str,
     /// What was sent with it.
@@ -617,6 +631,13 @@ pub struct Api {
     pub drive_out: unsafe extern "C" fn(ScriptId) -> Status,
     /// Takes the player's kart into the pit.
     pub go_to_pit: unsafe extern "C" fn(ScriptId) -> Status,
+    /// Whether a script with this name runs in the same process.
+    pub runs_script: unsafe extern "C" fn(ScriptId, script: Str) -> bool,
+    /// Sends a message to all other scripts in the same process.
+    pub send_script_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
+    /// Sends a message to the script with this name in the same process.
+    pub send_script_message_to:
+        unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
 }
 
 impl std::fmt::Debug for Api {

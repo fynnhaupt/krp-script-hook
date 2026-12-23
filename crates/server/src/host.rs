@@ -5,11 +5,14 @@ use std::path::Path;
 use krp_script_hook_host::scripts::{
     self, Kind, api_folder, api_last_error, api_log, api_name, ask, attempt, give, give_list,
 };
+use krp_script_hook_host::talk::{
+    Presence, api_runs_script, api_send_script_message, api_send_script_message_to,
+};
 use krp_script_hook_sdk::abi::ENTRY as PLAYER_ENTRY;
-use krp_script_hook_sdk::server::abi::{self, Api, Bytes, Plan, ScriptId, Status, Str};
+use krp_script_hook_sdk::server::abi::{self, Api, Bytes, Call, Plan, ScriptId, Status, Str};
 use krp_script_hook_sdk::server::{
-    Driver, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player, PlayerId,
-    ServerInfo, Track,
+    Driver, Event, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player,
+    PlayerId, ServerInfo, Track,
 };
 use krp_script_hook_sdk::{
     Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
@@ -75,6 +78,9 @@ static API: Api = Api {
     reset_track_surface: api_reset_track_surface,
     hold_weather: api_hold_weather,
     release_weather: api_release_weather,
+    runs_script: api_runs_script,
+    send_script_message: api_send_script_message,
+    send_script_message_to: api_send_script_message_to,
 };
 
 static KIND: Kind = Kind {
@@ -87,11 +93,22 @@ static KIND: Kind = Kind {
         "a script for players: it belongs into the scripts folder of a player's game",
     ),
     forget: weather::release,
+    tell_presence,
 };
 
 /// Sets where the scripts are.
 pub fn init(scripts_folder: &Path) {
     scripts::init(scripts_folder, &KIND);
+}
+
+/// Tells a script that another one has started or stopped.
+fn tell_presence(id: ScriptId, script: &str, presence: Presence) {
+    let name = script.into();
+    let event = match presence {
+        Presence::Started => Event::ScriptStarted { name },
+        Presence::Stopped => Event::ScriptStopped { name },
+    };
+    scripts::call(id, Call::Event, &event);
 }
 
 unsafe extern "C" fn api_players(_id: ScriptId, out: *mut Player, room: usize) -> usize {

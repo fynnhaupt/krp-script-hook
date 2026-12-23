@@ -304,10 +304,15 @@ impl Packet {
 /// The packet of a message, or `None` if it has to go in parts. Fails if a script can't send it.
 pub fn message(script: &str, name: &str, data: &[u8]) -> Result<Option<Packet>, String> {
     put_script(&mut vec![], script)?;
-    put_name(&mut vec![], "message's name", name)?;
-    check_size(data.len(), MOST_MESSAGE)?;
+    check_message(name, data.len())?;
     let is_small = data.len() <= MOST_DATA;
     Ok(is_small.then(|| Packet::small(Kind::Message, script.into(), name.into(), data.into())))
+}
+
+/// Fails if no script may send a message with this name and so many bytes.
+pub fn check_message(name: &str, size: usize) -> Result<(), String> {
+    put_name(&mut vec![], "message's name", name)?;
+    check_size(size, MOST_MESSAGE)
 }
 
 /// Fails if a script can't have a value under this key.

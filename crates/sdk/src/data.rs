@@ -804,11 +804,24 @@ pub enum Event {
         /// The part's name.
         name: Text<96>,
     },
+    /// Another script in the player's game has started, whichever of the two was first. Messages
+    /// can go to it, and all of its own come after this.
+    ScriptStarted {
+        /// Its name.
+        name: Text<768>,
+    },
+    /// Another script in the player's game has crashed, and is switched off. Its last messages came
+    /// before this. Doesn't come when all scripts stop together, as when the player
+    /// joins [a server](crate#on-a-server).
+    ScriptStopped {
+        /// Its name.
+        name: Text<768>,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 20;
+    pub(crate) const COUNT: u32 = 22;
 }
 
 /// A place given along the track.

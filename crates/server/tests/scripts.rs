@@ -286,6 +286,73 @@ fn a_crash_in_a_message_switches_off_only_that_script() {
 }
 
 #[test]
+fn server_scripts_send_each_other_messages() {
+    let server = Server::new("talk");
+    for name in ["cup", "marshal", "witness-2"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("cup", "talk marshal do talk cup re done\ntalk all hi there");
+    assert!(logged("marshal").is_empty());
+    message_later("marshal", "hi", b"player");
+    host::frame(0.5);
+    assert_eq!(
+        logged("marshal"),
+        [
+            "hi from Zo\u{eb}: player",
+            "do from the script cup: talk cup re done",
+            "hi from the script cup: there"
+        ]
+    );
+    host::frame(0.5);
+    assert_eq!(logged("witness-2"), ["hi from the script cup: there"]);
+    assert_eq!(
+        logged("cup").pop().unwrap(),
+        "re from the script marshal: done"
+    );
+    server.command(
+        "cup",
+        "talk nobody hi there\nruns-script marshal\nruns-script nobody",
+    );
+    assert_eq!(
+        logged("cup").split_off(3),
+        [
+            "talk nobody hi there: Err(Failed(\"no script nobody runs\"))",
+            "runs-script marshal: true",
+            "runs-script nobody: false"
+        ]
+    );
+}
+
+#[test]
+fn scripts_hear_of_each_other_but_not_of_one_that_does_not_start() {
+    let server = Server::new("presence");
+    for name in ["eager", "failing", "hearing"] {
+        server.install(name, "test_server_script");
+        server.write(name, "hear.txt", "");
+    }
+    server.write("eager", "load.txt", "talk all hi early");
+    server.write("failing", "load.txt", "talk all hi lost\nrefuse");
+    host::start_all();
+    host::frame(0.5);
+    assert_eq!(logged("eager"), ["ScriptStarted { name: \"hearing\" }"]);
+    // Also of the one that was there before
+    assert_eq!(
+        logged("hearing"),
+        [
+            "ScriptStarted { name: \"eager\" }",
+            "hi from the script eager: early"
+        ]
+    );
+    server.command("eager", "panic");
+    host::frame(0.5);
+    assert_eq!(
+        logged("hearing").pop().unwrap(),
+        "ScriptStopped { name: \"eager\" }"
+    );
+}
+
+#[test]
 fn without_a_server_there_is_nothing_and_every_action_says_why() {
     let server = Server::new("nowhere");
     server.install("lost", "test_server_script");

@@ -1,7 +1,8 @@
 //! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
 //! say, which a test puts into its folder: misbehaving too. Those of `opened.txt` it does when an event
 //! opens. Words in quotes stay together.
-//! A message with the name `do` is such a line.
+//! A message with the name `do` is such a line. Those of `load.txt` it does while it starts, and with a
+//! file `hear.txt` it logs which other scripts start and stop.
 
 mod dash;
 mod stream;
@@ -881,6 +882,35 @@ impl TestScript {
                 let result = context.send_message(name, text.as_bytes());
                 log.info(format!("send {name}: {result:?}"));
             }
+            // To another script, or to `all`
+            "talk" => {
+                let [to, name, text] = arguments else {
+                    return log.error("wrong arguments");
+                };
+                let result = match to.as_str() {
+                    "all" => context.send_script_message(name, text.as_bytes()),
+                    script => context.send_script_message_to(script, name, text.as_bytes()),
+                };
+                log.info(format!("talk to {to}: {result:?}"));
+            }
+            // As many messages of a size as go, to all other scripts
+            "burst" => {
+                let number = |place: usize| arguments.get(place)?.parse().ok();
+                let data = vec![7; number(0).unwrap_or(0)];
+                let mut sent = 0;
+                let error = loop {
+                    match context.send_script_message("burst", &data) {
+                        Ok(()) => sent += 1,
+                        Err(error) => break error,
+                    }
+                };
+                log.info(format!("sent {sent}: {error}"));
+            }
+            "runs" => {
+                for script in arguments {
+                    log.info(format!("{script} runs: {}", context.runs_script(script)));
+                }
+            }
             "stream" => {
                 let number = |place: usize| arguments.get(place)?.parse().ok();
                 let (count, size) = (number(0).unwrap_or(100), number(1).unwrap_or(800));
@@ -1007,8 +1037,8 @@ impl TestScript {
 }
 
 impl Script for TestScript {
-    fn load(_context: &mut Context) -> Result<Self> {
-        Ok(Self {
+    fn load(context: &mut Context) -> Result<Self> {
+        let mut script = Self {
             frames: 0,
             picture: None,
             has_input: false,
@@ -1017,7 +1047,9 @@ impl Script for TestScript {
             stream: None,
             check: Check::default(),
             dash: Dash::default(),
-        })
+        };
+        script.run_commands(context, "load.txt");
+        Ok(script)
     }
 
     fn frame(&mut self, context: &mut Context) {
@@ -1059,6 +1091,13 @@ impl Script for TestScript {
     }
 
     fn event(&mut self, context: &mut Context, event: &Event) {
+        if matches!(
+            event,
+            Event::ScriptStarted { .. } | Event::ScriptStopped { .. }
+        ) && !context.folder().join("hear.txt").exists()
+        {
+            return;
+        }
         context.log().info(format!("{event:?}"));
         if matches!(event, Event::Opened(_)) {
             self.run_commands(context, "opened.txt");
@@ -1080,6 +1119,21 @@ impl Script for TestScript {
         }
         let text = String::from_utf8_lossy(data);
         log.info(format!("{name}: {text}"));
+        if name == "do" {
+            self.run_line(context, &text);
+        }
+    }
+
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let text = match name {
+            "burst" => format!("{} bytes", data.len()),
+            _ => String::from_utf8_lossy(data).into_owned(),
+        };
+        let line = format!(
+            "{name} from the script {script} in frame {}: {text}",
+            self.frames
+        );
+        context.log().info(line);
         if name == "do" {
             self.run_line(context, &text);
         }

@@ -111,6 +111,9 @@
 //!   whom it is from is certain. So check it, and don't log or answer all of it.
 //! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
 //!
+//! Server scripts can send messages to each other as well, see
+//! [Messages between scripts](crate#messages-between-scripts).
+//!
 //! # Shared state
 //!
 //! For what holds until it changes, such as the score of a match, a server script sets a value under
@@ -166,6 +169,7 @@ mod data;
 mod programme;
 #[doc(hidden)]
 pub mod runtime;
+mod scripts;
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -210,6 +214,13 @@ pub trait Script: Sized + 'static {
     /// The data can be anything, as a player's hook can be changed: check it.
     fn message(&mut self, context: &mut Context, player: &Player, name: &str, data: &[u8]) {
         let _ = (context, player, name, data);
+    }
+
+    /// Another script on this server has sent a message; `script` is its name. See
+    /// [Messages between scripts](crate#messages-between-scripts). Runs before the next
+    /// [`frame`](Self::frame), after the [events](Self::event).
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let _ = (context, script, name, data);
     }
 
     /// The script ends, as the server closes. Isn't called after a crash.
