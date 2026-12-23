@@ -102,6 +102,18 @@ _Avoid_: lock, override, claim
 A model, a simple shape or a solid box that a script has put into the world. It stays until the script drops it or stops; a solid box also goes when the track closes.
 _Avoid_: prop, entity
 
+**Track object**:
+A cone, barrier, marshal or other single object that the track's layout has put there. Scripts can move and hide it, but not make one. Not a world object.
+_Avoid_: prop, obstacle
+
+**Viewpoint**:
+A place to see the world from, for the main picture or an inset: a fixed one, or one that follows a kart.
+_Avoid_: view (that is the player's choice of cockpit or chase camera)
+
+**Inset**:
+A second picture of the world in a rectangle of the screen, such as a mirror.
+_Avoid_: second view, viewport, picture in picture
+
 **Mount**:
 A place on a kart that a world object, a source or a trail can be attached to, such as the helmet. What is attached then moves with it.
 _Avoid_: slot, socket, bone

@@ -249,6 +249,8 @@ The driver is one model with bones. Clips from `driver.anm` and its followers ar
 - **Shift lever, intake, radiator:** below 0.5 the hand leaves the wheel, from 0.5 to 1 it goes to the target. So set `0x1378` to `1` for the end position. With `0x1374` and `0x1378` both `0` the hand stays near the wheel (observed). The shift lever needs a kart with one: on `b_kz1` the right hand went down to the right of the wheel (observed; whether it touches the knob could not be judged).
 - **Front brake and clutch lever:** with `0x1374` = `0` the place (`0x1370`, `0x1380`) mixes the clips for the released and the pressed lever; with `1` only the released one is used, weighted.
 
+A ghost shows all of these too, and the look to the side and the tuck, if the fields are written into its struct before the pose (observed, right-hand gestures `3` to `8` and `10`).
+
 Clip positions: steer and head at `0.5 · v + 0.5`, with v = steering wheel angle ÷ (`steer_rot` ÷ 2) or the lean of the head. Throttle and brake at the pedal × `throttlescale` or `brakescale`.
 
 ### A standing driver

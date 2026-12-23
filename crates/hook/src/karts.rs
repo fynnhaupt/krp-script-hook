@@ -5,8 +5,11 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::time::Instant;
 
+use krp_script_hook_host::kart::{BLOCK_SIZE, Block};
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Aid, Control, GhostPose, KartControls, KartLook, Pose, Vec3};
+use krp_script_hook_sdk::{
+    Aid, Control, DriverPose, Gesture, GhostPose, KartControls, KartLook, Pose, Vec3,
+};
 
 use crate::vehicle::{self, Refusal};
 use crate::{ansi, game, objects, state};
@@ -46,7 +49,7 @@ const FIT_BODYWORK: usize = 0x2AC70;
 pub const MODEL_SIZE: usize = 0x80F8;
 const PARTICLES_SIZE: usize = 756;
 /// What the game knows of a vehicle at a moment, and poses a model with.
-const STATE_SIZE: usize = 5716;
+const STATE_SIZE: usize = BLOCK_SIZE;
 const SETUP_SIZE: usize = 204;
 
 pub const NO_SOUNDS: c_int = 1;
@@ -180,6 +183,23 @@ fn files(look: &KartLook) -> Result<[CString; 9], Refusal> {
     ])
 }
 
+/// What the game's structs are made of.
+trait Number {
+    fn bytes(self) -> [u8; 4];
+}
+
+impl Number for f32 {
+    fn bytes(self) -> [u8; 4] {
+        self.to_le_bytes()
+    }
+}
+
+impl Number for i32 {
+    fn bytes(self) -> [u8; 4] {
+        self.to_le_bytes()
+    }
+}
+
 /// Memory for one of the game's structs, all zeros at first.
 struct Memory(Box<[u64]>);
 
@@ -192,13 +212,13 @@ impl Memory {
         self.0.as_mut_ptr().cast()
     }
 
-    fn set(&mut self, offset: usize, value: f32) {
+    fn set(&mut self, offset: usize, value: impl Number) {
         // SAFETY: the callers' offsets lie in the struct.
         unsafe {
             self.pointer()
                 .add(offset)
-                .cast::<f32>()
-                .write_unaligned(value);
+                .cast::<[u8; 4]>()
+                .write(value.bytes());
         }
     }
 }
@@ -642,6 +662,19 @@ pub fn block(kart: i32) -> Option<usize> {
     })
 }
 
+/// The state that a spawned kart's models were posed with.
+pub fn drawn(kart: i32) -> Option<Block> {
+    SPAWNED.with_borrow(|karts| {
+        let mut alive = karts.iter().filter(|kart| kart.script != NOBODY);
+        let own = alive.find(|own| kart_number(own.number) == kart)?;
+        let state = &own.model.as_ref().filter(|_| own.is_shown)?.state;
+        // SAFETY: the memory has the size of a block.
+        Some(Block(unsafe {
+            state.0.as_ptr().cast::<[u8; BLOCK_SIZE]>().read()
+        }))
+    })
+}
+
 /// The engine's handle for a kart that this script has spawned.
 fn own(script: ScriptId, kart: i32) -> Option<c_int> {
     SPAWNED.with_borrow(|karts| {
@@ -797,6 +830,46 @@ impl PartsPose {
     }
 }
 
+/// Writes what the driver does into the state that his model is posed with.
+fn pose_driver(state: &mut Memory, driver: &DriverPose) {
+    const IS_ABSENT: usize = 0x12E0;
+    const IS_TUCKED: usize = 0x1364;
+    const TUCK: usize = 0x1368;
+    const RIGHT_HAND: usize = 0x136C;
+    const RIGHT_PLACE: usize = 0x1370;
+    const RIGHT_REACH: usize = 0x1378;
+    const LOOK: usize = 0x138C;
+    const LOOK_REACH: usize = 0x1398;
+    /// In g, of which the head takes half
+    const LEAN: usize = 0x13B4;
+
+    let part = |value: f32, least: f32| {
+        if value.is_finite() {
+            value.clamp(least, 1.0)
+        } else {
+            0.0
+        }
+    };
+    state.set(IS_ABSENT, i32::from(driver.is_absent));
+    let tuck = part(driver.tuck, 0.0);
+    state.set(IS_TUCKED, i32::from(tuck > 0.0));
+    state.set(TUCK, tuck);
+    let is_known = Gesture::ALL.contains(&driver.gesture);
+    let progress = part(driver.gesture_progress, 0.0);
+    state.set(RIGHT_HAND, if is_known { driver.gesture.0 } else { 0 });
+    state.set(RIGHT_PLACE, progress);
+    state.set(RIGHT_REACH, progress);
+    let look = part(driver.look, -1.0);
+    let side = match look {
+        ..0.0 => 1,
+        0.0 => 0,
+        _ => 2,
+    };
+    state.set(LOOK, side);
+    state.set(LOOK_REACH, look.abs());
+    state.set(LEAN, 2.0 * part(driver.lean, -1.0));
+}
+
 impl Ghost {
     fn show(&mut self) {
         const THROTTLE: usize = 0x8C;
@@ -826,6 +899,7 @@ impl Ghost {
             let value = if value.is_finite() { value } else { 0.0 };
             self.model.state.set(offset, value.clamp(0.0, 1.0));
         }
+        pose_driver(&mut self.model.state, &ghost.driver);
         self.model.call(SHOW_MODEL);
         self.model.pose();
         self.model.fade(self.opacity);
@@ -972,6 +1046,41 @@ mod tests {
         };
         let parts = PartsPose::new(&ghost, &ghost.pose);
         assert_eq!((parts.steering, parts.front_turned), (0.0, [5.0; 2]));
+    }
+
+    #[test]
+    fn a_driver_does_only_what_is_known() {
+        let mut state = Memory::new(STATE_SIZE);
+        let mut posed = |driver: DriverPose| {
+            pose_driver(&mut state, &driver);
+            [
+                0x12E0, 0x1364, 0x1368, 0x136C, 0x1370, 0x138C, 0x1398, 0x13B4,
+            ]
+            .map(|offset| {
+                // SAFETY: the offsets lie in the state.
+                unsafe { state.pointer().add(offset).cast::<u32>().read() }
+            })
+        };
+        let bits = f32::to_bits;
+        let cheering = DriverPose {
+            gesture: Gesture::CHEER,
+            gesture_progress: 0.5,
+            look: -0.25,
+            lean: 9.0,
+            tuck: 0.75,
+            is_absent: true,
+        };
+        let expected = [1, 1, bits(0.75), 5, bits(0.5), 1, bits(0.25), bits(2.0)];
+        assert_eq!(posed(cheering), expected);
+        let nonsense = DriverPose {
+            gesture: Gesture(99),
+            gesture_progress: f32::NAN,
+            look: f32::NAN,
+            lean: f32::INFINITY,
+            tuck: -1.0,
+            is_absent: false,
+        };
+        assert_eq!(posed(nonsense), [0; 8]);
     }
 
     #[test]

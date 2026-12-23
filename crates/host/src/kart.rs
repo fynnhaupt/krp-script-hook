@@ -116,6 +116,16 @@ impl Block {
         })
     }
 
+    /// The driver's eyes, as a fixed point of the kart. All zeros if the state doesn't have them.
+    pub fn eyes(&self) -> Pose {
+        self.pose(0x1324)
+    }
+
+    /// Where the kart has pointed in the last moments. All zeros if the state doesn't have it.
+    pub fn heading(&self) -> Vec3 {
+        self.vector(0x13A8)
+    }
+
     /// The parts of the bodywork. Nothing if the kart isn't on the track.
     pub fn parts(&self) -> Option<Vec<BodyworkPart>> {
         const FIRST: usize = 0x490;

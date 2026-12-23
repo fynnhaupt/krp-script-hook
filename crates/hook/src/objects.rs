@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use std::ffi::{CString, c_int};
 use std::mem::transmute;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Color, HitKind, Mount, ObjectShape, Pose, RayHit, Vec3};
 
+use crate::camera::{matrix, pose as pose_of};
 use crate::vehicle::{self, CATEGORY_BITS, COLLISION_SPACE, FAR, Refusal};
 use crate::{ansi, game, karts, mounts, state};
 
@@ -47,6 +49,14 @@ const SET_CATEGORY: usize = 0x30F690;
 const SET_COLLIDES: usize = 0x30F6A0;
 const COLLIDE: usize = 0x30F6F0;
 const FIND_REMOTE: usize = 0x1E91D0;
+/// Decides what happens where two things touch: `(world, geom, other geom, contact, out surface)`.
+const TOUCH: usize = 0x1E79D0;
+/// How it begins, in whole instructions that work anywhere.
+const TOUCH_START: [u8; 15] = [
+    0x4C, 0x89, 0x44, 0x24, 0x18, 0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x55, 0x56, 0x41, 0x54,
+];
+/// In a geom: the space it is in.
+const PARENT: usize = 0x58;
 /// In another player's kart: its space.
 const REMOTE_SPACE: usize = 0x24E08;
 
@@ -55,8 +65,6 @@ const SOLID: u32 = 2;
 
 const LONGEST_RAY: f32 = 10_000.0;
 const MAXIMUM_OBJECTS: usize = 5_000;
-
-pub type Matrix = [[f32; 4]; 4];
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -93,6 +101,8 @@ thread_local! {
     static LAST_NUMBER: Cell<u32> = const { Cell::new(0) };
     /// The space of all solid boxes, while there are any.
     static SPACE: Cell<usize> = const { Cell::new(0) };
+    /// The surfaces of the solid boxes whose friction a script has set, by their geoms.
+    static SURFACES: RefCell<BTreeMap<usize, Surface>> = const { RefCell::new(BTreeMap::new()) };
     /// The ray that all questions use.
     static RAY: Cell<usize> = const { Cell::new(0) };
 }
@@ -101,16 +111,6 @@ thread_local! {
 pub fn next_number() -> u32 {
     LAST_NUMBER.set(LAST_NUMBER.get() + 1);
     LAST_NUMBER.get()
-}
-
-fn matrix(pose: &Pose) -> Matrix {
-    let row = |part: fn(Vec3) -> f32| [pose.right, pose.up, pose.forward, pose.position].map(part);
-    [
-        row(|axis| axis.x),
-        row(|axis| axis.y),
-        row(|axis| axis.z),
-        [0.0, 0.0, 0.0, 1.0],
-    ]
 }
 
 /// # Safety
@@ -210,7 +210,7 @@ fn make_model(shape: &ObjectShape, folder: &Path) -> Result<(c_int, f32), Refusa
     Ok((handle, opacity))
 }
 
-fn hide(handle: c_int, is_hidden: bool) {
+pub fn hide(handle: c_int, is_hidden: bool) {
     // SAFETY: the model exists, and the call takes one more number.
     unsafe { game::engine()(HIDE, handle, c_int::from(is_hidden)) };
 }
@@ -282,7 +282,7 @@ pub fn fade_parts(handle: c_int, opacity: f32) {
     }
 }
 
-fn place_solid(geom: usize, pose: &Pose) {
+pub fn place_solid(geom: usize, pose: &Pose) {
     let matrix = matrix(pose);
     let rows = [0, 1, 2].map(|row| [matrix[row][0], matrix[row][1], matrix[row][2], 0.0]);
     let Vec3 { x, y, z } = pose.position;
@@ -331,7 +331,100 @@ fn make_solid(size: Vec3) -> Result<usize, Refusal> {
     }
 }
 
+/// How a solid box feels, as the engine takes it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Surface {
+    /// The strongest force along the surface, in newtons
+    friction: f32,
+    /// How much of the speed comes back. Up to 3 it changes nothing clear, and 5 throws a kart back,
+    /// so scripts can't set it.
+    bounce: f32,
+    /// How much of an overlap each step takes away
+    correction: f32,
+    /// How much a contact gives way
+    softness: f32,
+}
+
+impl Surface {
+    /// With what the engine itself takes for a box
+    fn new(friction: f32) -> Self {
+        Self {
+            friction,
+            bounce: 0.0,
+            correction: 0.005,
+            softness: 0.00005,
+        }
+    }
+}
+
+type Touch = unsafe extern "C" fn(usize, usize, usize, usize, *mut Surface) -> c_int;
+
+/// The engine's function, once the hook has led it to its own.
+static TOUCH_BEFORE: AtomicUsize = AtomicUsize::new(0);
+
+fn hook_touch() -> Result<(), Refusal> {
+    if TOUCH_BEFORE.load(Relaxed) != 0 {
+        return Ok(());
+    }
+    // SAFETY: a solid box exists, so this is a known game on its main thread. `touch` fits the
+    // function, and scripts never run in the middle of a step.
+    let before = unsafe {
+        game::detour(
+            game::base() + TOUCH,
+            &TOUCH_START,
+            touch as *const () as usize,
+        )
+    }
+    .map_err(|error| Refusal::Failed(format!("the game's physics can't be hooked: {error}")))?;
+    TOUCH_BEFORE.store(before, Relaxed);
+    Ok(())
+}
+
+unsafe extern "C" fn touch(
+    world: usize,
+    a: usize,
+    b: usize,
+    contact: usize,
+    out: *mut Surface,
+) -> c_int {
+    /// Take what is in `out`
+    const OWN_SURFACE: c_int = 0;
+    let own = SPACE.get();
+    let surface = [a, b].into_iter().find_map(|geom| {
+        // SAFETY: the engine passes two geoms.
+        let is_box = own != 0 && unsafe { read::<usize>(geom + PARENT) } == own;
+        is_box
+            .then(|| SURFACES.with_borrow(|surfaces| surfaces.get(&geom).copied()))
+            .flatten()
+    });
+    // SAFETY: the engine passes room for a surface. Nothing can call this before `hook_touch` has
+    // stored the original, as it runs on the same thread.
+    unsafe {
+        if let Some(surface) = surface {
+            out.write(surface);
+            return OWN_SURFACE;
+        }
+        let before: Touch = transmute(TOUCH_BEFORE.load(Relaxed));
+        before(world, a, b, contact, out)
+    }
+}
+
+pub fn set_friction(script: ScriptId, number: u32, friction: f32) -> Result<(), Refusal> {
+    const MOST_FRICTION: f32 = 10_000.0;
+    vehicle::check_range(friction, 0.0..=MOST_FRICTION)?;
+    let geom = match own_object(script, number) {
+        Some(Kind::Solid(geom)) if geom != 0 => geom,
+        Some(Kind::Model(_)) => return Err("only a solid box has friction".into()),
+        _ => return Err("the solid box is gone".into()),
+    };
+    hook_touch()?;
+    SURFACES.with_borrow_mut(|surfaces| surfaces.insert(geom, Surface::new(friction)));
+    Ok(())
+}
+
 fn destroy(geom: usize) {
+    SURFACES.with_borrow_mut(|surfaces| surfaces.remove(&geom));
     if geom != 0 {
         // SAFETY: the geom or space exists. It leaves the space it is in by itself.
         unsafe {
@@ -378,13 +471,15 @@ pub fn create(
     Ok(number)
 }
 
+pub fn place_model(handle: c_int, pose: &Pose) {
+    let matrix = matrix(pose);
+    // SAFETY: the model exists, and the engine copies the matrix.
+    unsafe { game::engine()(PLACE, handle, matrix.as_ptr()) };
+}
+
 fn place_kind(kind: &Kind, pose: &Pose) {
     match kind {
-        Kind::Model(handle) => {
-            let matrix = matrix(pose);
-            // SAFETY: the model exists, and the engine copies the matrix.
-            unsafe { game::engine()(PLACE, *handle, matrix.as_ptr()) };
-        }
+        Kind::Model(handle) => place_model(*handle, pose),
         Kind::Solid(0) => {}
         Kind::Solid(geom) => place_solid(*geom, pose),
     }
@@ -411,7 +506,7 @@ pub fn pose(script: ScriptId, number: u32) -> Option<Pose> {
     let model = find_model(model(script, number).ok()?)?;
     let is_lost = change(number, |object| object.is_lost)?;
     // SAFETY: the model exists and has its place in it.
-    (!is_lost).then(|| mounts::pose(unsafe { read(model + mounts::MATRIX) }))
+    (!is_lost).then(|| pose_of(&unsafe { read(model + mounts::MATRIX) }))
 }
 
 /// Changes what the hook knows of an object. The engine must not be called meanwhile: a crash there
@@ -637,8 +732,6 @@ impl Spaces {
     }
 
     fn find(&self, geom: usize) -> (HitKind, i32) {
-        /// In a geom: the space it is in
-        const PARENT: usize = 0x58;
         let mut place = geom;
         // The ground is a space in a space in the world's; nothing is much deeper
         for _ in 0..8 {
@@ -816,5 +909,8 @@ mod tests {
         assert!(create(1, &ball, Path::new(""), &Pose::default()).is_err());
         assert!(cast_ray(Vec3::default(), Vec3::new(0.0, 0.0, 1.0), 10.0).is_empty());
         assert_eq!(size_of::<Contact>(), 64);
+        assert!(set_friction(1, 7, 300.0).is_err());
+        assert!(set_friction(1, 7, -1.0).is_err());
+        assert!(set_friction(1, 7, f32::NAN).is_err());
     }
 }

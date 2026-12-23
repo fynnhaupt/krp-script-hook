@@ -7,14 +7,13 @@ use std::collections::BTreeMap;
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Color, Font, Point, Pose, Vec3, WorldShape};
 
-use crate::game;
 use crate::paint::Canvas;
-use crate::screen;
 use crate::vehicle::cross;
+use crate::{camera, game, objects, screen};
 
 const MAXIMUM_SHAPES: usize = 50_000;
 
-const VIEWPORTS: usize = 0x970CC0;
+pub const VIEWPORTS: usize = 0x970CC0;
 const VIEWPORT_SIZE: usize = 1872;
 const VIEWPORT_COUNT: usize = 10;
 /// Leads to a pointer to what the engine draws on.
@@ -147,42 +146,33 @@ pub fn target_size() -> Option<(i32, i32)> {
     }
 }
 
-fn views(width: i32, height: i32) -> Vec<View> {
-    (0..VIEWPORT_COUNT)
-        .map(|index| VIEWPORTS + VIEWPORT_SIZE * index)
-        .filter_map(|viewport| {
-            // SAFETY: the viewports are static data, and one in use has a view.
-            unsafe {
-                let view: usize = game::read(viewport + 48);
-                if game::read::<i32>(viewport) == 0
-                    || game::read::<i32>(viewport + 8) != 0
-                    || view == 0
-                {
-                    return None;
-                }
-                let part = |offset: usize| game::read::<f32>(viewport + offset);
-                let area = [
-                    part(28) * width as f32,
-                    part(36) * height as f32,
-                    part(20) * width as f32,
-                    part(24) * height as f32,
-                ]
-                .map(|length| length.round() as i32);
-                let matrix = ((view + 0x60) as *const [[f32; 4]; 3]).read();
-                let column =
-                    |index: usize| Vec3::new(matrix[0][index], matrix[1][index], matrix[2][index]);
-                let camera = Pose {
-                    right: column(0),
-                    up: column(1),
-                    forward: column(2),
-                    position: column(3),
-                };
-                let field_of_view = ((view + 4) as *const f32).read();
-                (area[2] > 0 && area[3] > 0)
-                    .then(|| View::new(area, camera, field_of_view, part(104), part(112)))
-            }
-        })
-        .collect()
+/// The picture of a viewport, or of a copy of one; nothing if it shows none.
+///
+/// # Safety
+/// The address must be that of such a struct.
+unsafe fn view_at(viewport: usize, width: i32, height: i32) -> Option<View> {
+    // SAFETY: guaranteed by the caller; a viewport in use has a view.
+    unsafe {
+        let view: usize = objects::read(viewport + 48);
+        if objects::read::<i32>(viewport) == 0
+            || objects::read::<i32>(viewport + 8) != 0
+            || view == 0
+        {
+            return None;
+        }
+        let part = |offset: usize| objects::read::<f32>(viewport + offset);
+        let area = [
+            part(28) * width as f32,
+            part(36) * height as f32,
+            part(20) * width as f32,
+            part(24) * height as f32,
+        ]
+        .map(|length| length.round() as i32);
+        let camera = camera::pose(&objects::read(view + 0x60));
+        let field_of_view = objects::read(view + 4);
+        (area[2] > 0 && area[3] > 0)
+            .then(|| View::new(area, camera, field_of_view, part(104), part(112)))
+    }
 }
 
 /// Adds to the world of this frame.
@@ -261,76 +251,88 @@ fn ribbon([from, to]: [Vec3; 2], width: f32, seen_from: Vec3) -> Option<[Vec3; 4
 
 /// Draws the list into each picture of the world.
 pub fn paint(canvas: &Canvas) {
+    for index in 0..VIEWPORT_COUNT {
+        // SAFETY: the viewports are static data.
+        unsafe { paint_into(canvas, game::base() + VIEWPORTS + VIEWPORT_SIZE * index) };
+    }
+}
+
+/// Draws the list into the picture of one viewport.
+///
+/// # Safety
+/// The address must be that of a viewport or of a copy of one.
+pub unsafe fn paint_into(canvas: &Canvas, viewport: usize) {
     const WHOLE: [Point; 4] = [
         Point { x: 0.0, y: 0.0 },
         Point { x: 0.0, y: 1.0 },
         Point { x: 1.0, y: 1.0 },
         Point { x: 1.0, y: 0.0 },
     ];
+    // SAFETY: guaranteed by the caller.
+    let view = unsafe { view_at(viewport, canvas.width as i32, canvas.height as i32) };
+    let Some(view) = view else { return };
     ITEMS.with_borrow(|scripts| {
-        for view in views(canvas.width as i32, canvas.height as i32) {
-            canvas.enter(&view);
-            for (script, items) in scripts {
-                for (through_walls, item) in items {
-                    canvas.hide_behind_things(!through_walls);
-                    match item {
-                        Item::Line { ends, width, color } => {
-                            if let Some(corners) = ribbon(*ends, *width, view.camera.position) {
-                                canvas.surface(corners, *color);
-                            }
+        canvas.enter(&view);
+        for (script, items) in scripts {
+            for (through_walls, item) in items {
+                canvas.hide_behind_things(!through_walls);
+                match item {
+                    Item::Line { ends, width, color } => {
+                        if let Some(corners) = ribbon(*ends, *width, view.camera.position) {
+                            canvas.surface(corners, *color);
                         }
-                        Item::Surface {
-                            corners,
-                            image: 0,
-                            color,
-                        } => canvas.surface(*corners, *color),
-                        Item::Surface {
-                            corners,
-                            image,
-                            color,
-                        } => screen::with_image(*script, *image, |image| {
-                            canvas.picture(image, *corners, WHOLE, *color);
-                        }),
-                        Item::Sprite {
-                            at,
-                            width,
-                            height,
-                            image,
-                            color,
-                        } => screen::with_image(*script, *image, |image| {
-                            let right = view.camera.right * (width / 2.0);
-                            let up = view.camera.up * (height / 2.0);
-                            let corners = [
-                                *at - right + up,
-                                *at - right - up,
-                                *at + right - up,
-                                *at + right + up,
-                            ];
-                            canvas.picture(image, corners, WHOLE, *color);
-                        }),
-                        Item::Text {
-                            at,
-                            height,
-                            color,
-                            text,
-                        } => {
-                            let Some(pixels) = view.pixels(*at) else {
-                                continue;
-                            };
-                            let (size, stretch) = screen::pixels(*height, pixels);
-                            let width = screen::line_width(Font::BOLD, (size, stretch), text);
-                            // One pixel of the text in the world
-                            let unit = height / (size as f32 * stretch);
-                            canvas.facing(&view.camera, *at, unit, || {
-                                let corner = (-width / 2.0, -(size as f32 * stretch) / 2.0);
-                                canvas.text_in(Font::BOLD, (size, stretch), corner, text, *color);
-                            });
-                        }
+                    }
+                    Item::Surface {
+                        corners,
+                        image: 0,
+                        color,
+                    } => canvas.surface(*corners, *color),
+                    Item::Surface {
+                        corners,
+                        image,
+                        color,
+                    } => screen::with_image(*script, *image, |image| {
+                        canvas.picture(image, *corners, WHOLE, *color);
+                    }),
+                    Item::Sprite {
+                        at,
+                        width,
+                        height,
+                        image,
+                        color,
+                    } => screen::with_image(*script, *image, |image| {
+                        let right = view.camera.right * (width / 2.0);
+                        let up = view.camera.up * (height / 2.0);
+                        let corners = [
+                            *at - right + up,
+                            *at - right - up,
+                            *at + right - up,
+                            *at + right + up,
+                        ];
+                        canvas.picture(image, corners, WHOLE, *color);
+                    }),
+                    Item::Text {
+                        at,
+                        height,
+                        color,
+                        text,
+                    } => {
+                        let Some(pixels) = view.pixels(*at) else {
+                            continue;
+                        };
+                        let (size, stretch) = screen::pixels(*height, pixels);
+                        let width = screen::line_width(Font::BOLD, (size, stretch), text);
+                        // One pixel of the text in the world
+                        let unit = height / (size as f32 * stretch);
+                        canvas.facing(&view.camera, *at, unit, || {
+                            let corner = (-width / 2.0, -(size as f32 * stretch) / 2.0);
+                            canvas.text_in(Font::BOLD, (size, stretch), corner, text, *color);
+                        });
                     }
                 }
             }
-            canvas.leave();
         }
+        canvas.leave();
     });
 }
 

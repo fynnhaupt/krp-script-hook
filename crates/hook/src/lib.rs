@@ -17,6 +17,7 @@ mod garage;
 mod hidden;
 pub mod host;
 mod input;
+mod insets;
 mod installed;
 mod karts;
 mod lamps;
@@ -45,9 +46,11 @@ mod sounds;
 mod state;
 mod swap;
 mod time;
+mod track_objects;
 mod trails;
 mod vehicle;
 mod view;
+mod viewpoint;
 mod watch;
 mod wave;
 mod weather;
@@ -65,7 +68,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use game::EngineCall;
 use krp_script_hook_host::{ansi, game, protect};
-use paint::Painter;
+use paint::{Canvas, Painter};
 
 pub use krp_script_hook_host::log;
 
@@ -116,10 +119,13 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
             protect("particles", particles::draw);
             protect("trails", trails::draw);
             protect("hidden parts", hidden::hide);
+            protect("the camera", camera::follow);
+            protect("second pictures", insets::show);
             IS_WORLD_DRAWN.set(true);
         }
         _ => {}
     }
+    insets::change(call.id());
     vehicle::change(call);
     camera::change(call);
     time::change(call);
@@ -138,17 +144,32 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
 
 /// The engine is back from drawing the world, and the game hasn't drawn anything over it yet.
 fn draw_in_world() {
+    if !insets::has_painted() {
+        paint_in_world(scene::paint);
+    }
+    // Or a second picture of the world in the same frame would show it too
+    scene::clear();
+}
+
+/// The engine has just drawn the world into one viewport of several.
+///
+/// # Safety
+/// The address must be that of a viewport or of a copy of one.
+unsafe fn draw_into_view(viewport: usize) {
+    // SAFETY: guaranteed by the caller.
+    paint_in_world(|canvas| unsafe { scene::paint_into(canvas, viewport) });
+}
+
+fn paint_in_world(paint: impl FnOnce(&Canvas)) {
     if !scene::has_items() {
         return;
     }
     if let Some((width, height)) = scene::target_size() {
         HOOK.with_borrow_mut(|hook| {
             // SAFETY: the engine has drawn with the game's context on this thread.
-            unsafe { hook.painter.paint_on(width, height, scene::paint) };
+            unsafe { hook.painter.paint_on(width, height, paint) };
         });
     }
-    // Or a second picture of the world in the same frame would show it too
-    scene::clear();
 }
 
 fn frame() {

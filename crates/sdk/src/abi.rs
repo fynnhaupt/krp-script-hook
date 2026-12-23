@@ -27,7 +27,9 @@ use crate::replay::{Replay, TimeSpan};
 use crate::session::{ChatLine, Light, SessionPlan, Weather};
 use crate::settings::Settings;
 use crate::sound::{GameSound, Playback, SoundGroup};
+use crate::track_object::TrackObject;
 use crate::view::{HudPart, KartPart, ViewValue};
+use crate::viewpoint::{Picture, Viewpoint};
 use crate::world::{Camera, GhostPose, KartControls, KartLook, ObjectShape, RayHit, WorldShape};
 
 /// The version of this interface, as a script and the hook each were built with it.
@@ -43,7 +45,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 20,
+    minor: 21,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -736,6 +738,26 @@ pub struct Api {
     /// Sends a message to the script with this name in the same process.
     pub send_script_message_to:
         unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
+    /// Shows the world from a viewpoint, which it follows by itself. `release_camera` ends it.
+    pub hold_viewpoint: unsafe extern "C" fn(ScriptId, *const Viewpoint) -> Status,
+    /// Where a viewpoint is right now.
+    pub viewpoint: unsafe extern "C" fn(ScriptId, *const Viewpoint, out: *mut Camera) -> Status,
+    /// Copies the name of one of a kart's cameras. The size is `0` if there is no such camera.
+    pub kart_camera_name:
+        unsafe extern "C" fn(ScriptId, kart: i32, index: i32, *mut c_char, usize) -> usize,
+    /// Shows a second picture of the world and gives its number, which is never `0`.
+    /// `free_object` frees it.
+    pub create_inset: unsafe extern "C" fn(ScriptId, *const Picture, out: *mut u32) -> Status,
+    /// Changes a second picture.
+    pub set_inset: unsafe extern "C" fn(ScriptId, inset: u32, *const Picture) -> Status,
+    /// The cones, barriers and the like of the track.
+    pub track_objects: List<TrackObject>,
+    /// Moves an object of the track; a null pose hides it.
+    pub hold_track_object: unsafe extern "C" fn(ScriptId, index: i32, pose: *const Pose) -> Status,
+    /// Puts an object of the track back.
+    pub release_track_object: unsafe extern "C" fn(ScriptId, index: i32),
+    /// Sets how strongly a solid box holds karts back that slide along it.
+    pub set_friction: unsafe extern "C" fn(ScriptId, object: u32, friction: f32) -> Status,
 }
 
 impl std::fmt::Debug for Api {

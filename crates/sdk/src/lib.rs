@@ -158,7 +158,9 @@ pub mod server;
 mod session;
 mod settings;
 mod sound;
+mod track_object;
 mod view;
+mod viewpoint;
 mod world;
 
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
@@ -180,7 +182,9 @@ pub use replay::*;
 pub use session::*;
 pub use settings::*;
 pub use sound::*;
+pub use track_object::*;
 pub use view::*;
+pub use viewpoint::*;
 pub use world::*;
 
 /// A script. Register it with [`script!`].
