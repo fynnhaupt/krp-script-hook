@@ -23,6 +23,9 @@ Everything here was done on the main thread, from the detour of the network tick
 | Refuse somebody before he loads | [a code from game event 8](network.md#refusing-somebody) | asked again after a restart of the event |
 | Set the starting grid | [write it and send message 10](#the-starting-grid) | only before anybody is on the track |
 | Ban a player | engine call 808 with `1`, and refuse his GUID in game event 8 | [the game's own ban](network.md#bans) misses who comes back from another port |
+| Ask all players something | chat, and [commands](#hiding-a-line) as votes | the game's own [polls](network.md#polls) can't carry a question |
+| Hear and stop the game's own polls | [the engine's record of the poll](network.md#polls), game event 15 | |
+| See, make and unmake admins | [the client's record, engine call 810 and packet `0x0E`](network.md#orders-of-admins) | an admin can start the event again past all checks |
 | See who is away | engine call 801 | the player's game reports it after 300 s without input |
 | Read the server's name and places | engine calls 812 and 821 | |
 | Start a session | `0x139000(session, 0, server time)` | [only in a race event](#starting-a-session) |

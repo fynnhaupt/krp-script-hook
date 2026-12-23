@@ -55,6 +55,18 @@ _Avoid_: event, packet, net event
 A line that a player writes into the chat with `/` in front and that only the server script gets that registered its name. Not the game's own, which start with `!`.
 _Avoid_: slash command, chat command (when the chat is clear)
 
+**Poll**:
+A question of a server script to all players, who vote with the command `/vote`. The game's own polls, which players start with a line such as `!kick`, are always called that.
+_Avoid_: vote (that is one player's answer), survey
+
+**Admin**:
+A player with the game's full rights on a server, from its admin password or given by the operator or a script.
+_Avoid_: moderator, marshal (whom a script lets use its commands)
+
+**Order**:
+What an admin tells the server to do from his game, or what one of the game's own polls is about, such as kicking somebody.
+_Avoid_: command (that is a line for a script)
+
 **Mute**:
 What a server script does to a player whom nobody should be able to read in the chat. It goes by the licence and holds until the script ends it or stops.
 _Avoid_: silence, gag

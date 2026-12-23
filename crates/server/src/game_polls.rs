@@ -63,14 +63,15 @@ fn order() -> Option<Order> {
             let data: [u8; DATA_SIZE] = unsafe { game::read(DATA) };
             orders::numbered(subject, &data)
         }
-        kind @ (BAN | KICK) => orders::removal(subject, kind == BAN, players::find),
+        kind @ (BAN | KICK) => orders::removal(subject, kind == BAN, players::find_returning),
         _ => None,
     }
 }
 
 /// The game has allowed a poll and starts it right after this.
 pub fn begin() {
-    let player = players::joined(PlayerId(read(STARTER)));
+    // Also one who still loads, such as right after a restart: the game lets him
+    let player = players::find_returning(PlayerId(read(STARTER)));
     if let (Some(player), Some(order)) = (player, order()) {
         KNOWN.set(Some(Known {
             number: read(NUMBER).wrapping_add(1),

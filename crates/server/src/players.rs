@@ -55,6 +55,9 @@ const IS_AWAY: i32 = 801;
 thread_local! {
     /// Who has finished loading, as last seen: whom the scripts know
     static JOINED: RefCell<BTreeMap<PlayerId, Player>> = RefCell::default();
+    /// Who loads the event again after a restart, as last seen: the game has cleared the entry, but
+    /// already takes orders and polls
+    static RETURNING: RefCell<BTreeMap<PlayerId, Player>> = RefCell::default();
 }
 
 /// A connection as it lies in the server's memory.
@@ -202,6 +205,11 @@ pub fn find(id: PlayerId) -> Option<Player> {
     connected().find(|player| player.id == id)
 }
 
+/// As [`find`], and also one who loads the event again after a restart.
+pub fn find_returning(id: PlayerId) -> Option<Player> {
+    find(id).or_else(|| RETURNING.with_borrow(|returning| returning.get(&id).copied()))
+}
+
 /// Somebody who is on the track, if anybody is.
 pub fn on_track() -> Option<Player> {
     entries()
@@ -286,6 +294,7 @@ pub fn kart_state(number: i32) -> Option<KartState> {
 pub fn join(id: PlayerId) -> Option<Player> {
     let player = in_pit(find(id)?);
     JOINED.with_borrow_mut(|joined| joined.insert(id, player));
+    RETURNING.with_borrow_mut(|returning| returning.remove(&id));
     Some(player)
 }
 
@@ -337,6 +346,7 @@ pub struct Gone {
 
 /// Forgets a player whom the scripts know. Must come before the game clears the entry.
 pub fn leave(id: PlayerId) -> Option<Gone> {
+    RETURNING.with_borrow_mut(|returning| returning.remove(&id));
     let before = JOINED.with_borrow_mut(|joined| joined.remove(&id))?;
     let player = in_pit(find(id).unwrap_or(before));
     Some(Gone {
@@ -345,10 +355,14 @@ pub fn leave(id: PlayerId) -> Option<Gone> {
     })
 }
 
-/// Forgets all; as for [`leave`].
+/// Forgets all, as their connections stay and they load the event again; as for [`leave`].
 pub fn leave_all() -> Vec<Gone> {
     let ids: Vec<_> = JOINED.with_borrow(|joined| joined.keys().copied().collect());
-    ids.into_iter().filter_map(leave).collect()
+    let gone: Vec<_> = ids.into_iter().filter_map(leave).collect();
+    RETURNING.with_borrow_mut(|returning| {
+        returning.extend(gone.iter().map(|gone| (gone.player.id, gone.player)));
+    });
+    gone
 }
 
 /// Whether the scripts know a player with this number.

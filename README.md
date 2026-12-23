@@ -137,7 +137,7 @@ Examples:
 - [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers the command `/best` with their best lap
 - [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final, once nobody drives or watches
 - [`server_sprint_cup`](crates/sdk/examples/server_sprint_cup.rs): gives the event a short qualifying and a short race whose first four start in reverse order, and keeps the points of an evening
-- [`server_votes`](crates/sdk/examples/server_votes.rs): lets the players vote on starting the session once more, and stops votes to remove somebody
+- [`server_votes`](crates/sdk/examples/server_votes.rs): lets the players vote on starting the session once more, and stops the game's own polls to remove somebody
 - [`server_marshal`](crates/sdk/examples/server_marshal.rs): lets marshals give penalties, mute and ban with commands in the chat, and keeps a list of the banned
 - [`server_track_limits`](crates/sdk/examples/server_track_limits.rs): warns drivers who leave the track with all four wheels
 - [`server_showers`](crates/sdk/examples/server_showers.rs): lets a shower pass over the track every quarter of an hour

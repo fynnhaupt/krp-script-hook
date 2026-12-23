@@ -145,7 +145,8 @@
 //!
 //! **The game's own polls** are something else: a player starts one with `!kick`, `!eject`, `!black`,
 //! `!start` or `!track reset` and has no rights for it. They can only ask what the game knows.
-//! [`Event::GamePollStarted`] and [`Event::GamePollEnded`] tell of them, and
+//! [`Event::GamePollStarted`] and [`Event::GamePollEnded`] tell of them, also of one from a player who
+//! still loads, so before his [`Event::PlayerJoined`], and
 //! [`Context::stop_game_poll`] stops one. With `polls_disable` in the section `[connection]` of the
 //! server's `server.ini` there are none at all, and polls of scripts still work.
 //!

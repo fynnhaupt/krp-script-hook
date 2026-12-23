@@ -60,11 +60,11 @@ pub fn hear(player: PlayerId, message: &[u8]) {
         return;
     }
     let order = match sent {
-        Sent::Removal { player, bans } => orders::removal(player, bans, players::find),
+        Sent::Removal { player, bans } => orders::removal(player, bans, players::find_returning),
         Sent::Order(order) => Some(order),
     };
     // Also one who still loads, such as right after a restart: the game does what he orders
-    if let (Some(player), Some(order)) = (players::find(player), order) {
+    if let (Some(player), Some(order)) = (players::find_returning(player), order) {
         scripts::event_later(Event::AdminOrder { player, order });
     }
 }
