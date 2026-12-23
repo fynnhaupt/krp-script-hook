@@ -277,7 +277,7 @@ pub fn add_image(
 }
 
 /// Replaces the pixels of a picture.
-pub fn update_image(script: ScriptId, number: u32, pixels: &[[u8; 4]]) -> Result<(), String> {
+pub fn update_image(script: ScriptId, number: u32, pixels: Vec<[u8; 4]>) -> Result<(), String> {
     with(|screen| {
         let image = screen.images.get_mut(&(script, number));
         let image = image.ok_or("the picture is gone")?;
@@ -289,7 +289,7 @@ pub fn update_image(script: ScriptId, number: u32, pixels: &[[u8; 4]]) -> Result
                 pixels.len()
             ));
         }
-        image.pixels.copy_from_slice(pixels);
+        image.pixels = pixels;
         image.version = image.version.wrapping_add(1);
         Ok(())
     })
@@ -346,9 +346,9 @@ mod tests {
     #[test]
     fn new_pixels_must_be_as_many() {
         let image = add_image(3, 2, 1, vec![[0; 4]; 2]).unwrap().image;
-        update_image(3, image, &[[1; 4], [2; 4]]).unwrap();
-        assert!(update_image(3, image, &[[3; 4]]).is_err());
-        assert!(update_image(4, image, &[[3; 4]; 2]).is_err());
+        update_image(3, image, vec![[1; 4], [2; 4]]).unwrap();
+        assert!(update_image(3, image, vec![[3; 4]]).is_err());
+        assert!(update_image(4, image, vec![[3; 4]; 2]).is_err());
         with_image(3, image, |image| {
             assert_eq!(image.pixels, [[1; 4], [2; 4]]);
             assert_eq!(image.version, 1);

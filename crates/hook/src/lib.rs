@@ -9,8 +9,11 @@ mod hidden;
 pub mod host;
 mod input;
 mod karts;
+mod lamps;
 mod looks;
 pub mod messages;
+mod models;
+mod mounts;
 mod objects;
 mod overlay;
 mod paint;
@@ -83,9 +86,15 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     match call.id() {
         FRAME => protect("the frame", frame),
+        weather::BAKE => {
+            protect("the light of the track", weather::bake);
+            return true;
+        }
         READ_MESSAGE => protect("a session message", session_message::receive),
         WORLD => {
             protect("the karts", karts::pose);
+            // First, as it looks at what the game itself hides
+            protect("objects on karts", objects::follow);
             protect("hidden parts", hidden::hide);
             IS_WORLD_DRAWN.set(true);
         }
@@ -136,6 +145,7 @@ fn frame() {
     events::watch();
     vehicle::frame();
     karts::frame();
+    objects::frame();
     host::frame(elapsed);
     camera::frame(elapsed);
     view::frame();

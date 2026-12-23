@@ -117,9 +117,7 @@ impl WorldObject {
     pub fn set_animation(&mut self, name: &str, position: f32) -> Result<()> {
         let Handle { script, api, .. } = self.0;
         // SAFETY: as above.
-        self.check(unsafe {
-            (api.set_animation)(script, self.0.number, Str::new(name), position)
-        })
+        self.check(unsafe { (api.set_animation)(script, self.0.number, Str::new(name), position) })
     }
 
     /// Shows another picture of a texture that has several, by its name in the model file. `0` is

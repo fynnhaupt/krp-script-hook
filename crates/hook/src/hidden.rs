@@ -35,14 +35,10 @@ pub fn hold(script: ScriptId, kart: i32, part: KartPart) -> Result<(), Refusal> 
     if place(part).is_none() {
         return Err(Refusal::Failed(format!("there is no {part:?}")));
     }
-    if !is_there(kart) {
+    if !state::is_there(kart) {
         return Err(Refusal::Failed(format!("there is no kart {kart}")));
     }
     HIDDEN.with_borrow_mut(|hidden| vehicle::hold(hidden, script, (kart, part), ()))
-}
-
-fn is_there(kart: i32) -> bool {
-    state::slot(kart).is_some_and(|slot| !state::has_left(slot))
 }
 
 pub fn release(script: ScriptId, kart: i32, part: KartPart) {
@@ -61,7 +57,7 @@ pub fn close() {
 /// Forgets the karts whose driver has left: another driver can get the number.
 pub fn frame() {
     HIDDEN.with_borrow_mut(|hidden| {
-        hidden.retain(|(_, (kart, _), ())| is_there(*kart));
+        hidden.retain(|(_, (kart, _), ())| state::is_there(*kart));
     });
 }
 

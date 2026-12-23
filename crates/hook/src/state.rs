@@ -225,6 +225,11 @@ pub fn has_left(slot: usize) -> bool {
     has_sessions() && !is_connected(slot)
 }
 
+/// Whether a kart is in the event and its driver hasn't left.
+pub fn is_there(kart: i32) -> bool {
+    slot(kart).is_some_and(|slot| !has_left(slot))
+}
+
 /// Whether the models and sounds of a slot aren't freed. Their handles stay there afterwards.
 pub fn has_models(slot: usize) -> bool {
     /// Above this, only the recording needs the slot

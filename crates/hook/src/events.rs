@@ -14,7 +14,8 @@ use krp_script_hook_sdk::{
 };
 
 use crate::{
-    camera, chat, hidden, host, karts, looks, objects, protect, race, state, time, watch, weather,
+    camera, chat, hidden, host, karts, lamps, looks, objects, protect, race, state, time, watch,
+    weather,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -212,6 +213,7 @@ pub extern "C" fn RaceDeinit() {
         camera::close();
         karts::close();
         objects::close();
+        lamps::close();
         time::close();
         race::close();
         weather::close();

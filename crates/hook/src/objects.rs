@@ -4,15 +4,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::ffi::c_int;
+use std::ffi::{CString, c_int};
 use std::mem::transmute;
 use std::path::Path;
 
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Color, HitKind, ObjectShape, Pose, RayHit, Vec3};
+use krp_script_hook_sdk::{Color, HitKind, Mount, ObjectShape, Pose, RayHit, Vec3};
 
 use crate::vehicle::{self, COLLISION_SPACE, FAR, Refusal};
-use crate::{ansi, game, karts, state};
+use crate::{ansi, game, karts, models, mounts, state};
 
 const LOAD: c_int = 81;
 const BALL: c_int = 86;
@@ -21,6 +21,8 @@ const BOX: c_int = 89;
 const PLACE: c_int = 90;
 const FREE: c_int = 92;
 const HIDE: c_int = 93;
+/// Doesn't show a model in one view.
+const HIDE_IN_VIEW: c_int = 94;
 const FADE: c_int = 96;
 /// How round a ball or a cylinder is.
 const SEGMENTS: c_int = 24;
@@ -54,7 +56,7 @@ const SOLID: u32 = 2;
 const LONGEST_RAY: f32 = 10_000.0;
 const MAXIMUM_OBJECTS: usize = 5_000;
 
-type Matrix = [[f32; 4]; 4];
+pub type Matrix = [[f32; 4]; 4];
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -64,8 +66,34 @@ enum Kind {
     Solid(usize),
 }
 
+/// A place on a kart that an object is fixed to.
+#[derive(Clone, Copy)]
+struct Attachment {
+    kart: i32,
+    mount: Mount,
+    /// Seen from the mount
+    pose: Pose,
+}
+
+pub struct Object {
+    script: ScriptId,
+    kind: Kind,
+    /// The file that a model is from
+    pub file: Option<CString>,
+    /// The engine's number for the animation that shows, or `0`
+    pub clip: c_int,
+    /// The engine's handle for its shadow, or `0`
+    pub shadow: c_int,
+    opacity: f32,
+    attachment: Option<Attachment>,
+    /// Its kart doesn't show, or is gone
+    is_lost: bool,
+    /// The view that doesn't show it, or `0`
+    hidden_view: c_int,
+}
+
 thread_local! {
-    static OBJECTS_MADE: RefCell<BTreeMap<u32, (ScriptId, Kind)>> = RefCell::default();
+    static OBJECTS_MADE: RefCell<BTreeMap<u32, Object>> = RefCell::default();
     static LAST_NUMBER: Cell<u32> = const { Cell::new(0) };
     /// The space of all solid boxes, while there are any.
     static SPACE: Cell<usize> = const { Cell::new(0) };
@@ -91,7 +119,7 @@ fn matrix(pose: &Pose) -> Matrix {
 
 /// # Safety
 /// The place must hold a `T`.
-unsafe fn read<T: Copy>(place: usize) -> T {
+pub unsafe fn read<T: Copy>(place: usize) -> T {
     // SAFETY: guaranteed by the caller.
     unsafe { (place as *const T).read_unaligned() }
 }
@@ -112,7 +140,19 @@ fn check_size(length: f32) -> Result<f64, Refusal> {
     Ok(f64::from(length))
 }
 
-fn make_model(shape: &ObjectShape, folder: &Path) -> Result<c_int, Refusal> {
+/// A file of the script's or one of the game's, which may be in an archive.
+pub fn find_file(path: &str, folder: &Path) -> Result<CString, Refusal> {
+    let own = folder.join(path);
+    if !own.is_file() {
+        return Ok(ansi::encode(path));
+    }
+    ansi::path(&own)
+        .ok_or_else(|| Refusal::Failed(format!("the game can't use the path {}", own.display())))
+}
+
+/// Makes a model, and gives the file it is from.
+fn make_model(shape: &ObjectShape, folder: &Path) -> Result<(c_int, Option<CString>), Refusal> {
+    let mut source = None;
     let mut handle: c_int = 0;
     let out = &raw mut handle;
     // SAFETY: the engine is there whenever scripts run. All calls get the arguments they take, and
@@ -154,20 +194,13 @@ fn make_model(shape: &ObjectShape, folder: &Path) -> Result<c_int, Refusal> {
             }
             ObjectShape::Model { path } => {
                 let path = path.read();
-                let own = folder.join(&path);
-                let file = if own.is_file() {
-                    ansi::path(&own).ok_or_else(|| {
-                        Refusal::Failed(format!("the game can't use the path {}", own.display()))
-                    })?
-                } else {
-                    // One of the game's, which may be in an archive
-                    ansi::encode(&path)
-                };
+                let file = find_file(&path, folder)?;
                 let no_paint: *const u8 = std::ptr::null();
                 let failed = call(LOAD, out, file.as_ptr(), no_paint, 0);
                 if failed != 0 || handle == 0 {
                     return Err(Refusal::Failed(format!("the game can't load {path}")));
                 }
+                source = Some(file);
                 (failed, 1.0)
             }
             ObjectShape::SolidBox { .. } => return Err("a solid box is no model".into()),
@@ -177,26 +210,44 @@ fn make_model(shape: &ObjectShape, folder: &Path) -> Result<c_int, Refusal> {
         return Err("the game can't make this".into());
     }
     if opacity < 1.0 {
-        fade_model(handle, opacity);
+        fade_parts(handle, opacity);
+        hide(handle, opacity <= 0.0);
     }
-    Ok(handle)
+    Ok((handle, source))
 }
 
-fn fade_model(handle: c_int, opacity: f32) {
-    // SAFETY: the model exists, and the calls take one more number.
-    unsafe {
-        game::engine()(HIDE, handle, c_int::from(opacity <= 0.0));
-    }
-    fade_parts(handle, opacity);
+fn hide(handle: c_int, is_hidden: bool) {
+    // SAFETY: the model exists, and the call takes one more number.
+    unsafe { game::engine()(HIDE, handle, c_int::from(is_hidden)) };
+}
+
+/// The address of one of the engine's models.
+pub fn find_model(handle: c_int) -> Option<usize> {
+    const MODELS: usize = 0x975990;
+    const FIND_MODEL: usize = 0x1C0910;
+    // SAFETY: the function looks the handle up in the engine's list and answers null if it isn't
+    // there.
+    let model = unsafe {
+        let find: unsafe extern "C" fn(usize, c_int) -> usize =
+            transmute(game::base() + FIND_MODEL);
+        find(game::read(MODELS), handle)
+    };
+    (model != 0).then_some(model)
+}
+
+/// In a model: how many levels of detail it has. The model of a track has none.
+const LEVELS: usize = 492;
+
+/// Whether a model has named parts, which the engine expects without looking.
+pub fn has_parts(handle: c_int) -> bool {
+    // SAFETY: the model exists.
+    find_model(handle).is_some_and(|model| unsafe { read::<c_int>(model + LEVELS) } > 0)
 }
 
 /// Fades a model. The engine draws faded parts with a texture among the solid ones, in the order
 /// of their distance, so they would hide what comes after them. This moves them behind all other
 /// solid parts.
 pub fn fade_parts(handle: c_int, opacity: f32) {
-    const MODELS: usize = 0x975990;
-    const FIND_MODEL: usize = 0x1C0910;
-    const LEVELS: usize = 492;
     const LEVEL: usize = 496;
     const NODES: usize = 16;
     const NODE: usize = 24;
@@ -212,14 +263,11 @@ pub fn fade_parts(handle: c_int, opacity: f32) {
     /// faded one doesn't pull the others to the end or gets pulled to the front by them.
     const FURTHER: f32 = 10_000.0;
 
-    // SAFETY: the engine finds a model only if it exists, and its lists have the lengths they say.
+    let Some(model) = find_model(handle) else {
+        return;
+    };
+    // SAFETY: the model exists, and its lists have the lengths they say.
     unsafe {
-        let find: unsafe extern "C" fn(usize, c_int) -> usize =
-            transmute(game::base() + FIND_MODEL);
-        let model = find(read(game::base() + MODELS), handle);
-        if model == 0 {
-            return;
-        }
         // The last number keeps the model's far side from showing through
         game::engine()(FADE, handle, f64::from(opacity.clamp(0.0, 1.0)), 1);
         for level in 0..read::<c_int>(model + LEVELS).max(0) as usize {
@@ -314,13 +362,33 @@ pub fn create(
             "there are {MAXIMUM_OBJECTS} objects already"
         )));
     }
-    let kind = match shape {
-        ObjectShape::SolidBox { size } => Kind::Solid(make_solid(*size)?),
-        _ => Kind::Model(make_model(shape, folder)?),
+    let opacity = match shape {
+        ObjectShape::Box { color, .. }
+        | ObjectShape::Ball { color, .. }
+        | ObjectShape::Cylinder { color, .. } => color.alpha,
+        _ => 1.0,
+    };
+    let (kind, file) = match shape {
+        ObjectShape::SolidBox { size } => (Kind::Solid(make_solid(*size)?), None),
+        _ => {
+            let (handle, file) = make_model(shape, folder)?;
+            (Kind::Model(handle), file)
+        }
     };
     place_kind(&kind, &pose);
     let number = next_number();
-    OBJECTS_MADE.with_borrow_mut(|objects| objects.insert(number, (script, kind)));
+    let object = Object {
+        script,
+        kind,
+        file,
+        clip: 0,
+        shadow: 0,
+        opacity,
+        attachment: None,
+        is_lost: false,
+        hidden_view: 0,
+    };
+    OBJECTS_MADE.with_borrow_mut(|objects| objects.insert(number, object));
     Ok(number)
 }
 
@@ -338,13 +406,123 @@ fn place_kind(kind: &Kind, pose: &Pose) {
 
 fn own_object(script: ScriptId, number: u32) -> Option<Kind> {
     OBJECTS_MADE.with_borrow(|objects| {
-        let (owner, kind) = objects.get(&number)?;
-        (*owner == script).then_some(*kind)
+        let object = objects.get(&number)?;
+        (object.script == script).then_some(object.kind)
     })
+}
+
+/// The engine's handle for the model of an object.
+pub fn model(script: ScriptId, number: u32) -> Result<c_int, Refusal> {
+    match own_object(script, number) {
+        Some(Kind::Model(handle)) => Ok(handle),
+        Some(Kind::Solid(_)) => Err("a solid box is no model".into()),
+        None => Err("the object is gone".into()),
+    }
+}
+
+/// Changes what the hook knows of an object. The engine must not be called meanwhile: a crash there
+/// would leave the objects borrowed.
+pub fn change<R>(number: u32, change: impl FnOnce(&mut Object) -> R) -> Option<R> {
+    OBJECTS_MADE.with_borrow_mut(|objects| objects.get_mut(&number).map(change))
+}
+
+/// Shows or hides an object, if that changes.
+fn set_lost(number: u32, handle: c_int, is_lost: bool) {
+    let is_hidden = change(number, |object| {
+        let was_lost = std::mem::replace(&mut object.is_lost, is_lost);
+        (was_lost != is_lost).then_some(is_lost || object.opacity <= 0.0)
+    });
+    if let Some(is_hidden) = is_hidden.flatten() {
+        hide(handle, is_hidden);
+    }
+}
+
+fn set_hidden_view(number: u32, handle: c_int, view: c_int) {
+    let before = change(number, |object| {
+        std::mem::replace(&mut object.hidden_view, view)
+    });
+    if before != Some(view) {
+        // SAFETY: the model exists, and the call takes one more number.
+        unsafe { game::engine()(HIDE_IN_VIEW, handle, view) };
+    }
+}
+
+pub fn attach(
+    script: ScriptId,
+    number: u32,
+    kart: i32,
+    mount: Mount,
+    pose: &Pose,
+) -> Result<(), Refusal> {
+    let handle = model(script, number)?;
+    let pose = vehicle::check_pose(pose)?;
+    if !Mount::ALL.contains(&mount) {
+        return Err(Refusal::Failed(format!("there is no {mount:?}")));
+    }
+    if !mounts::is_there(kart) {
+        return Err(Refusal::Failed(format!("there is no kart {kart}")));
+    }
+    change(number, |object| {
+        object.attachment = Some(Attachment { kart, mount, pose });
+    });
+    // Until the next picture has its place
+    set_lost(number, handle, true);
+    Ok(())
+}
+
+pub fn detach(script: ScriptId, number: u32) {
+    if let Ok(handle) = model(script, number) {
+        change(number, |object| object.attachment = None);
+        set_hidden_view(number, handle, 0);
+        set_lost(number, handle, false);
+    }
+}
+
+/// The attached objects, with their models.
+fn attached() -> Vec<(u32, c_int, Attachment)> {
+    OBJECTS_MADE.with_borrow(|objects| {
+        let attached = objects.iter().filter_map(|(number, object)| {
+            let Kind::Model(handle) = object.kind else {
+                return None;
+            };
+            Some((*number, handle, object.attachment?))
+        });
+        attached.collect()
+    })
+}
+
+/// Puts the attached objects where their karts are. After the game has posed the karts, and before
+/// the engine draws them.
+pub fn follow() {
+    for (number, handle, attachment) in attached() {
+        let place = mounts::find(attachment.kart, attachment.mount);
+        if let Some(place) = place {
+            let pose = mounts::on(&place.pose, &attachment.pose);
+            place_kind(&Kind::Model(handle), &pose);
+            set_hidden_view(number, handle, place.hidden_view);
+        }
+        set_lost(number, handle, place.is_none());
+    }
+}
+
+/// Lets go of the karts that are gone: another driver can get the number.
+pub fn frame() {
+    leave(|kart| !mounts::is_there(kart));
+}
+
+fn leave(is_gone: impl Fn(i32) -> bool) {
+    for (number, handle, attachment) in attached() {
+        if is_gone(attachment.kart) {
+            change(number, |object| object.attachment = None);
+            set_hidden_view(number, handle, 0);
+            set_lost(number, handle, true);
+        }
+    }
 }
 
 pub fn place(script: ScriptId, number: u32, pose: &Pose) {
     if let (Ok(pose), Some(kind)) = (vehicle::check_pose(pose), own_object(script, number)) {
+        detach(script, number);
         place_kind(&kind, &pose);
     }
 }
@@ -353,7 +531,12 @@ pub fn fade(script: ScriptId, number: u32, opacity: f32) {
     if let Some(Kind::Model(handle)) = own_object(script, number)
         && opacity.is_finite()
     {
-        fade_model(handle, opacity);
+        fade_parts(handle, opacity);
+        let is_lost = change(number, |object| {
+            object.opacity = opacity;
+            object.is_lost
+        });
+        hide(handle, opacity <= 0.0 || is_lost == Some(true));
     }
 }
 
@@ -372,19 +555,24 @@ pub fn free(script: ScriptId, number: u32) {
     let object = OBJECTS_MADE.with_borrow_mut(|objects| {
         objects
             .get(&number)
-            .is_some_and(|(owner, _)| *owner == script)
+            .is_some_and(|object| object.script == script)
             .then(|| objects.remove(&number))
             .flatten()
     });
-    if let Some((_, kind)) = object {
-        free_kind(&kind);
+    if let Some(object) = object {
+        if object.shadow != 0 {
+            // Before the model, whose handle it would keep
+            // SAFETY: the shadow exists.
+            unsafe { game::engine()(models::FREE_SHADOW, object.shadow) };
+        }
+        free_kind(&object.kind);
     }
 }
 
 /// Frees what a stopped script had.
 pub fn remove(script: ScriptId) {
     let numbers: Vec<u32> = OBJECTS_MADE.with_borrow(|objects| {
-        let own = objects.iter().filter(|(_, (owner, _))| *owner == script);
+        let own = objects.iter().filter(|(_, object)| object.script == script);
         own.map(|(number, _)| *number).collect()
     });
     for number in numbers {
@@ -392,11 +580,13 @@ pub fn remove(script: ScriptId) {
     }
 }
 
-/// Takes the solid boxes away before the track closes, which ends the space they are in.
+/// Takes the solid boxes away before the track closes, which ends the space they are in, and the
+/// other objects off their karts.
 pub fn close() {
+    leave(|_| true);
     OBJECTS_MADE.with_borrow_mut(|objects| {
-        for (_, kind) in objects.values_mut() {
-            if let Kind::Solid(geom) = kind {
+        for object in objects.values_mut() {
+            if let Kind::Solid(geom) = &mut object.kind {
                 destroy(std::mem::take(geom));
             }
         }

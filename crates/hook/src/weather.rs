@@ -7,8 +7,8 @@ use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Color, Conditions, Light, Vec3, Weather};
 
 use crate::game::{self, EngineCall};
-use crate::state;
 use crate::vehicle::{self, Refusal};
+use crate::{lamps, state};
 
 /// The physics worlds of the player's kart and of the server.
 const OWN_WORLD: c_int = 1;
@@ -25,7 +25,7 @@ const TRACK_LAYOUT: usize = 0x67B920;
 const AMBIENT: c_int = 71;
 const FOG: c_int = 72;
 /// Works out the light on things that don't move.
-pub const BAKE: c_int = 73;
+pub const BAKE: u32 = 73;
 const SUN_DIRECTION: c_int = 180;
 const SUN_COLOR: c_int = 181;
 const SUN: usize = 0x8F15A8;
@@ -405,7 +405,7 @@ fn send(light: &Light) {
 pub fn bake() {
     lamps::darken(|| {
         // SAFETY: the call takes nothing.
-        unsafe { game::engine()(BAKE) };
+        unsafe { game::engine()(BAKE as c_int) };
     });
 }
 
