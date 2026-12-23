@@ -14,7 +14,7 @@ use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
 
 use crate::players::Gone;
-use crate::{chat, messages, players, sessions};
+use crate::{chat, messages, players, sessions, setups, weather};
 
 /// Game events; the first argument is mostly the client
 const EVENT_START: c_int = 5;
@@ -24,6 +24,8 @@ const PLAYER_GONE: c_int = 10;
 /// A spectator has become a driver
 const PLAYER_DRIVES: c_int = 13;
 const EVENT_END: c_int = 14;
+/// The setup of a kart has come; the first argument is the kart's number in the network
+const SETUP: c_int = 18;
 const CHAT: c_int = 16;
 /// Of the end of an event: another one starts
 const ANOTHER: c_int = 1;
@@ -94,6 +96,7 @@ fn tell_left(gone: Gone, reason: LeaveReason) {
         scripts::event_later(event);
     }
     messages::leave(&player);
+    setups::forget(player.id);
     scripts::event_later(Event::PlayerLeft { player, reason });
 }
 
@@ -105,6 +108,7 @@ pub fn after(id: c_int, a: c_int, result: c_int) {
     match id {
         EVENT_START if result == 0 => {
             start();
+            weather::start_event();
             scripts::event_later(Event::EventStarted);
         }
         // Otherwise the game refuses the player
@@ -116,6 +120,11 @@ pub fn after(id: c_int, a: c_int, result: c_int) {
         PLAYER_DRIVES => {
             if let Some(player) = players::become_driver(PlayerId(a)) {
                 scripts::event_later(Event::BecameDriver(player));
+            }
+        }
+        SETUP => {
+            if let Some(event) = setups::update(a) {
+                scripts::event_later(event);
             }
         }
         STEP => {

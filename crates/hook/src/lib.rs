@@ -2,6 +2,7 @@
 
 mod camera;
 mod chat;
+mod contacts;
 pub mod events;
 mod fonts;
 mod forces;
@@ -17,6 +18,7 @@ mod mounts;
 mod objects;
 mod overlay;
 mod paint;
+mod parts;
 mod permission;
 mod race;
 mod replay;

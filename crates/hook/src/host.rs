@@ -4,23 +4,25 @@ use std::ffi::c_char;
 use std::path::{Path, PathBuf};
 
 use krp_script_hook_host::scripts::{
-    self, Host, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, copy,
-    give, give_list, with,
+    self, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, attempt, copy,
+    give, give_list, taken, with,
 };
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
-    GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartLook, KartPart,
-    KartState, KartValue, Key, LampLight, Lap, Light, Mount, Mouse, ObjectShape, Playback, Player,
-    Pose, RayHit, Replay, Segment, Session, SessionPlan, SetupChange, SetupChoices, SetupItem,
-    Shape, SoundGroup, Standing, Telemetry, Text, TimeSpan, TrackInfo, TrackPosition, Vec3,
-    ViewValue, Weather, WorldShape, WorldValue, server,
+    Aid, BodyworkPart, Button, Camera, ChatLine, Color, Contact, Control, Driver, Event, Focus,
+    Font, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartInfo,
+    KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light, Mount, Mouse,
+    ObjectShape, Playback, Player, Pose, RayHit, Replay, Segment, Session, SessionPlan,
+    SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry, Text, TimeSpan,
+    TorquePoint, TrackInfo, TrackPosition, Vec3, ViewValue, Weather, WorldShape, WorldValue,
+    server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, forces, hidden, input, karts, lamps, log, looks, messages, models, objects, race,
-    replay, scene, screen, screenshot, setup, sounds, state, time, view, watch, weather,
+    camera, chat, contacts, forces, hidden, input, karts, lamps, log, looks, messages, models,
+    objects, parts, race, replay, scene, screen, screenshot, setup, sounds, state, time, view,
+    watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -155,6 +157,10 @@ static API: Api = Api {
     release_torque: api_release_torque,
     set_control: api_set_control,
     set_aid: api_set_aid,
+    contacts: api_contacts,
+    bodywork_parts: api_bodywork_parts,
+    kart_info: api_kart_info,
+    torque_curve: api_torque_curve,
     find_part: api_find_part,
     show_part: api_show_part,
     pose_part: api_pose_part,
@@ -236,12 +242,6 @@ unsafe extern "C" fn api_is_paused(_id: ScriptId) -> bool {
 
 unsafe extern "C" fn api_is_alone(_id: ScriptId) -> bool {
     ask(false, state::is_alone)
-}
-
-/// The error for what another script has.
-fn taken(host: &Host, owner: ScriptId) -> (Status, String) {
-    let owner = host.script(owner).map(|script| script.name.clone());
-    (abi::TAKEN, owner.unwrap_or_default())
 }
 
 unsafe extern "C" fn api_register_hotkey(id: ScriptId, hotkey: Hotkey) -> Status {
@@ -364,18 +364,6 @@ unsafe extern "C" fn api_create_image(
 
 unsafe extern "C" fn api_free_image(id: ScriptId, image: u32) {
     ask((), || screen::free_image(id, image));
-}
-
-/// Changes something about a kart or the world.
-fn attempt(id: ScriptId, change: impl FnOnce() -> Result<(), Refusal>) -> Status {
-    // Not inside `answer`: a fault in the game or in the script's data would leave the state borrowed
-    let result = ask(Err("the hook failed".into()), change);
-    answer(id, |host| {
-        result.map_err(|refusal| match refusal {
-            Refusal::Taken(owner) => taken(host, owner),
-            Refusal::Failed(reason) => (abi::FAILED, reason),
-        })
-    })
 }
 
 unsafe extern "C" fn api_hold_control(id: ScriptId, control: Control, value: f32) -> Status {
@@ -864,7 +852,7 @@ unsafe fn create(
         let number = make()?;
         // SAFETY: guaranteed by the caller.
         unsafe { out.write(number) };
-        Ok(())
+        Ok::<_, Refusal>(())
     })
 }
 
@@ -1102,6 +1090,7 @@ questions! {
     api_kart_look(kart: i32) -> KartLook = state::kart_look;
     api_recording() -> TimeSpan = replay::recording;
     api_replay() -> Replay = replay::replay;
+    api_kart_info(number: i32) -> KartInfo = setup::kart_info;
 }
 
 lists! {
@@ -1113,4 +1102,7 @@ lists! {
     api_players() -> Player = state::players;
     api_centre_line() -> Segment = state::centre_line;
     api_cast_ray(from: Vec3, direction: Vec3, length: f32) -> RayHit = objects::cast_ray;
+    api_contacts(number: i32) -> Contact = contacts::contacts;
+    api_bodywork_parts(number: i32) -> BodyworkPart = parts::parts;
+    api_torque_curve(number: i32) -> TorquePoint = setup::torque_curve;
 }

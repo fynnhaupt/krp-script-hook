@@ -7,11 +7,13 @@
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_int};
 
-use krp_script_hook_host::bytes::{self, text};
+use krp_script_hook_host::bytes::text;
+use krp_script_hook_host::kart::{BLOCK_SIZE, Block, TYRES_SIZE, Tyres};
 use krp_script_hook_host::results::{self, Current};
+use krp_script_hook_host::track::World;
 use krp_script_hook_sdk::{
-    Driver, EventKind, Ground, Kart, KartLook, KartState, Lap, Player, Pose, Segment, Session,
-    SessionKind, SessionState, Standing, Surface, Text, TrackInfo, TrackPosition, Vec3, Wheel,
+    BodyworkPart, Driver, EventKind, Ground, Kart, KartLook, KartState, Lap, Player, Pose, Segment,
+    Session, SessionKind, SessionState, Standing, Text, TrackInfo, TrackPosition, Vec3,
 };
 
 use crate::{game, karts};
@@ -34,7 +36,8 @@ const SLOT_COUNT: usize = 50;
 const LOCAL_SLOT: usize = 0x67AD10;
 /// In a slot: the copy of the vehicle's state that the game keeps for each kart.
 const LIVE_BLOCK: usize = 0x85A4;
-const LIVE_BLOCK_SIZE: usize = 5716;
+/// In a slot: the handle of the kart's description.
+const DESCRIPTION: usize = 0x9EBC;
 /// The recorder's table of drivers, the only place with the names of a replay's karts.
 const RECORDED: usize = 0x606568;
 const RECORDED_SIZE: usize = 452;
@@ -47,17 +50,11 @@ const ME: usize = 0x67ACE0;
 
 const TRACK_ID: usize = 0x67B900;
 const TRACK_LAYOUT: usize = 0x67B920;
-/// The physics world of the player's kart.
-const WORLD: c_int = 1;
-const WORLD_ADDRESS: usize = 0x95A0A0;
-
 const READ_VEHICLE: c_int = 512;
+const READ_TYRES: c_int = 491;
+const CURRENT_SET: c_int = 0;
 /// The game uses 0 to 2, and reading resets the averages that belong to them.
 const OWN_INDEX: c_int = 3;
-const TRACK_POINT: c_int = 312;
-const TRACK_PLACE: c_int = 313;
-const TRACK_LENGTH: c_int = 315;
-const TRACK_SEGMENTS: c_int = 346;
 
 thread_local! {
     /// The kind of the open event, as the game told its plugins.
@@ -354,73 +351,6 @@ pub fn karts() -> Vec<Kart> {
         .collect()
 }
 
-/// The state of a vehicle as the game lays it out.
-struct Block([u8; LIVE_BLOCK_SIZE]);
-
-impl Block {
-    fn int(&self, offset: usize) -> i32 {
-        bytes::int(&self.0, offset)
-    }
-
-    fn float(&self, offset: usize) -> f32 {
-        bytes::float(&self.0, offset)
-    }
-
-    fn vector(&self, offset: usize) -> Vec3 {
-        bytes::vector(&self.0, offset)
-    }
-
-    fn pose(&self, offset: usize) -> Pose {
-        bytes::pose(&self.0, offset)
-    }
-
-    fn wheel(&self, index: usize) -> Wheel {
-        let wheel = 0xF4 + 188 * index;
-        Wheel {
-            on_ground: self.int(wheel) != 0,
-            surface: Surface(self.int(wheel + 0x4)),
-            wetness: self.float(wheel + 0x8),
-            load: self.float(wheel + 0xC),
-            contact: self.vector(wheel + 0x10),
-            normal: self.vector(wheel + 0x1C),
-            pose: self.pose(wheel + 0x28),
-            slip_ratio: self.float(wheel + 0x74),
-            slip_angle: self.float(wheel + 0x78),
-            angular_speed: self.float(wheel + 0x8C),
-            radius: self.float(wheel + 0x94),
-            wear: [0xAC, 0xB0, 0xB4].map(|zone| self.float(wheel + zone)),
-        }
-    }
-
-    /// Nothing if the kart isn't on the track.
-    fn decode(&self) -> Option<KartState> {
-        (self.int(0x14) != 0).then(|| KartState {
-            pose: self.pose(0x18),
-            velocity: self.vector(0x64),
-            speed: self.float(0x70),
-            angular_velocity: self.vector(0x74),
-            acceleration: self.vector(0x80),
-            steering: self.float(0x58),
-            throttle: self.float(0x8C),
-            brake: self.float(0x90),
-            front_brake: self.float(0x94),
-            clutch: self.float(0x98),
-            rpm: self.float(0xA4) * 60.0,
-            gear: self.int(0xB8),
-            is_stalled: self.int(0xA8) != 0,
-            is_tucked: self.int(0x1364) != 0,
-            fuel: self.float(0xC0),
-            cylinder_temperature: self.float(0xC4),
-            engine_temperature: self.float(0xC8),
-            water_temperature: self.float(0xCC),
-            engine_damage: self.float(0x148C),
-            distance: self.float(0x139C),
-            time: self.int(0x13A4),
-            wheels: [0, 1, 2, 3].map(|index| self.wheel(index)),
-        })
-    }
-}
-
 /// The race number of the player's kart and the engine's handle for its vehicle.
 pub fn player_vehicle() -> Option<(i32, i32)> {
     let slot = player_slot()?;
@@ -518,29 +448,77 @@ pub fn player_state() -> Option<KartState> {
     vehicle_state(player_vehicle()?.1)
 }
 
-fn vehicle_state(vehicle: i32) -> Option<KartState> {
-    let mut block = Block([0; LIVE_BLOCK_SIZE]);
+/// The block of a vehicle that is simulated here.
+fn vehicle_block(vehicle: i32) -> Block {
+    let mut block = Block([0; BLOCK_SIZE]);
     // SAFETY: the handle belongs to a vehicle as long as its kart is there, and the engine writes
     // a block of this size.
     unsafe { game::engine()(READ_VEHICLE, vehicle, block.0.as_mut_ptr(), OWN_INDEX) };
-    block.decode()
+    block
 }
 
-pub fn kart_state(race_number: i32) -> Option<KartState> {
+fn vehicle_state(vehicle: i32) -> Option<KartState> {
+    let mut state = vehicle_block(vehicle).decode()?;
+    let mut tyres = Tyres([0; TYRES_SIZE]);
+    // SAFETY: as above, for the set of tyres that is on the kart.
+    unsafe { game::engine()(READ_TYRES, vehicle, tyres.0.as_mut_ptr(), CURRENT_SET) };
+    tyres.add_to(&mut state.wheels);
+    Some(state)
+}
+
+/// Where the state of a kart is best read.
+enum Source {
+    /// From the vehicle that is simulated here
+    Vehicle(i32),
+    Slot(usize),
+}
+
+fn source(race_number: i32) -> Option<Source> {
     if race_number < 0 {
-        return vehicle_state(karts::handle(race_number)?);
+        return karts::handle(race_number).map(Source::Vehicle);
     }
-    let slot = slots().find(|slot| number(*slot) == race_number)?;
+    let slot = slot(race_number)?;
     // A replay shows the player's kart as it was, which only the slot has
     if has_sessions()
         && player_slot() == Some(slot)
         && !is_replay(&screen())
-        && let Some(state) = player_state()
+        && let Some((_, vehicle)) = player_vehicle()
     {
-        return Some(state);
+        return Some(Source::Vehicle(vehicle));
     }
+    Some(Source::Slot(slot))
+}
+
+fn slot_block(slot: usize) -> Block {
     // SAFETY: the slots are static data.
-    Block(unsafe { game::read(slot + LIVE_BLOCK) }).decode()
+    Block(unsafe { game::read(slot + LIVE_BLOCK) })
+}
+
+pub fn kart_state(race_number: i32) -> Option<KartState> {
+    match source(race_number)? {
+        // The slot may have the last state of a kart that has just left the track
+        Source::Vehicle(vehicle) => {
+            vehicle_state(vehicle).or_else(|| slot_block(slot(race_number)?).decode())
+        }
+        Source::Slot(slot) => slot_block(slot).decode(),
+    }
+}
+
+/// The parts of a kart that can be damaged; nothing if it isn't on the track.
+pub fn bodywork_parts(race_number: i32) -> Option<Vec<BodyworkPart>> {
+    match source(race_number)? {
+        Source::Vehicle(vehicle) => vehicle_block(vehicle),
+        Source::Slot(slot) => slot_block(slot),
+    }
+    .parts()
+}
+
+/// The engine's handle for the description of a kart in a slot, which the game has as long as the
+/// kart's models.
+pub fn description(race_number: i32) -> Option<i32> {
+    let slot = slot(race_number).filter(|slot| has_models(*slot))?;
+    // SAFETY: the slots are static data.
+    Some(unsafe { game::read(slot + DESCRIPTION) })
 }
 
 /// The current session, if the event has filled a record of it.
@@ -646,19 +624,8 @@ pub fn players() -> Vec<Player> {
     players
 }
 
-/// The length of the centre line, if a track is loaded.
-fn track_length() -> Option<f32> {
-    if !is_open() {
-        return None;
-    }
-    let mut length = 0.0_f32;
-    // SAFETY: the engine checks whether the world has a track.
-    let failed = unsafe { game::engine()(TRACK_LENGTH, WORLD, &raw mut length) };
-    (failed == 0 && length > 0.0).then_some(length)
-}
-
 pub fn track() -> Option<TrackInfo> {
-    let length = track_length()?;
+    let length = world()?.length()?;
     let [finish, first, second, speed_trap] = if open() == EventKind::REPLAY {
         REPLAY_LINES.get()
     } else {
@@ -679,171 +646,31 @@ pub fn track() -> Option<TrackInfo> {
     })
 }
 
+/// The world with the track of the open event.
+fn world() -> Option<World> {
+    // SAFETY: an event is open, so the game is hooked. This runs on the main thread.
+    is_open().then(|| unsafe { World::client() })
+}
+
 pub fn centre_line() -> Vec<Segment> {
-    if track_length().is_none() {
-        return vec![];
-    }
-    let mut count = 0_i32;
-    let mut segments = std::ptr::null::<[f32; 7]>();
-    let mut unused = [0_i32; 5];
-    let [left, right, columns, rows, block] = &mut unused;
-    // SAFETY: the engine writes through each pointer, and the track is loaded.
-    let failed = unsafe {
-        game::engine()(
-            TRACK_SEGMENTS,
-            WORLD,
-            0,
-            &raw mut count,
-            &raw mut segments,
-            &raw mut *left,
-            &raw mut *right,
-            &raw mut *columns,
-            &raw mut *rows,
-            &raw mut *block,
-        )
-    };
-    if failed != 0 || segments.is_null() || count <= 0 {
-        return vec![];
-    }
-    // SAFETY: the engine gave this many, and they stay as long as the track.
-    let segments = unsafe { std::slice::from_raw_parts(segments, count as usize) };
-    // Each has the height of its end
-    let mut height = segments.last().map_or(0.0, |segment| segment[6]);
-    segments
-        .iter()
-        .map(|[_, length, radius, heading, x, z, end]| Segment {
-            length: *length,
-            radius: *radius,
-            heading: *heading,
-            start: Vec3::new(*x, std::mem::replace(&mut height, *end), *z),
-        })
-        .collect()
-}
-
-/// A point as the engine describes it.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Point {
-    position: Vec3,
-    normal: Vec3,
-    surface: i32,
-    area: i32,
-    on_height_map: i32,
-    rubber: f32,
-    marbles: f32,
-    wetness: f32,
-    direction: Vec3,
-    line: i32,
-    along: f32,
-    beside: f32,
-}
-
-/// The engine makes an index from a number without checking that it is one.
-fn is_finite(point: Vec3) -> bool {
-    [point.x, point.y, point.z]
-        .iter()
-        .all(|part| part.is_finite())
+    world().map(World::centre_line).unwrap_or_default()
 }
 
 pub fn ground(below: Vec3) -> Option<Ground> {
-    const GROUND: usize = 0x1E54F0;
-    type FindGround = unsafe extern "C" fn(usize, f32, f32, f32, i32, *mut Point) -> i32;
-    /// Rubber, marbles and wetness too
-    const EVERYTHING: i32 = 0;
-
-    track_length().filter(|_| is_finite(below))?;
-    let mut point = Point::default();
-    // SAFETY: the track is loaded, and the function has this signature. The engine call for it
-    // leaves out what is on the ground.
-    let failed = unsafe {
-        let find: FindGround = std::mem::transmute(game::base() + GROUND);
-        let world = game::base() + WORLD_ADDRESS;
-        find(world, below.x, below.z, below.y, EVERYTHING, &mut point)
-    };
-    (failed == 0).then_some(Ground {
-        position: point.position,
-        normal: point.normal,
-        surface: Surface(point.surface),
-        rubber: point.rubber,
-        marbles: point.marbles,
-        wetness: point.wetness,
-    })
+    world()?.ground(below)
 }
 
 pub fn track_position(point: Vec3) -> Option<TrackPosition> {
-    track_length().filter(|_| is_finite(point))?;
-    let [x, y, z] = [point.x, point.y, point.z].map(f64::from);
-    let mut position = TrackPosition::default();
-    // SAFETY: the track is loaded, and the engine writes one number through each pointer.
-    let failed = unsafe {
-        game::engine()(
-            TRACK_PLACE,
-            WORLD,
-            x,
-            z,
-            y,
-            &raw mut position.along,
-            &raw mut position.beside,
-        )
-    };
-    (failed == 0).then_some(position)
+    world()?.position(point)
 }
 
 pub fn track_pose(position: TrackPosition) -> Option<Pose> {
-    track_length().filter(|_| position.along.is_finite() && position.beside.is_finite())?;
-    let mut point = Point::default();
-    // SAFETY: the track is loaded, and the engine writes the first 60 bytes of a point.
-    let failed = unsafe {
-        game::engine()(
-            TRACK_POINT,
-            WORLD,
-            0,
-            f64::from(position.along),
-            f64::from(position.beside),
-            &raw mut point,
-        )
-    };
-    (failed == 0).then(|| {
-        let Vec3 { x, z, .. } = point.direction;
-        Pose::upright(point.position, x.atan2(z).to_degrees())
-    })
+    world()?.pose(position)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_block_is_empty_off_the_track() {
-        assert!(Block([0; LIVE_BLOCK_SIZE]).decode().is_none());
-    }
-
-    #[test]
-    fn decodes_a_block() {
-        let mut block = Block([0; LIVE_BLOCK_SIZE]);
-        let mut put = |offset: usize, bytes: [u8; 4]| {
-            block.0[offset..offset + 4].copy_from_slice(&bytes);
-        };
-        put(0x14, 1_i32.to_le_bytes());
-        // The rows of a kart that faces +x, at (1, 2, 3)
-        let rows = [
-            [0.0, 0.0, 1.0, 1.0],
-            [0.0, 1.0, 0.0, 2.0],
-            [-1.0, 0.0, 0.0, 3.0_f32],
-        ];
-        for (index, value) in rows.iter().flatten().enumerate() {
-            put(0x18 + 4 * index, value.to_le_bytes());
-        }
-        put(0xA4, 100_f32.to_le_bytes());
-        put(0xB8, 3_i32.to_le_bytes());
-        // The surface under the last wheel
-        put(0xF4 + 3 * 188 + 4, 6_i32.to_le_bytes());
-        let state = block.decode().unwrap();
-        assert_eq!(state.pose.position, Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(state.pose.heading(), 90.0);
-        assert_eq!((state.rpm, state.gear), (6000.0, 3));
-        assert_eq!(state.wheels.map(|wheel| wheel.surface.0), [0, 0, 0, 6]);
-    }
 
     #[test]
     fn without_the_game_there_is_nothing() {

@@ -10,8 +10,10 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_int;
 
+pub use krp_script_hook_host::scripts::Refusal;
+use krp_script_hook_host::weather;
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, Vec3, WorldValue};
+use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, TorquePoint, Vec3, WorldValue};
 
 use crate::game::{self, EngineCall};
 use crate::{forces, karts, state};
@@ -57,6 +59,7 @@ const TORQUE_POINTS: usize = 0x23C40;
 const TORQUE_CURVE: usize = 0x23C48;
 const HAS_CLUTCH: usize = 0x23C8C;
 const CLUTCH_TORQUE: usize = 0x23C90;
+const MOST_TORQUE_POINTS: i32 = 1000;
 const ENGINE_TEMPERATURE: usize = 0x23CF8;
 const WATER_TEMPERATURE: usize = 0x23D20;
 const CYLINDER_TEMPERATURE: usize = 0x23D40;
@@ -121,19 +124,6 @@ pub const TOP_SPEED: f32 = 300.0;
 pub const TOP_SPIN: f32 = 50.0;
 pub const FAR: f32 = 100_000.0;
 
-/// Why a script doesn't get what it wants.
-#[derive(Debug, PartialEq)]
-pub enum Refusal {
-    Taken(ScriptId),
-    Failed(String),
-}
-
-impl From<&str> for Refusal {
-    fn from(text: &str) -> Self {
-        Self::Failed(text.to_owned())
-    }
-}
-
 type Result<T = ()> = std::result::Result<T, Refusal>;
 
 /// A vehicle of the engine, which stays where it is until the event closes or the player changes
@@ -156,6 +146,40 @@ impl Vehicle {
         (object != 0).then_some(Self { handle, object })
     }
 
+    /// The description that the game keeps of a kart, which has the same layout, but no bodies.
+    pub fn from_description(handle: i32) -> Option<Self> {
+        const FIND: usize = 0x1C0910;
+        const LIST: usize = 0x96C4C0;
+        // SAFETY: as above; the list is made with the first kart.
+        let object = unsafe {
+            let find: unsafe extern "C" fn(usize, c_int) -> usize =
+                std::mem::transmute(game::base() + FIND);
+            find(game::read(LIST), handle)
+        };
+        (object != 0).then_some(Self { handle, object })
+    }
+
+    /// How many points there are in the curve at this place.
+    fn torque_points(self, curve: usize) -> usize {
+        let count = self.read::<i32>(TORQUE_POINTS).clamp(0, MOST_TORQUE_POINTS) as usize;
+        if curve == 0 { 0 } else { count }
+    }
+
+    /// The torque curve as the hook finds it: with a changed power if a script holds it.
+    pub fn torque_curve(self) -> Vec<TorquePoint> {
+        let curve: usize = self.read(TORQUE_CURVE);
+        (0..self.torque_points(curve))
+            .map(|point| {
+                // SAFETY: the list has this many points of an engine speed and a torque.
+                let [speed, torque]: [f32; 2] = unsafe { read(curve + 8 * point) };
+                TorquePoint {
+                    rpm: speed * 60.0,
+                    torque,
+                }
+            })
+            .collect()
+    }
+
     pub fn read<T: Copy>(self, offset: usize) -> T {
         // SAFETY: the object exists, and the offsets of this module lie in it.
         unsafe { read(self.object + offset) }
@@ -164,6 +188,11 @@ impl Vehicle {
     pub fn write<T: Copy>(self, offset: usize, value: T) {
         // SAFETY: as above.
         unsafe { write(self.object + offset, value) };
+    }
+
+    /// Where it is in memory.
+    pub fn address(self) -> usize {
+        self.object
     }
 
     fn is_simulated(self) -> bool {
@@ -225,15 +254,7 @@ pub fn on_track(kart: i32) -> Result<Vehicle> {
 }
 
 pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
-    if range.contains(&value) {
-        Ok(())
-    } else {
-        Err(Refusal::Failed(format!(
-            "{value} is not from {} to {}",
-            range.start(),
-            range.end()
-        )))
-    }
+    Ok(weather::check_range(value, range)?)
 }
 
 /// For what only has steps, such as on and off.
@@ -1045,10 +1066,8 @@ fn changes(what: What, target: Target, amount: f32) -> Vec<(usize, Change)> {
             (at(LIMITER_COUNT), Change::AtLeast(1)),
         ],
         KartValue::POWER => {
-            let points = vehicle.read::<i32>(TORQUE_POINTS).clamp(0, 1000) as usize;
-            let points = if target.curve == 0 { 0 } else { points };
             // Each point is an engine speed and a torque
-            (0..points)
+            (0..vehicle.torque_points(target.curve))
                 .map(|point| (target.curve + 8 * point + 4, Change::Times(amount)))
                 .collect()
         }

@@ -1,5 +1,6 @@
 use std::fmt;
 
+use super::programme::{Rules, StartKind};
 use crate::data::codes;
 use crate::{
     Conditions, Disqualification, DriverState, Lap, Offence, Pose, SessionKind, SessionState, Text,
@@ -72,6 +73,10 @@ pub struct Driver {
     pub kart: Text<128>,
     /// Has not left.
     pub is_connected: bool,
+    /// The short form of the kart's name.
+    pub kart_short: Text<96>,
+    /// The kart's categories, as the kart's file has them: several are separated by `/`.
+    pub categories: Text<96>,
 }
 
 /// A kart on the track.
@@ -98,6 +103,24 @@ pub struct Track {
     pub layout: Text<96>,
     /// The name.
     pub name: Text<128>,
+}
+
+/// A line across the track that a kart must cross on every lap; see
+/// [`Context::checkpoints`](super::Context::checkpoints).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Checkpoint {
+    /// Its left end, seen in driving direction, on the ground. If there is no ground, it has the
+    /// height of the centre line.
+    pub left: Vec3,
+    /// Its right end.
+    pub right: Vec3,
+    /// Where it is along the centre line, in metres, as in
+    /// [`TrackPosition::along`](crate::TrackPosition::along).
+    pub along: f32,
+    /// What it costs in a race to miss it, in milliseconds. The game adds up what was missed in a
+    /// lap and rounds that up to whole seconds.
+    pub penalty: i32,
 }
 
 /// The weather that an event has from its start. Unlike [`Weather`] it has only what the settings
@@ -139,6 +162,24 @@ pub struct EventPlan {
     pub track: Option<Track>,
     /// The weather.
     pub weather: Option<EventWeather>,
+    /// The name.
+    pub name: Option<Text<300>>,
+    /// Length of the practice in minutes.
+    pub practice: Option<i32>,
+    /// Length of the qualifying in minutes.
+    pub qualifying: Option<i32>,
+    /// Length of the warmup in minutes.
+    pub warmup: Option<i32>,
+    /// Length of the prefinal in laps.
+    pub prefinal: Option<i32>,
+    /// Length of the final in laps.
+    pub race: Option<i32>,
+    /// Whether a lap to warm up comes before each race.
+    pub warmup_lap: Option<bool>,
+    /// How the races start.
+    pub start: Option<StartKind>,
+    /// What players may not do.
+    pub rules: Option<Rules>,
 }
 
 impl EventPlan {
@@ -165,6 +206,89 @@ impl EventPlan {
     pub fn with_weather(self, weather: EventWeather) -> Self {
         Self {
             weather: Some(weather),
+            ..self
+        }
+    }
+
+    /// Changes the event's name. It has no line breaks and at most 99 bytes in the code page of the
+    /// server's Windows, as a text of [`Context::send_chat`](super::Context::send_chat).
+    pub fn with_name(self, name: &str) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+
+    /// Changes the length of the practice: 1 to 1,440 minutes, or `0` to leave it out.
+    pub fn with_practice(self, minutes: i32) -> Self {
+        Self {
+            practice: Some(minutes),
+            ..self
+        }
+    }
+
+    /// Changes the length of the qualifying: 1 to 1,440 minutes, or `0` to leave it out.
+    pub fn with_qualifying(self, minutes: i32) -> Self {
+        Self {
+            qualifying: Some(minutes),
+            ..self
+        }
+    }
+
+    /// Changes the length of the warmup: 1 to 1,440 minutes, or `0` to leave it out.
+    pub fn with_warmup(self, minutes: i32) -> Self {
+        Self {
+            warmup: Some(minutes),
+            ..self
+        }
+    }
+
+    /// Changes the length of the prefinal: 1 to 1,000 laps, or `0` to leave it out.
+    ///
+    /// Without `race_use_laps` in the server's settings, the race is given as a share of the usual
+    /// distance, and the game works the prefinal out from that. It then can't be changed alone, only
+    /// together with [the race](Self::with_race).
+    pub fn with_prefinal(self, laps: i32) -> Self {
+        Self {
+            prefinal: Some(laps),
+            ..self
+        }
+    }
+
+    /// Changes the length of the final: 1 to 1,000 laps, or `0` to leave it out. From then on the
+    /// settings give it in laps, on every track.
+    ///
+    /// A prefinal that neither a plan nor `prefinal_length` in the server's settings has set gets
+    /// two thirds of the laps, rounded up.
+    pub fn with_race(self, laps: i32) -> Self {
+        Self {
+            race: Some(laps),
+            ..self
+        }
+    }
+
+    /// Changes whether a lap to warm up comes before each race.
+    pub fn with_warmup_lap(self, warmup_lap: bool) -> Self {
+        Self {
+            warmup_lap: Some(warmup_lap),
+            ..self
+        }
+    }
+
+    /// Changes how the races start.
+    pub fn with_start(self, start: StartKind) -> Self {
+        Self {
+            start: Some(start),
+            ..self
+        }
+    }
+
+    /// Changes what players may not do, all of it: what isn't set in these rules is allowed. To
+    /// change only one, begin with those of
+    /// [`Context::event_settings`](super::Context::event_settings).
+    pub fn with_rules(self, rules: Rules) -> Self {
+        Self {
+            rules: Some(rules),
             ..self
         }
     }
@@ -320,11 +444,19 @@ pub enum Event {
     WentToPit(Player),
     /// A spectator has become a driver, and has a race number from now on.
     BecameDriver(Player),
+    /// A driver's setup is known, or another one than before:
+    /// [`Context::setup`](super::Context::setup) has it. Comes after
+    /// [`PlayerJoined`](Self::PlayerJoined), and when the driver has changed something in the garage
+    /// or a session begins for which the driver has another setup.
+    SetupChanged {
+        #[allow(missing_docs)]
+        number: i32,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 15;
+    pub(crate) const COUNT: u32 = 16;
 }
 
 #[cfg(test)]
@@ -340,5 +472,9 @@ mod tests {
         assert_eq!(rain.track, plan.track);
         let weather = rain.weather.unwrap();
         assert_eq!((weather.temperature, weather.wetness), (14, 1.0));
+        let sprint = EventPlan::new().with_name("Sprint").with_race(5);
+        assert_eq!(sprint.name.unwrap(), "Sprint");
+        assert_eq!((sprint.race, sprint.practice), (Some(5), None));
+        assert!(sprint.rules.is_none() && sprint.start.is_none());
     }
 }

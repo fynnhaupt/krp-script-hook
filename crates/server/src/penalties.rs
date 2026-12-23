@@ -4,6 +4,7 @@ use std::ffi::c_int;
 
 use krp_script_hook_host::game;
 use krp_script_hook_host::results::{Current, SERVER};
+use krp_script_hook_sdk::server::Penalty;
 use krp_script_hook_sdk::{DriverState, Offence};
 
 use crate::sessions;
@@ -11,6 +12,7 @@ use crate::sessions;
 const GIVE: usize = 0x12FB40;
 const DROP_TO_LAST: usize = 0x12FE60;
 const COUNT: usize = 0x1301D0;
+const READ: usize = 0x130320;
 
 /// As many as a result has room for. The game disqualifies a driver who gets one more.
 const MOST: i32 = 5;
@@ -42,6 +44,58 @@ fn count(now: Current, number: i32) -> i32 {
         ask(number, now.session, now.group, &raw mut count);
     }
     count
+}
+
+/// What the game has noted: the offence, the lap from 0, the type, and seconds or a number.
+fn penalty([offence, lap, kind, value]: [i32; 4]) -> Penalty {
+    const TIME: i32 = 0;
+    Penalty {
+        offence: Offence(offence),
+        lap: lap + 1,
+        time: if kind == TIME {
+            value.saturating_mul(1000)
+        } else {
+            0
+        },
+    }
+}
+
+/// The penalties of a driver in the race that runs.
+pub fn all(number: i32) -> Vec<Penalty> {
+    let Some(now) = sessions::race().filter(|_| sessions::is_driver(number)) else {
+        return vec![];
+    };
+    (0..count(now, number))
+        .map_while(|index| {
+            let mut values = [0; 4];
+            let [offence, lap, kind, value] = &mut values;
+            // SAFETY: the function has this signature and checks the index. The race has karts, and
+            // the event has the driver.
+            let failed = unsafe {
+                let read: unsafe extern "C" fn(
+                    c_int,
+                    c_int,
+                    c_int,
+                    c_int,
+                    *mut c_int,
+                    *mut c_int,
+                    *mut c_int,
+                    *mut c_int,
+                ) -> c_int = std::mem::transmute(game::base() + READ);
+                read(
+                    number,
+                    now.session,
+                    now.group,
+                    index,
+                    offence,
+                    lap,
+                    kind,
+                    value,
+                ) != 0
+            };
+            (!failed).then(|| penalty(values))
+        })
+        .collect()
 }
 
 fn check_driver(number: i32, offence: Offence) -> Result<(), String> {
@@ -108,6 +162,20 @@ mod tests {
         for wrong in [Offence(0), Offence(7)] {
             assert!(check(DriverState::RACING, 0, wrong).is_err());
         }
+    }
+
+    #[test]
+    fn a_penalty_has_a_time_or_the_last_place() {
+        let time = penalty([2, 0, 0, 5]);
+        assert_eq!(
+            (time.offence, time.lap, time.time),
+            (Offence::CUTTING, 1, 5000)
+        );
+        let last = penalty([4, 1, 1, 3]);
+        assert_eq!(
+            (last.offence, last.lap, last.time),
+            (Offence::TOO_SLOW, 2, 0)
+        );
     }
 
     #[test]

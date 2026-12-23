@@ -28,7 +28,7 @@ What a script can do in the game, what breaks it, and where the details are. For
 | Ask what is where | [Ray casts](physics-worlds.md#ray-casts), [track position and ground](track-files.md#asking-the-running-game) | observed |
 | Own panels, message boxes | An own [`.mnu` file](ui.md#an-own-panel); [mouse, keys and text fields](script-camera-and-panels.md#an-own-panel-on-the-track) on the track | observed |
 | Hotkeys, blocking the game's input | Engine calls 703 and 704 with a [free key](script-camera-and-panels.md#keys-free-for-scripts); [answer five calls yourself](script-camera-and-panels.md#blocking-the-games-input) to block | observed |
-| Weather, time of day | The [six-step switch](live-conditions.md#the-complete-weather-switch) (a hitch of about 0.1 s); move the [sun and the light](live-conditions.md#time-of-day) | observed |
+| Weather, time of day | The [six-step switch](live-conditions.md#the-complete-weather-switch) (a hitch of about 0.1 s), on a server [for everybody](server-scripting.md#weather-for-everybody); move the [sun and the light](live-conditions.md#time-of-day) | observed |
 | Slow motion, pause | Scale the time of the [network tick](live-conditions.md#slow-motion-and-pause), which needs a code patch; [engine call 834](game-state.md#pause) pauses; both only alone | observed |
 | Play, mute or replace sounds | [Play a WAV file](engine-calls.md#runtime-check-playing-a-sound); [change the game's sounds](game-sound.md#what-a-script-can-do) | observed |
 | Read and change the setup | Engine calls 489 and 487; mind [when a value acts](setup.md#when-a-value-takes-effect) | observed |
@@ -124,7 +124,7 @@ Reading, drawing and sound [stay in the player's own game](two-clients.md#rules-
 - [network.md](network.md): client, server, player list, chat, packets
 - [two-clients.md](two-clients.md): two games on one PC, and who decides what online
 - [dedicated-server.md](dedicated-server.md): what runs there, no plugins, commands, what it announces
-- [server-scripting.md](server-scripting.md): on a dedicated server: players, laps, events, disqualifying, restarting
+- [server-scripting.md](server-scripting.md): on a dedicated server: players, the state of a kart, the track, laps, events, disqualifying, restarting
 - [two-drivers.md](two-drivers.md): another player's kart, contact, chat, and what others see
 - [connection-quality.md](connection-quality.md): delay, lost packets and outages: how wrong another kart's pose gets
 - [content-files.md](content-files.md): how files are found, content lists, mods

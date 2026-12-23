@@ -312,7 +312,7 @@ impl WorldObject {
 }
 
 codes! {
-    /// What a [ray](Context::cast_ray) hit.
+    /// What a [ray](Context::cast_ray) hit or a kart [touches](Context::contacts).
     HitKind {
         /// The ground.
         GROUND = 0,

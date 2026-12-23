@@ -9,9 +9,11 @@ mod stream;
 use std::fs;
 
 use krp_script_hook_sdk::server::{
-    Context, Event, EventPlan, EventWeather, Player, PlayerId, Script,
+    Context, Event, EventPlan, EventWeather, Player, PlayerId, Rules, Script, StartKind,
 };
-use krp_script_hook_sdk::{Conditions, Error, Offence, Result, SessionKind, server_script};
+use krp_script_hook_sdk::{
+    Conditions, Error, Offence, Result, SessionKind, Vec3, Weather, server_script,
+};
 
 use stream::{Check, Stream};
 
@@ -48,6 +50,8 @@ fn read(context: &Context) {
     log.info(format!("server {:?}", context.server()));
     log.info(format!("session {:?}", context.session()));
     log.info(format!("track {:?}", context.track()));
+    log.info(format!("{:?}", context.event_settings()));
+    log.info(format!("starting grid {:?}", context.starting_grid()));
     for player in context.players() {
         log.info(format!("{player:?}"));
     }
@@ -59,11 +63,95 @@ fn read(context: &Context) {
         for lap in context.laps(driver.number) {
             log.info(format!("{lap:?}"));
         }
+        for penalty in context.penalties(driver.number) {
+            log.info(format!("{penalty:?}"));
+        }
+        log.info(format!("{:?}", context.setup(driver.number)));
     }
     for standing in context.standings() {
         log.info(format!("{standing:?}"));
     }
     log.info(format!("{} tracks", context.tracks().len()));
+}
+
+/// Asks for the state of a kart, and for what the track knows of its place.
+fn read_kart(context: &Context, number: i32) {
+    let log = context.log();
+    let Some(state) = context.kart_state(number) else {
+        log.info(format!("kart {number} None"));
+        return;
+    };
+    log.info(format!("kart {number} {state:?}"));
+    read_place(context, state.pose.position);
+}
+
+fn read_place(context: &Context, point: Vec3) {
+    let position = context.track_position(point);
+    let pose = position.and_then(|position| context.track_pose(position));
+    let ground = context.ground(point);
+    context.log().info(format!(
+        "place {point:?}: {position:?}, {pose:?}, {ground:?}"
+    ));
+}
+
+/// Asks for all that the track has.
+fn read_track(context: &Context) {
+    let log = context.log();
+    log.info(format!("line {:?}", context.centre_line()));
+    log.info(format!("checkpoints {:?}", context.checkpoints()));
+    log.info(format!("pit {:?}", context.pit_stalls()));
+    log.info(format!("grid {:?}", context.grid()));
+}
+
+fn session_kind(name: &str) -> SessionKind {
+    let kind = SessionKind::ALL
+        .iter()
+        .find(|kind| format!("{kind:?}") == name);
+    *kind.unwrap_or(&SessionKind::WAITING)
+}
+
+/// The results of a session, by its kind and group.
+fn results(context: &Context, session: &str) {
+    let log = context.log();
+    let (kind, group) = session.split_once(' ').unwrap_or((session, "0"));
+    let (kind, group) = (session_kind(kind), group.parse().unwrap_or(0));
+    let standings = context.standings_of(kind, group);
+    log.info(format!("{kind:?} {group}: {} standings", standings.len()));
+    for standing in standings {
+        log.info(format!("{standing:?}"));
+        for lap in context.laps_of(kind, group, standing.number) {
+            log.info(format!("{lap:?}"));
+        }
+    }
+}
+
+/// Adds a part such as `race=5` or `rules=no_aids,no_tucking` to a plan. Anything else is a track.
+fn planned(plan: EventPlan, part: &str) -> EventPlan {
+    let (what, value) = part.split_once('=').unwrap_or((part, ""));
+    let number = value.parse().unwrap_or(0);
+    match what {
+        "rain" => plan.with_weather(EventWeather {
+            temperature: 12,
+            wind_speed: 3,
+            wind_direction: 90,
+            ..EventWeather::new(Conditions::RAIN)
+        }),
+        "name" => plan.with_name(value),
+        "practice" => plan.with_practice(number),
+        "qualifying" => plan.with_qualifying(number),
+        "warmup" => plan.with_warmup(number),
+        "prefinal" => plan.with_prefinal(number),
+        "race" => plan.with_race(number),
+        "warmup_lap" => plan.with_warmup_lap(number != 0),
+        "start" => plan.with_start(StartKind(number)),
+        "rules" => plan.with_rules(Rules {
+            cockpit_only: value.contains("cockpit_only"),
+            no_aids: value.contains("no_aids"),
+            no_tucking: value.contains("no_tucking"),
+            limited_tyre_sets: value.contains("limited_tyre_sets"),
+        }),
+        track => plan.with_track(track, ""),
+    }
 }
 
 /// Does what steers the server.
@@ -110,26 +198,26 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
         }
         "last" => context.drop_to_last(number(rest), Offence::TOO_SLOW),
         "disqualify" => context.disqualify(number(rest)),
-        "start" => {
-            let kind = SessionKind::ALL
-                .iter()
-                .find(|kind| format!("{kind:?}") == rest);
-            context.start_session(*kind.unwrap_or(&SessionKind::WAITING))
+        "start" => context.start_session(session_kind(rest)),
+        "wet" => context.set_track_wetness(rest.parse().unwrap_or(f32::NAN)),
+        "clean" => context.reset_track_surface(),
+        // The sky, and if given the wetness, the wind and the temperature of the air
+        "weather" => {
+            let numbers: Vec<f32> = rest.split(' ').flat_map(str::parse).collect();
+            let given = |index: usize| numbers.get(index).copied();
+            let mut weather = Weather::new(Conditions(given(0).unwrap_or(-1.0) as i32));
+            weather.wetness = given(1).unwrap_or(weather.wetness);
+            weather.wind_speed = given(2).unwrap_or(0.0);
+            weather.air_temperature = given(3).unwrap_or(weather.air_temperature);
+            context.hold_weather(&weather)
+        }
+        "release" => {
+            context.release_weather();
+            Ok(())
         }
         "restart" => {
-            let mut plan = EventPlan::new();
-            for part in rest.split_whitespace() {
-                plan = match part {
-                    "rain" => plan.with_weather(EventWeather {
-                        temperature: 12,
-                        wind_speed: 3,
-                        wind_direction: 90,
-                        ..EventWeather::new(Conditions::RAIN)
-                    }),
-                    track => plan.with_track(track, ""),
-                };
-            }
-            context.restart_event(&plan)
+            let parts = rest.split_whitespace();
+            context.restart_event(&parts.fold(EventPlan::new(), planned))
         }
         _ => return None,
     })
@@ -185,10 +273,27 @@ impl Script for TestScript {
                 log.info(format!("{command}: {:?}", context.hook_version(player)));
                 continue;
             }
+            if let Some(number) = command.strip_prefix("kart ") {
+                read_kart(context, number.parse().unwrap_or(0));
+                continue;
+            }
+            if let Some(point) = command.strip_prefix("place ") {
+                let numbers: Vec<_> = point.split(' ').flat_map(str::parse).collect();
+                if let [x, y, z] = numbers[..] {
+                    read_place(context, Vec3::new(x, y, z));
+                }
+                continue;
+            }
+            if let Some(session) = command.strip_prefix("results ") {
+                results(context, session);
+                continue;
+            }
             match command {
                 "frames" => log.info(format!("{} frames, {:.1} s", self.frames, self.time)),
                 "name" => log.warning(context.name()),
                 "read" => read(context),
+                "track" => read_track(context),
+                "wetness" => log.info(format!("wetness {:?}", context.track_wetness())),
                 command => match act(context, command) {
                     Some(result) => log.info(format!("{command}: {result:?}")),
                     None => misbehave(command),

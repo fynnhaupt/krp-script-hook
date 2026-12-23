@@ -14,6 +14,7 @@ use crate::data::{
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
+use crate::kart::{BodyworkPart, Contact, KartInfo, TorquePoint};
 use crate::object::{LampLight, Mount};
 use crate::replay::{Replay, TimeSpan};
 use crate::session::{ChatLine, Light, SessionPlan, Weather};
@@ -34,7 +35,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 13,
+    minor: 15,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -536,6 +537,17 @@ pub struct Api {
     pub set_control: unsafe extern "C" fn(ScriptId, kart: i32, Control, value: f32) -> Status,
     /// Switches a driving aid of a spawned kart on or off.
     pub set_aid: unsafe extern "C" fn(ScriptId, kart: i32, Aid, is_on: bool) -> Status,
+    /// What a kart touches, by its race number.
+    pub contacts:
+        unsafe extern "C" fn(ScriptId, number: i32, out: *mut Contact, room: usize) -> usize,
+    /// The parts of a kart that can be damaged.
+    pub bodywork_parts:
+        unsafe extern "C" fn(ScriptId, number: i32, out: *mut BodyworkPart, room: usize) -> usize,
+    /// What a kart is built for.
+    pub kart_info: unsafe extern "C" fn(ScriptId, number: i32, out: *mut KartInfo) -> Status,
+    /// The torque of a kart's engine.
+    pub torque_curve:
+        unsafe extern "C" fn(ScriptId, number: i32, out: *mut TorquePoint, room: usize) -> usize,
     /// Finds a part of an object by its name, or returns [`NOTHING`].
     pub find_part: unsafe extern "C" fn(ScriptId, object: u32, name: Str, out: *mut i32) -> Status,
     /// Shows or hides a part of an object.
