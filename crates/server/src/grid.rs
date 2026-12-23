@@ -89,16 +89,15 @@ pub fn set(first: &[i32]) -> Result<(), String> {
     };
     let on_track = players::on_track().map(|player| player.number);
     check(race.step().2, is_made != 0, on_track)?;
-    let grid = reorder(&grid, present.max(0) as usize, first)?;
+    let new_grid = reorder(&grid, present.max(0) as usize, first)?;
     let message = Message {
         session: race.session,
         group: race.group,
-        grid,
+        grid: new_grid,
         moved,
     };
-    // SAFETY: as above, and the server sends a message of this kind from a place like this one.
+    // SAFETY: the server sends a message of this kind from a place like this one.
     let failed = unsafe {
-        race.write_record(GRID, grid);
         game::engine()(
             MESSAGE as c_int,
             events::NEWS,
@@ -110,6 +109,8 @@ pub fn set(first: &[i32]) -> Result<(), String> {
     if failed {
         return Err("the game didn't send the grid to the players".into());
     }
+    // SAFETY: as above.
+    unsafe { race.write_record(GRID, new_grid) };
     Ok(())
 }
 

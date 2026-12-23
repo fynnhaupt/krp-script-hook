@@ -335,6 +335,7 @@ pub fn call_all<T>(kind: Call, data: &T) {
 /// called: it can't be called twice at a time.
 pub fn find_answer<R>(ask: impl FnMut(ScriptId) -> Option<R>) -> Option<R> {
     if is_calling() {
+        log::warning("the scripts can't be asked while one of them runs");
         return None;
     }
     let ids: Vec<_> = with(|host| host.scripts.keys().copied().collect());

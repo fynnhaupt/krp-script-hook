@@ -10,7 +10,7 @@ use krp_script_hook_sdk::server::abi::{Call, Question};
 use krp_script_hook_sdk::server::{Applicant, PlayerId, Refusal};
 
 use crate::bans;
-use crate::players::{self, GUID_SIZE};
+use crate::players::{self, ADDRESS_SIZE, GUID_SIZE};
 
 /// Engine call: what a player sent to log in
 const LOGIN: i32 = 778;
@@ -25,7 +25,6 @@ const IS_SPECTATOR: usize = 456;
 const SENDER: usize = 0x2E6420;
 /// The socket of the server
 const SOCKET: usize = 0x9954B0;
-const ADDRESS_SIZE: usize = 40;
 /// In an address: the kind, as in Windows, and the parts of both kinds
 const IPV4: u16 = 2;
 const IPV6: u16 = 23;

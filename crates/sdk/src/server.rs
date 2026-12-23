@@ -230,6 +230,8 @@ pub trait Script: Sized + 'static {
     /// [`Event::PlayerJoined`]. After a [restart of the event](Context::restart_event) all players
     /// join again, and are asked about again.
     ///
+    /// A spectator who [becomes a driver](Event::BecameDriver) later isn't asked about again.
+    ///
     /// Go by the [`guid`](Applicant::guid) where you can: the game checks the licence, but a name is
     /// free to choose.
     fn refuses(&mut self, context: &Context, applicant: &Applicant) -> Option<Refusal> {

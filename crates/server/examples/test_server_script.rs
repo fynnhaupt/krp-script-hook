@@ -1,8 +1,10 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
-//! in a file of that name. While `refuse.txt` is there, it refuses whoever has one of its words in the
-//! name, GUID or address: it has lines such as `11 Zoe`, or `fault` to misbehave. And `welcome.txt` goes to the next player who runs the counterpart. It logs
-//! every event and message; one with the name `do` is a command.
+//! in a file of that name, and `welcome.txt` goes to the next player who runs the counterpart. It logs
+//! every event, message and applicant; a message with the name `do` is a command.
+//!
+//! `refuse.txt` has lines such as `11 Zoe`: the code of a refusal, and the name, GUID or address of
+//! whoever gets it, or `spectator`. A line with one word misbehaves.
 
 #[path = "../../hook/examples/stream/mod.rs"]
 mod stream;

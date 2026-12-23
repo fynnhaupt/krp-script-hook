@@ -24,9 +24,9 @@ const ENTRIES: usize = 0x2878;
 const ENTRY_SIZE: usize = 576;
 /// In an entry: how long the kart has been on the track, in milliseconds.
 const TIME_ON_TRACK: usize = 0xD4;
-/// In an entry: whether the kart has yet to cross the line for its first lap. The start of the lap
-/// comes behind it, by the time of the session.
-const HAS_NO_LAP: usize = 0x224;
+/// In an entry: whether a lap runs. When it began comes behind it, by the time of the session.
+const LAP_TIMING: usize = 0x224;
+const NOT_STARTED: i32 = 1;
 const SESSION: usize = 0xC608;
 const SERVER_TIME: usize = 0x562F80;
 const START_SESSION: usize = 0x139000;
@@ -112,7 +112,7 @@ fn write_to_entries(offset: usize, value: i32) {
 /// comes first: one that runs would go on, and the clock begins at 0 again.
 fn write_test(rules: &Rules) {
     write(TESTING, rules);
-    write_to_entries(HAS_NO_LAP, 1);
+    write_to_entries(LAP_TIMING, NOT_STARTED);
 }
 
 /// Whether the player tests alone, and no script has turned that into another session.
@@ -243,11 +243,10 @@ mod tests {
 
     #[test]
     fn the_lap_of_every_kart_in_the_event_ends() {
-        // The first two places are from the research
-        let places: Vec<_> = in_entries(2, HAS_NO_LAP).collect();
+        let places: Vec<_> = in_entries(2, LAP_TIMING).collect();
         assert_eq!(places, [0x572410 + 0x2A9C, 0x572410 + 0x2CDC]);
-        assert_eq!(in_entries(-1, HAS_NO_LAP).count(), 0);
-        assert_eq!(in_entries(99, HAS_NO_LAP).count(), 50);
+        assert_eq!(in_entries(-1, LAP_TIMING).count(), 0);
+        assert_eq!(in_entries(99, LAP_TIMING).count(), 50);
     }
 
     #[test]

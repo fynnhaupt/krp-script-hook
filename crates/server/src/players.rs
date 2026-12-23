@@ -25,6 +25,9 @@ pub const GUID_SIZE: usize = 9;
 const CLIENTS: usize = 0x9A26A0;
 const CLIENT_SIZE: usize = 4568;
 const CLIENT_COUNT: usize = 0x9A22A0;
+/// In a connection: the network address
+const ADDRESS: usize = 0x8;
+pub const ADDRESS_SIZE: usize = 40;
 /// The state of a connection in the session; before it the player is still loading
 const IN_SESSION: i32 = 4;
 
@@ -191,10 +194,10 @@ pub fn on_track() -> Option<Player> {
         .find(|player| player.on_track)
 }
 
-/// The network address of a client as the game keeps it. Empty until he has been let in.
-pub fn address(id: PlayerId) -> Option<[u8; 40]> {
+/// The network address of a client as the game keeps it. Zeros until he has been let in.
+pub fn address(id: PlayerId) -> Option<[u8; ADDRESS_SIZE]> {
     let client = clients().find(|client| client.id() == id && client.state() != 0)?;
-    client.0[0x8..0x30].try_into().ok()
+    client.0[ADDRESS..ADDRESS + ADDRESS_SIZE].try_into().ok()
 }
 
 /// Whom the scripts know, as they are now.
