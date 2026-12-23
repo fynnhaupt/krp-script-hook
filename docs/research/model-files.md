@@ -300,10 +300,10 @@ An attached model follows the object's world matrix, so its own position doesn't
 
 | Id | Function | Arguments | Purpose |
 | -: | -------- | --------- | ------- |
-| 120 | `0x294950` | `(p out number, i model, p name)` | Finds an object |
+| 120 | `0x294950` | `(p out number, i model, p name)` | Finds an object. Doesn't check for a level of detail, so it would fault on a `.map` model, which has none: look at the count at `+492` of the model first (read) |
 | 121 | `0x294a90` | `(i model, i object, i hide)` | Hides an object and its children |
-| 122 | `0x294af0` | `(i model, i object, f x, f y, f z)` | Turns it about its own axes, in degrees, first x, then y, then z, on top of its pose. +90 about y turns its front from +z to +x |
-| 123 | `0x294ba0` | `(i model, i object, f x, f y, f z)` | Moves it by this much, in its parent's space |
+| 122 | `0x294af0` | `(i model, i object, f x, f y, f z)` | Turns it about its own axes, in degrees, first x, then y, then z, on top of its pose. +90 about y turns its front from +z to +x. A second call replaces the first; it does not add up (read) |
+| 123 | `0x294ba0` | `(i model, i object, f x, f y, f z)` | Moves it by this much, in its parent's space. Replaces too (read) |
 | 124 | `0x29ef50` | `(i model, i object, p out 64 bytes)` | World matrix, with animation and parents worked out at once, but **without bone chains** (observed): for an arm it gives the pose before it reaches for its target |
 | 125 | `0x294c50` | `(i model, i object, p a, p b)` | Overrides the world matrix `w` with `a × inverse(b) × w` |
 | 126 | `0x294d30` | `(i model, i object)` | Ends it |
@@ -332,7 +332,7 @@ A **bone chain** turns the objects from the first one up through its parents to 
 | 129 | `0x294ef0` | `(i model, p path)` | Adds the clips of a `.anm` |
 | 130 | `0x2952d0` | `(i model, p out number, p name)` | Finds a clip. Unlike in 99 and 120, the model comes first |
 | 131 | `0x295360` | `(i model, i clip, i mode 1..5)` | Switches the clip on. The code only checks that the mode isn't 0 (`0x298000`), so 1 to 5 do the same (read); the marshals use 1 |
-| 132 | `0x2953e0` | `(i model, i clip)` | Switches it off |
+| 132 | `0x2953e0` | `(i model, i clip)` | Switches it off. The objects stay as the clip last posed them, because a clip writes into their rest matrix at `+104`; 122 and 123 come on top of that (read) |
 | 133 | `0x295440` | `(i model, i clip, f 0..1)` | Position. The engine doesn't advance it: set it every frame |
 | 134 | `0x2954f0` | `(i model, i clip, f)` | Weight against other clips of the model. Starts at 0, but a single clip shows without it (observed) |
 | 135 | `0x295560` | `(i model, i clip, i layer)` | Layer of a clip, from 0. Clips of a higher layer come first, those below fill what weight is left |
@@ -349,8 +349,8 @@ A **bone chain** turns the objects from the first one up through its parents to 
 | -: | -------- | --------- | ------- |
 | 99 | `0x295a80` | `(p out number, i model, p name)` | Finds a texture |
 | 98 | `0x2957d0` | `(i model, i frame)` | Shows this frame of all textures; 0 is the main picture |
-| 112 | `0x2958a0` | `(i model, i texture, i frame)` | The same for one: the flags of the marshals |
-| 113 | `0x295910` | `(i model, i texture, f red, f green, f blue)` | Light of its own, 0 for none. The lit starting lights get 3.0 |
+| 112 | `0x2958a0` | `(i model, i texture, i frame)` | The same for one: the flags of the marshals. A frame that is too high shows the last; a negative one isn't checked (read) |
+| 113 | `0x295910` | `(i model, i texture, f red, f green, f blue)` | Light of its own, 0 for none. The lit starting lights get 3.0. Shows on plain textures only: a marshal and his flag shone at night, a cone and a helmet, which have layers (`cone_s`, `helmet_r`), didn't (observed) |
 | 114 | `0x2959f0` | `(i model, i texture, f u, f v)` | Shifts the texture (`0x2762e0`). The game moves textures of the kart with it every frame |
 | 115, 117 | `0x297a50`, `0x297ba0` | `(i model, i texture, i layer, i frame)`; without the texture for all | Frame of a layer |
 | 116, 118 | `0x297af0`, `0x297c40` | the same with 3 `f` in place of the frame | Colour of a layer |
@@ -505,6 +505,7 @@ Runtime check (2026-12-22, `release14`), with the probe on the test track, the k
 | 159 and 161 with the own `.anm`, 133 with 0.55 | The lid stood at y 1.55, turned by 49.5° towards -x. 134 with 0.1 changed nothing |
 | 114 with 0.25, 0.5 | Stored in the texture's record. The shift itself was not looked at |
 | 94 and 95 with view 1 | Stored at 6400 and 6404 |
+| 121 on a helmet's `visor`, 158 with `yellow.pnt` on the helmet (2026-12-23) | The visor was gone; the helmet yellow |
 | `.hrc` whose second level is missing | Returned 0; the game went on with that level selected |
 | Chain `SROD_L` of the kart: matrix in memory against its target | The rod pointed at the target, 5 mm short |
 | 140 on `SROD_L` with ±60, then ±180 | The rod's local rotation stopped at exactly 60° about x and z; then it was free again. 124 gave the same matrix all the time |

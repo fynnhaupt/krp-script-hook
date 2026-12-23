@@ -165,7 +165,6 @@ static API: Api = Api {
     set_paint: api_set_paint,
     attach_object: api_attach_object,
     detach_object: api_detach_object,
-    cast_shadow: api_cast_shadow,
     create_lamp: api_create_lamp,
     set_lamp: api_set_lamp,
     update_image: api_update_image,
@@ -974,10 +973,6 @@ unsafe extern "C" fn api_attach_object(
 
 unsafe extern "C" fn api_detach_object(id: ScriptId, object: u32) {
     ask((), || objects::detach(id, object));
-}
-
-unsafe extern "C" fn api_cast_shadow(id: ScriptId, object: u32, casts: bool) -> Status {
-    attempt(id, || models::cast_shadow(id, object, casts))
 }
 
 unsafe extern "C" fn api_create_lamp(

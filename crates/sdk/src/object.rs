@@ -1,5 +1,5 @@
-//! What a script does with its objects beyond placing them: their parts, animations, textures and
-//! shadows, and the karts they are on. Also lamps.
+//! What a script does with its objects beyond placing them: their parts, animations and
+//! textures, and the karts they are on. Also lamps.
 
 use std::marker::PhantomData;
 use std::path::Path;
@@ -15,7 +15,8 @@ codes! {
     Mount {
         /// The kart itself, at [`KartState::pose`](crate::KartState::pose).
         CHASSIS = 0,
-        /// The middle of the front left wheel. This and the other wheels turn.
+        /// The middle of the front left wheel. This and the other wheels turn about the axle, which
+        /// is `right` for all four.
         FRONT_LEFT_WHEEL = 1,
         /// The middle of the front right wheel.
         FRONT_RIGHT_WHEEL = 2,
@@ -23,9 +24,11 @@ codes! {
         REAR_LEFT_WHEEL = 3,
         /// The middle of the rear right wheel.
         REAR_RIGHT_WHEEL = 4,
-        /// The middle of the steering wheel.
+        /// The middle of the steering wheel, which it turns with: `up` is its top, and `forward` is
+        /// away from the driver. In the
+        /// electric kart `r_ekart` its axes lie differently, and may do so in karts from mods.
         STEERING_WHEEL = 5,
-        /// The driver's helmet. What is on it doesn't show in the driver's own view.
+        /// The driver's helmet, and the head with it. The crown is 0.24 m above. What is on it doesn't show in the driver's own view.
         HELMET = 6,
     }
 }
@@ -131,7 +134,9 @@ impl WorldObject {
     }
 
     /// Adds light of its own to a texture, as on a lit lamp, so that it shows in the dark. It doesn't
-    /// light anything else. [`Color::BLACK`] is none. The parts of the colour may go up to 10; alpha
+    /// light anything else, and adds nothing to what the sun already lights fully. Only plain
+    /// textures glow: not those with layers for gloss, reflections or bumps, as on the game's cone
+    /// and helmets. [`Color::BLACK`] is none. The parts of the colour may go up to 10; alpha
     /// has no effect.
     pub fn set_glow(&mut self, texture: &str, color: Color) -> Result<()> {
         let Handle { script, api, .. } = self.0;
@@ -167,18 +172,6 @@ impl WorldObject {
     pub fn detach(&mut self) {
         // SAFETY: on the main thread.
         unsafe { (self.0.api.detach_object)(self.0.script, self.0.number) };
-    }
-
-    /// Lets the model cast a shadow, or not. Only for objects from
-    /// [`Context::load_model`].
-    ///
-    /// The shadow falls away from the sun onto the ground and other things, unless the player has
-    /// switched shadows off. The model is drawn a second time for it, so choose this for a few
-    /// objects that need it.
-    pub fn cast_shadow(&mut self, casts: bool) -> Result<()> {
-        let Handle { script, api, .. } = self.0;
-        // SAFETY: on the main thread.
-        self.check(unsafe { (api.cast_shadow)(script, self.0.number, casts) })
     }
 }
 

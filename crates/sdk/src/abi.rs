@@ -559,8 +559,6 @@ pub struct Api {
         unsafe extern "C" fn(ScriptId, object: u32, kart: i32, Mount, pose: *const Pose) -> Status,
     /// Takes an object off its kart.
     pub detach_object: unsafe extern "C" fn(ScriptId, object: u32),
-    /// Lets an object cast a shadow or not.
-    pub cast_shadow: unsafe extern "C" fn(ScriptId, object: u32, casts: bool) -> Status,
     /// Makes a lamp and gives its number, which is never `0`. `free_object` frees it.
     pub create_lamp: unsafe extern "C" fn(ScriptId, *const LampLight, out: *mut u32) -> Status,
     /// Changes a lamp.

@@ -32,7 +32,7 @@ struct Mascot {
 
 fn load_up(context: &mut Context, kart: i32) -> Result<Load> {
     let mut cone = context.load_model(r"misc\objs\cone.edf", &Pose::default())?;
-    let on_top = Pose::upright(Vec3::new(0.0, 0.15, 0.0), 0.0);
+    let on_top = Pose::upright(Vec3::new(0.0, 0.23, 0.0), 0.0);
     cone.attach(kart, Mount::HELMET, &on_top)?;
     let mut ball = context.create_ball(Vec3::default(), 0.08, ORANGE)?;
     ball.attach(kart, Mount::CHASSIS, &Pose::upright(LAMP, 0.0))?;
@@ -55,7 +55,6 @@ fn call_marshal(context: &mut Context, kart: i32) -> Result<Option<WorldObject>>
     };
     let mut marshal = context.load_model(r"misc\marshals\flagman_right.edf", &state.pose)?;
     marshal.load_animation(r"misc\marshals\flagman_right.anm")?;
-    marshal.cast_shadow(true)?;
     Ok(Some(marshal))
 }
 

@@ -105,14 +105,28 @@ pub fn find(kart: i32, mount: Mount) -> Option<Place> {
             }
             Mount::STEERING_WHEEL => {
                 let (chassis, _) = model_at(CHASSIS)?;
-                pose(part_matrix(chassis, objects::read(block + STEERING_WHEEL))?)
+                let wheel = pose(part_matrix(chassis, objects::read(block + STEERING_WHEEL))?);
+                // Its x goes to the top, its y to the driver and its z to the left
+                Pose {
+                    right: wheel.forward * -1.0,
+                    up: wheel.right,
+                    forward: wheel.up * -1.0,
+                    ..wheel
+                }
             }
             Mount::HELMET => {
                 let (helmet, model) = model_at(HELMET)?;
                 // Moves it to the driver's head, on which the engine puts it only when it draws
                 part_matrix(helmet, 1)?;
                 hidden_view = objects::read(model + HIDDEN_VIEW);
-                pose(objects::read(model + MATRIX))
+                let head = pose(objects::read(model + MATRIX));
+                // As the driver's bones: its x goes to the crown, its y to the right and its z back
+                Pose {
+                    right: head.up,
+                    up: head.right,
+                    forward: head.forward * -1.0,
+                    ..head
+                }
             }
             _ => return None,
         };

@@ -1,4 +1,4 @@
-//! The parts, animations, textures and shadows of the models that scripts have put into the world.
+//! The parts, animations and textures of the models that scripts have put into the world.
 //! From `docs/research/model-files.md`.
 
 use std::ffi::{CStr, CString, c_int};
@@ -23,12 +23,7 @@ const FIND_CLIP: c_int = 130;
 const START_CLIP: c_int = 131;
 const STOP_CLIP: c_int = 132;
 const SET_CLIP: c_int = 133;
-const CREATE_SHADOW: c_int = 218;
-const ADD_TO_SHADOW: c_int = 219;
-pub const FREE_SHADOW: c_int = 222;
 
-/// How wide and high the picture is that a shadow is made of. The game takes this for karts.
-const SHADOW_SIZE: c_int = 512;
 const MOST_GLOW: f32 = 10.0;
 
 /// The model of an object that has parts: a track's model hasn't.
@@ -187,33 +182,6 @@ pub fn set_paint(script: ScriptId, object: u32, file: &Path) -> Result<(), Refus
     Ok(())
 }
 
-pub fn cast_shadow(script: ScriptId, object: u32, casts: bool) -> Result<(), Refusal> {
-    let handle = jointed_model(script, object)?;
-    let (file, before): (Option<CString>, c_int) =
-        objects::change(object, |object| (object.file.clone(), object.shadow)).unwrap_or_default();
-    let file = file.ok_or("only an object from a model file can cast a shadow")?;
-    if casts == (before != 0) {
-        return Ok(());
-    }
-    let mut shadow: c_int = 0;
-    // SAFETY: the model and its shadow exist, and the engine writes a number and reads the text.
-    unsafe {
-        let call = game::engine();
-        if casts {
-            if call(CREATE_SHADOW, &raw mut shadow, SHADOW_SIZE) != 0 || shadow == 0 {
-                return Err("the game can't make a shadow".into());
-            }
-            // At once, as the next call reads a file and can crash
-            objects::change(object, |object| object.shadow = shadow);
-            call(ADD_TO_SHADOW, shadow, handle, file.as_ptr());
-        } else {
-            objects::change(object, |object| object.shadow = 0);
-            call(FREE_SHADOW, before);
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,7 +237,6 @@ mod tests {
         assert_eq!(find_part(1, 1, "lid"), None);
         assert!(set_animation(1, 1, "open", 0.5).is_err());
         assert!(set_glow(1, 1, "lamp", Color::RED).is_err());
-        assert!(cast_shadow(1, 1, true).is_err());
         show_part(1, 1, 1, true);
         pose_part(1, 1, 1, &Pose::default());
     }

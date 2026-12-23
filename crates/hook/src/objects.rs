@@ -12,7 +12,7 @@ use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Color, HitKind, Mount, ObjectShape, Pose, RayHit, Vec3};
 
 use crate::vehicle::{self, COLLISION_SPACE, FAR, Refusal};
-use crate::{ansi, game, karts, models, mounts, state};
+use crate::{ansi, game, karts, mounts, state};
 
 const LOAD: c_int = 81;
 const BALL: c_int = 86;
@@ -78,12 +78,8 @@ struct Attachment {
 pub struct Object {
     script: ScriptId,
     kind: Kind,
-    /// The file that a model is from
-    pub file: Option<CString>,
     /// The engine's number for the animation that shows, or `0`
     pub clip: c_int,
-    /// The engine's handle for its shadow, or `0`
-    pub shadow: c_int,
     opacity: f32,
     attachment: Option<Attachment>,
     /// Its place on the kart is unknown yet, or its kart doesn't show or is gone
@@ -150,12 +146,8 @@ pub fn find_file(path: &str, folder: &Path) -> Result<CString, Refusal> {
         .ok_or_else(|| Refusal::Failed(format!("the game can't use the path {}", own.display())))
 }
 
-/// Makes a model, and gives the file it is from and its opacity.
-fn make_model(
-    shape: &ObjectShape,
-    folder: &Path,
-) -> Result<(c_int, Option<CString>, f32), Refusal> {
-    let mut source = None;
+/// Makes a model, and gives its opacity too.
+fn make_model(shape: &ObjectShape, folder: &Path) -> Result<(c_int, f32), Refusal> {
     let mut handle: c_int = 0;
     let out = &raw mut handle;
     // SAFETY: the engine is there whenever scripts run. All calls get the arguments they take, and
@@ -203,7 +195,6 @@ fn make_model(
                 if failed != 0 || handle == 0 {
                     return Err(Refusal::Failed(format!("the game can't load {path}")));
                 }
-                source = Some(file);
                 (failed, 1.0)
             }
             ObjectShape::SolidBox { .. } => return Err("a solid box is no model".into()),
@@ -216,7 +207,7 @@ fn make_model(
         fade_parts(handle, opacity);
         hide(handle, opacity <= 0.0);
     }
-    Ok((handle, source, opacity))
+    Ok((handle, opacity))
 }
 
 fn hide(handle: c_int, is_hidden: bool) {
@@ -365,11 +356,11 @@ pub fn create(
             "there are {MAXIMUM_OBJECTS} objects already"
         )));
     }
-    let (kind, file, opacity) = match shape {
-        ObjectShape::SolidBox { size } => (Kind::Solid(make_solid(*size)?), None, 1.0),
+    let (kind, opacity) = match shape {
+        ObjectShape::SolidBox { size } => (Kind::Solid(make_solid(*size)?), 1.0),
         _ => {
-            let (handle, file, opacity) = make_model(shape, folder)?;
-            (Kind::Model(handle), file, opacity)
+            let (handle, opacity) = make_model(shape, folder)?;
+            (Kind::Model(handle), opacity)
         }
     };
     place_kind(&kind, &pose);
@@ -377,9 +368,7 @@ pub fn create(
     let object = Object {
         script,
         kind,
-        file,
         clip: 0,
-        shadow: 0,
         opacity,
         attachment: None,
         is_lost: false,
@@ -559,11 +548,6 @@ pub fn free(script: ScriptId, number: u32) {
             .flatten()
     });
     if let Some(object) = object {
-        if object.shadow != 0 {
-            // Before the model, whose handle it would keep
-            // SAFETY: the shadow exists.
-            unsafe { game::engine()(models::FREE_SHADOW, object.shadow) };
-        }
         free_kind(&object.kind);
     }
 }

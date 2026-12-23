@@ -508,6 +508,10 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
             let _ = world.objects.remove(number(0)? as usize);
             Ok(())
         }
+        "unspawn" => {
+            let _ = world.karts.remove(number(0)? as usize);
+            Ok(())
+        }
         // lamp x y z strength radius [direction x y z angle]
         "lamp" => context
             .create_lamp(&lamp(&numbers)?)
@@ -634,12 +638,16 @@ fn change_object(world: &mut World, context: &Context, arguments: &[String]) -> 
     let name = rest.first().map(String::as_str).unwrap_or_default();
     let numbers: Vec<f32> = rest.iter().filter_map(|text| text.parse().ok()).collect();
     let number = |index: usize| numbers.get(index).copied();
+    // x y z heading pitch
     let pose = |first: usize| {
         let position = Vec3::new(number(first)?, number(first + 1)?, number(first + 2)?);
-        Some(Pose::upright(
-            position,
-            number(first + 3).unwrap_or_default(),
-        ))
+        let flat = Pose::upright(position, number(first + 3).unwrap_or_default());
+        let pitch = number(first + 4).unwrap_or_default().to_radians();
+        Some(Pose {
+            up: flat.up * pitch.cos() + flat.forward * -pitch.sin(),
+            forward: flat.forward * pitch.cos() + flat.up * pitch.sin(),
+            ..flat
+        })
     };
     let result = match function.as_str() {
         "showpart" => match object.part(name) {
@@ -656,6 +664,10 @@ fn change_object(world: &mut World, context: &Context, arguments: &[String]) -> 
             }
             None => return Some("no part".into()),
         },
+        "place" => {
+            object.place(&pose(0)?);
+            Ok(())
+        }
         "load" => object.load_animation(name),
         "animation" => object.set_animation(name, number(0)?),
         "frame" => object.set_texture_frame(name, number(0)? as u32),
@@ -667,7 +679,6 @@ fn change_object(world: &mut World, context: &Context, arguments: &[String]) -> 
             object.detach();
             Ok(())
         }
-        "shadow" => object.cast_shadow(number(0)? != 0.0),
         _ => return None,
     };
     Some(result.map_or_else(|error| format!("ERROR {error}"), |()| "ok".into()))
