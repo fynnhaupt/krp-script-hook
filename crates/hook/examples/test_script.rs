@@ -4,12 +4,13 @@
 //! A message with the name `do` is such a line.
 
 mod dash;
+mod pictures;
 mod stream;
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Lamp,
-    LampLight, Light, Mount, Playback, PlayingSound, Pose, Result, Script, SessionKind,
+    GhostPose, Hotkey, HudPart, Image, Inset, KartControls, KartLook, KartPart, KartValue, Key,
+    Lamp, LampLight, Light, Mount, Playback, PlayingSound, Pose, Result, Script, SessionKind,
     SessionPlan, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3,
     ViewValue, Weather, WorldObject, WorldValue, script,
 };
@@ -25,6 +26,7 @@ struct TestScript {
     has_input: bool,
     world: World,
     sounds: Sounds,
+    insets: Vec<Inset>,
     stream: Option<Stream>,
     check: Check,
     dash: Dash,
@@ -989,6 +991,12 @@ impl TestScript {
                 Some(result) => log.info(format!("{}: {result}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
             },
+            "look" => {
+                match pictures::answer(&mut self.world, &mut self.insets, context, arguments) {
+                    Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                    None => log.error("wrong arguments"),
+                }
+            }
             "replay" => match change_replay(context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
@@ -1014,6 +1022,7 @@ impl Script for TestScript {
             has_input: false,
             world: World::default(),
             sounds: Sounds::default(),
+            insets: vec![],
             stream: None,
             check: Check::default(),
             dash: Dash::default(),

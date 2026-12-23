@@ -11,6 +11,10 @@ name = "mascot"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "mirror"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "hello"
 crate-type = ["cdylib"]
 

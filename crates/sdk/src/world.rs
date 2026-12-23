@@ -309,6 +309,18 @@ impl WorldObject {
         // SAFETY: on the main thread.
         unsafe { (self.0.api.fade_object)(self.0.script, self.0.number, opacity) };
     }
+
+    /// Sets how a [solid box](Context::create_solid_box) feels to karts that run into it.
+    ///
+    /// `friction` is how strongly it can hold a kart back that slides along it, in newtons at each
+    /// place where they touch: `0` is like ice, and a new box has 300. `bounce` is how much of its
+    /// speed a kart keeps when it is thrown back, from 0 to 1.
+    pub fn set_surface(&mut self, friction: f32, bounce: f32) -> Result<()> {
+        let Handle { api, script, .. } = self.0;
+        // SAFETY: on the main thread.
+        let status = unsafe { (api.set_surface)(script, self.0.number, friction, bounce) };
+        check(script, api.last_error, status)
+    }
 }
 
 codes! {
@@ -463,6 +475,46 @@ pub struct GhostPose {
     pub rear_wheels: f32,
     /// How fast the wheels turn, in radians per second. Fast ones look blurred.
     pub wheel_speed: f32,
+    /// What the driver does besides.
+    pub driver: DriverPose,
+}
+
+codes! {
+    /// What the driver of a [`Ghost`] does with a hand.
+    Gesture {
+        /// Both hands are on the steering wheel.
+        NONE = 0,
+        /// Raises the right arm.
+        RAISE_ARM = 3,
+        /// Complains.
+        COMPLAIN = 4,
+        /// Cheers.
+        CHEER = 5,
+        /// Is angry.
+        ANGRY = 6,
+        /// Shows a thumb up.
+        THUMBS_UP = 7,
+        /// Pulls a tear-off from the visor.
+        TEAR_OFF = 8,
+        /// Covers the air intake.
+        COVER_INTAKE = 10,
+    }
+}
+
+/// The driver of a [`Ghost`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DriverPose {
+    /// What a hand does.
+    pub gesture: Gesture,
+    /// How far the gesture is, from 0 to 1. Let it run to 1 for the whole movement.
+    pub gesture_progress: f32,
+    /// How far the head is turned, from -1 (left) to 1 (right).
+    pub look: f32,
+    /// How far the head leans to the side, from -1 (left) to 1 (right).
+    pub lean: f32,
+    /// How far the driver is tucked in, from 0 to 1.
+    pub tuck: f32,
 }
 
 impl From<Pose> for GhostPose {
@@ -483,6 +535,10 @@ impl From<&KartState> for GhostPose {
             throttle: state.throttle,
             brake: state.brake,
             wheel_speed: state.wheels[0].angular_speed,
+            driver: DriverPose {
+                tuck: f32::from(u8::from(state.is_tucked)),
+                ..DriverPose::default()
+            },
             ..Self::default()
         }
     }

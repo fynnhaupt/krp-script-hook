@@ -370,10 +370,27 @@ pub fn player_entity() -> Option<i32> {
     player_slot().map(|slot| unsafe { game::read(slot + 0x8594) })
 }
 
-/// The number of the set of cameras on the player's kart.
-pub fn player_cameras() -> Option<i32> {
-    // SAFETY: the slots are static data.
-    player_slot().map(|slot| unsafe { game::read(slot + 0x8588) })
+/// The race number of the player's kart.
+pub fn player_number() -> Option<i32> {
+    player_slot().map(number)
+}
+
+/// The number of the set of cameras on a kart.
+pub fn cameras(kart: i32) -> Option<i32> {
+    slot(kart)
+        .filter(|slot| has_models(*slot))
+        // SAFETY: the slots are static data.
+        .map(|slot| unsafe { game::read(slot + 0x8588) })
+}
+
+/// The block that the game has posed a kart's models with for the current picture.
+pub fn drawn(kart: i32) -> Option<Block> {
+    if kart < 0 {
+        return karts::drawn(kart);
+    }
+    slot(kart)
+        .filter(|slot| has_models(*slot) && !has_left(*slot))
+        .map(slot_block)
 }
 
 /// The race numbers of the other players' karts, and the engine's handles for their bodies.

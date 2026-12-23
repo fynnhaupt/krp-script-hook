@@ -13,17 +13,18 @@ use krp_script_hook_sdk::{
     Event, EventRules, Flags, Focus, Font, GameSound, GhostPose, Ground, Hotkey, HudPart,
     ImageInfo, InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
     Kart, KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap,
-    Light, Mount, Mouse, ObjectShape, PitLight, Playback, Player, Pose, RayHit, Replay, Segment,
-    Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup,
-    Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo, TrackPosition, Vec3,
-    ViewValue, Weather, WorldShape, WorldValue, server,
+    Light, Mount, Mouse, ObjectShape, Picture, PitLight, Playback, Player, Pose, RayHit, Replay,
+    Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem, Shape,
+    SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
+    TrackObject, TrackPosition, Vec3, ViewValue, Viewpoint, Weather, WorldShape, WorldValue,
+    server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, contacts, flags, forces, hidden, input, installed, karts, lamps, log, looks,
-    messages, models, objects, parts, pit, places, race, replay, scene, screen, screenshot,
-    settings, setup, sounds, state, time, view, watch, weather,
+    camera, chat, contacts, flags, forces, hidden, input, insets, installed, karts, lamps, log,
+    looks, messages, models, objects, parts, pit, places, race, replay, scene, screen, screenshot,
+    settings, setup, sounds, state, time, track_objects, view, viewpoint, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -192,6 +193,15 @@ static API: Api = Api {
     checkpoints: api_checkpoints,
     drive_out: api_drive_out,
     go_to_pit: api_go_to_pit,
+    hold_viewpoint: api_hold_viewpoint,
+    viewpoint: api_viewpoint,
+    kart_camera_name: api_kart_camera_name,
+    create_inset: api_create_inset,
+    set_inset: api_set_inset,
+    track_objects: api_track_objects,
+    hold_track_object: api_hold_track_object,
+    release_track_object: api_release_track_object,
+    set_surface: api_set_surface,
 };
 
 static KIND: Kind = Kind {
@@ -217,8 +227,10 @@ fn forget(id: ScriptId) {
     screen::remove(id);
     scene::remove(id);
     camera::release(id);
+    insets::remove(id);
     karts::remove(id);
     objects::remove(id);
+    track_objects::release_all(id);
     lamps::remove(id);
     sounds::remove(id);
     vehicle::remove(id);
@@ -517,7 +529,8 @@ unsafe extern "C" fn api_change_setup(
 
 unsafe extern "C" fn api_hold_camera(id: ScriptId, camera: *const Camera) -> Status {
     // SAFETY: the script passes a camera.
-    attempt(id, || camera::hold(id, unsafe { &*camera }))
+    let camera = unsafe { *camera };
+    attempt(id, || camera::hold(id, &Viewpoint::World(camera)))
 }
 
 unsafe extern "C" fn api_release_camera(id: ScriptId) {
@@ -530,9 +543,69 @@ unsafe extern "C" fn api_game_camera_name(
     buffer: *mut c_char,
     size: usize,
 ) -> usize {
-    let name = ask(None, || camera::game_camera_name(index)).unwrap_or_default();
+    let name = ask(None, || viewpoint::player_camera_name(index)).unwrap_or_default();
     // SAFETY: as for the texts above.
     unsafe { copy(id, buffer, size, |_| name) }
+}
+
+unsafe extern "C" fn api_hold_viewpoint(id: ScriptId, from: *const Viewpoint) -> Status {
+    // SAFETY: the script passes a viewpoint.
+    attempt(id, || camera::hold(id, unsafe { &*from }))
+}
+
+unsafe extern "C" fn api_viewpoint(
+    _id: ScriptId,
+    from: *const Viewpoint,
+    out: *mut Camera,
+) -> Status {
+    // SAFETY: the script passes a viewpoint and a place for the answer.
+    unsafe { give(out, || viewpoint::find(&viewpoint::check(&*from).ok()?)) }
+}
+
+unsafe extern "C" fn api_kart_camera_name(
+    id: ScriptId,
+    kart: i32,
+    index: i32,
+    buffer: *mut c_char,
+    size: usize,
+) -> usize {
+    let name = ask(None, || viewpoint::camera_name(kart, index)).unwrap_or_default();
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| name) }
+}
+
+unsafe extern "C" fn api_create_inset(
+    id: ScriptId,
+    picture: *const Picture,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a picture and a place for the answer.
+    unsafe { create(id, out, || insets::create(id, &*picture)) }
+}
+
+unsafe extern "C" fn api_set_inset(id: ScriptId, inset: u32, picture: *const Picture) -> Status {
+    // SAFETY: the script passes a picture.
+    attempt(id, || insets::set(id, inset, unsafe { &*picture }))
+}
+
+unsafe extern "C" fn api_hold_track_object(id: ScriptId, index: i32, pose: *const Pose) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose or null.
+        track_objects::hold(id, index, unsafe { pose.as_ref() })
+    })
+}
+
+unsafe extern "C" fn api_release_track_object(id: ScriptId, index: i32) {
+    ask((), || track_objects::release(id, index));
+}
+
+unsafe extern "C" fn api_set_surface(
+    id: ScriptId,
+    object: u32,
+    friction: f32,
+    bounce: f32,
+) -> Status {
+    attempt(id, || objects::set_surface(id, object, friction, bounce))
 }
 
 unsafe extern "C" fn api_draw_in_world(
@@ -1027,6 +1100,7 @@ unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
     ask((), || {
         objects::free(id, object);
         lamps::free(id, object);
+        insets::free(id, object);
         karts::free(id, object);
         sounds::free(id, object);
     });
@@ -1111,7 +1185,7 @@ questions! {
     api_track_position(point: Vec3) -> TrackPosition = state::track_position;
     api_track_pose(position: TrackPosition) -> Pose = state::track_pose;
     api_camera() -> Camera = camera::seen;
-    api_game_camera(index: i32) -> Camera = camera::game_camera;
+    api_game_camera(index: i32) -> Camera = viewpoint::player_camera;
     api_kart_look(kart: i32) -> KartLook = state::kart_look;
     api_recording() -> TimeSpan = replay::recording;
     api_replay() -> Replay = replay::replay;
@@ -1145,4 +1219,5 @@ lists! {
     api_pit_stalls() -> Pose = places::pit_stalls;
     api_grid() -> Pose = places::grid;
     api_checkpoints() -> Checkpoint = places::checkpoints;
+    api_track_objects() -> TrackObject = track_objects::list;
 }

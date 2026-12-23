@@ -6,8 +6,8 @@ use std::ffi::c_int;
 
 use krp_script_hook_sdk::{Mount, Pose, Vec3};
 
-use crate::objects::{self, Matrix};
-use crate::{game, karts, looks, state};
+use crate::camera::{Matrix, pose};
+use crate::{game, karts, looks, objects, state};
 
 /// Works out where a part of a model is, with what the model hangs on and its animation.
 const PART_MATRIX: c_int = 124;
@@ -34,16 +34,6 @@ pub struct Place {
     pub pose: Pose,
     /// The view that must not show what is there; `0` for none
     pub hidden_view: c_int,
-}
-
-fn pose([x, y, z, _]: Matrix) -> Pose {
-    let column = |index: usize| Vec3::new(x[index], y[index], z[index]);
-    Pose {
-        right: column(0),
-        up: column(1),
-        forward: column(2),
-        position: column(3),
-    }
 }
 
 /// A pose that is seen from another one, in the world.
@@ -90,7 +80,7 @@ pub fn find(kart: i32, mount: Mount) -> Option<Place> {
         let pose = match mount {
             Mount::CHASSIS => {
                 let (_, model) = model_at(CHASSIS)?;
-                let mut pose = pose(objects::read(model + MATRIX));
+                let mut pose = pose(&objects::read(model + MATRIX));
                 let [x, y, z]: [f32; 3] = objects::read(block + CHASSIS_OFFSET);
                 pose.position = pose.point(Vec3::new(-x, -y, -z));
                 pose
@@ -101,11 +91,14 @@ pub fn find(kart: i32, mount: Mount) -> Option<Place> {
             | Mount::REAR_RIGHT_WHEEL => {
                 let index = (mount.0 - Mount::FRONT_LEFT_WHEEL.0) as usize;
                 let (_, model) = model_at(WHEELS + 4 * index)?;
-                pose(objects::read(model + MATRIX))
+                pose(&objects::read(model + MATRIX))
             }
             Mount::STEERING_WHEEL => {
                 let (chassis, _) = model_at(CHASSIS)?;
-                let wheel = pose(part_matrix(chassis, objects::read(block + STEERING_WHEEL))?);
+                let wheel = pose(&part_matrix(
+                    chassis,
+                    objects::read(block + STEERING_WHEEL),
+                )?);
                 // Its x goes to the top, its y to the driver and its z to the left
                 Pose {
                     right: wheel.forward * -1.0,
@@ -119,7 +112,7 @@ pub fn find(kart: i32, mount: Mount) -> Option<Place> {
                 // Moves it to the driver's head, on which the engine puts it only when it draws
                 part_matrix(helmet, 1)?;
                 hidden_view = objects::read(model + HIDDEN_VIEW);
-                let head = pose(objects::read(model + MATRIX));
+                let head = pose(&objects::read(model + MATRIX));
                 // As the driver's bones: its x goes to the crown, its y to the right and its z back
                 Pose {
                     right: head.up,
