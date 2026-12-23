@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::input;
@@ -32,6 +33,16 @@ pub unsafe fn hook(window: HWND) {
         let before = GetWindowLongPtrA(window, GWLP_WNDPROC);
         HOOKED.set(Some(Hooked { window, before }));
         SetWindowLongPtrA(window, GWLP_WNDPROC, procedure as *const () as isize);
+    }
+}
+
+/// Whether the player uses the game right now, and no other program.
+pub fn has_focus() -> bool {
+    let mut process = 0;
+    // SAFETY: always safe to call; without a window in front it leaves the zero.
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
+        process == GetCurrentProcessId()
     }
 }
 

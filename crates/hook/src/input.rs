@@ -8,26 +8,18 @@
 use std::cell::RefCell;
 
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Button, Control, Focus, Hotkey, Key, Mouse, SCREEN_HEIGHT};
+use krp_script_hook_sdk::{BoundInput, Button, Control, Focus, Hotkey, Key, Mouse, SCREEN_HEIGHT};
 use windows_sys::Win32::Foundation::{LPARAM, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::game::{self, EngineCall};
-use crate::{ansi, screen};
+use crate::{ansi, bindings, screen};
 
 /// Not `0` while a text field of the game has the focus.
 const TEXT_FOCUS: usize = 0x663610;
 const KEYS_DOWN: usize = 0x663620;
 const KEYS_PRESSED: usize = 0x663820;
 const KEYS_RELEASED: usize = 0x663920;
-/// The engine's handles of the driving controls, one `int` each.
-const CONTROLS: usize = 0x66DBC0;
-const CONTROL_COUNT: i32 = 32;
-/// The engine's records of what the controls are bound to.
-const BINDINGS: usize = 0x9797C0;
-const BINDING_SIZE: usize = 336;
-/// As many as were in use, and some more; unused ones are marked.
-const BINDING_COUNT: usize = 64;
 
 const KEY_PRESSED: u32 = 703;
 const KEY_DOWN: u32 = 704;
@@ -197,35 +189,16 @@ pub fn used_by_game(hotkey: Hotkey) -> Option<String> {
     {
         return Some((*use_).to_owned());
     }
-    if !game::is_hooked() {
-        return None;
-    }
-    (0..BINDING_COUNT)
-        .map(|index| BINDINGS + BINDING_SIZE * index)
-        .find_map(|binding| {
-            const KEYBOARD: i32 = 1;
-            // SAFETY: static data.
-            unsafe {
-                let int = |offset: usize| game::read::<i32>(binding + offset);
-                let count = int(0x30).clamp(0, 2) as usize;
-                let is_bound = int(0) != 0
-                    && int(0x34) == KEYBOARD
-                    && [0x6C, 0x70][..count]
-                        .iter()
-                        .any(|key| int(*key) == hotkey.key.0);
-                is_bound.then(|| {
-                    let name: [u8; 32] = game::read(binding + 0xC);
-                    let end = name.iter().position(|byte| *byte == 0).unwrap_or(32);
-                    format!("the control {}", ansi::decode(&name[..end]))
-                })
-            }
-        })
+    bindings::user(BoundInput::Key(hotkey.key)).map(|name| format!("the control {name}"))
+}
+
+/// Whether another script has the mouse, the keyboard and all controls.
+pub fn is_all_taken_from(script: ScriptId) -> bool {
+    with(|input| matches!(input.focus, Some((owner, Focus::EVERYTHING)) if owner != script))
 }
 
 pub fn key(script: ScriptId, key: Key) -> Button {
-    let belongs_to_other =
-        with(|input| matches!(input.focus, Some((owner, Focus::EVERYTHING)) if owner != script));
-    if belongs_to_other || is_typing() {
+    if is_all_taken_from(script) || is_typing() {
         Button::default()
     } else {
         state(key)
@@ -233,19 +206,13 @@ pub fn key(script: ScriptId, key: Key) -> Button {
 }
 
 pub fn control(control: Control) -> f32 {
-    if game::is_hooked() && (0..CONTROL_COUNT).contains(&control.0) {
-        let mut value = 0.0_f32;
+    let mut value = 0.0_f32;
+    if let Some(handle) = bindings::handle(control) {
         // From the engine itself: the game's copy is empty while a script has everything.
-        // SAFETY: static data; the index is checked. The engine writes one number, and refuses
-        // handles that it doesn't know.
-        unsafe {
-            let handle: i32 = game::read(CONTROLS + 4 * control.0 as usize);
-            game::engine()(CONTROL_VALUE as i32, handle, &raw mut value);
-        }
-        value
-    } else {
-        0.0
+        // SAFETY: the engine writes one number, and refuses handles that it doesn't know.
+        unsafe { game::engine()(CONTROL_VALUE as i32, handle, &raw mut value) };
     }
+    value
 }
 
 /// Takes the input, or returns the script that has it.
