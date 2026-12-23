@@ -36,6 +36,8 @@ const SLOT_COUNT: usize = 50;
 const LOCAL_SLOT: usize = 0x67AD10;
 /// In a slot: the copy of the vehicle's state that the game keeps for each kart.
 const LIVE_BLOCK: usize = 0x85A4;
+/// In a slot: the handle of the kart's description.
+const DESCRIPTION: usize = 0x9EBC;
 /// The recorder's table of drivers, the only place with the names of a replay's karts.
 const RECORDED: usize = 0x606568;
 const RECORDED_SIZE: usize = 452;
@@ -511,7 +513,7 @@ pub fn bodywork_parts(race_number: i32) -> Option<Vec<BodyworkPart>> {
 pub fn description(race_number: i32) -> Option<i32> {
     let slot = slot(race_number).filter(|slot| has_models(*slot))?;
     // SAFETY: the slots are static data.
-    Some(unsafe { game::read(slot + 0x9EBC) })
+    Some(unsafe { game::read(slot + DESCRIPTION) })
 }
 
 /// The current session, if the event has filled a record of it.

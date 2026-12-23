@@ -299,7 +299,8 @@ fn remote_hits() -> Vec<Touch> {
 
 /// Everything that karts touch, or have touched since the game last drew the track.
 fn touches() -> Vec<Touch> {
-    if !state::has_sessions() {
+    // A replay of the running session shows the karts elsewhere
+    if !state::has_sessions() || state::is_replay(&state::screen()) {
         return vec![];
     }
     let entries: [[u8; CONTACT_SIZE]; CONTACT_COUNT] = in_world(CONTACTS);

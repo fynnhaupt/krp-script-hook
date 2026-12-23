@@ -60,11 +60,13 @@ impl Watched {
 }
 
 /// For scripts that have just started: tells them of the event if one is open. The next [`watch`]
-/// tells the session and the drivers again.
+/// tells the session, the drivers and what touches again.
 pub fn tell_open() {
     let kind = state::opened();
     if kind != EventKind::NONE {
         WATCHED.take();
+        contacts::close();
+        parts::close();
         host::event(Event::Opened(kind));
     }
 }

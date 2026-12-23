@@ -302,7 +302,7 @@ pub struct Wheel {
 /// The state of a kart on the track.
 ///
 /// The game knows less about other players' karts and karts in a replay: fields marked "only for
-/// the player's kart" are `0` for them.
+/// the player's kart" are `0` for them. A spawned kart has these too.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KartState {

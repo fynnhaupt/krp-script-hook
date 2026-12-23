@@ -79,8 +79,9 @@ impl Context {
     /// What a kart touches right now, by its race number. A wall, an object or another kart comes
     /// several times if several parts of the kart touch it, such as the body and a wheel.
     ///
-    /// The ground doesn't count, nor do the solid boxes of scripts: the game doesn't keep contacts
-    /// with [those](Self::create_solid_box). It keeps at most 20 contacts of all karts together.
+    /// The ground and cones don't count, nor do the [solid boxes](Self::create_solid_box) of
+    /// scripts: the game doesn't keep contacts with them. It keeps at most 20 contacts of all karts
+    /// together. Empty while the player watches a replay.
     ///
     /// **Karts of other players** are where the network says, so what they touch here can differ
     /// from what happens in their own game. Between two of them the game notes only when they first
@@ -98,14 +99,15 @@ impl Context {
         fill(|out, room| unsafe { (self.api.bodywork_parts)(self.script, number, out, room) })
     }
 
-    /// What a kart is built for, by its race number.
+    /// What a kart is built for, by its race number. A spawned kart has the limiter that a
+    /// [script sets](Self::set_kart_value).
     pub fn kart_info(&self, number: i32) -> Option<KartInfo> {
         // SAFETY: on the main thread, with a place for the answer.
         self.ask(|out| unsafe { (self.api.kart_info)(self.script, number, out) })
     }
 
     /// The torque of a kart's engine over its speed, by the kart's race number, the lowest speed
-    /// first.
+    /// first. A spawned kart has it with the power that a [script sets](Self::set_kart_value).
     pub fn torque_curve(&self, number: i32) -> Vec<TorquePoint> {
         // SAFETY: on the main thread, with room for as many as it says.
         fill(|out, room| unsafe { (self.api.torque_curve)(self.script, number, out, room) })

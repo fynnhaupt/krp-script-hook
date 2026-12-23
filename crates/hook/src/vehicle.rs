@@ -170,12 +170,16 @@ impl Vehicle {
         (object != 0).then_some(Self { handle, object })
     }
 
+    /// How many points there are in the curve at this place.
+    fn torque_points(self, curve: usize) -> usize {
+        let count = self.read::<i32>(TORQUE_POINTS).clamp(0, MOST_TORQUE_POINTS) as usize;
+        if curve == 0 { 0 } else { count }
+    }
+
     /// The torque curve as the hook finds it: with a changed power if a script holds it.
     pub fn torque_curve(self) -> Vec<TorquePoint> {
-        let count = self.read::<i32>(TORQUE_POINTS).clamp(0, MOST_TORQUE_POINTS) as usize;
         let curve: usize = self.read(TORQUE_CURVE);
-        let count = if curve == 0 { 0 } else { count };
-        (0..count)
+        (0..self.torque_points(curve))
             .map(|point| {
                 // SAFETY: the list has this many points of an engine speed and a torque.
                 let [speed, torque]: [f32; 2] = unsafe { read(curve + 8 * point) };
@@ -202,7 +206,7 @@ impl Vehicle {
         self.object
     }
 
-    pub fn is_simulated(self) -> bool {
+    fn is_simulated(self) -> bool {
         self.read::<i32>(IS_SIMULATED) != 0
     }
 
@@ -1081,12 +1085,8 @@ fn changes(what: What, target: Target, amount: f32) -> Vec<(usize, Change)> {
             (at(LIMITER_COUNT), Change::AtLeast(1)),
         ],
         KartValue::POWER => {
-            let points = vehicle
-                .read::<i32>(TORQUE_POINTS)
-                .clamp(0, MOST_TORQUE_POINTS) as usize;
-            let points = if target.curve == 0 { 0 } else { points };
             // Each point is an engine speed and a torque
-            (0..points)
+            (0..vehicle.torque_points(target.curve))
                 .map(|point| (target.curve + 8 * point + 4, Change::Times(amount)))
                 .collect()
         }
