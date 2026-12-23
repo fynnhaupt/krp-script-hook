@@ -29,7 +29,7 @@ pub struct InstalledKart {
 pub struct InstalledTrack {
     /// Its id, the name of its folder, as in [`TrackInfo::id`](crate::TrackInfo::id).
     pub id: Text<32>,
-    /// The layout, empty if the track has only one.
+    /// The layout, empty for the main one.
     pub layout: Text<32>,
     /// Its name for players.
     pub name: Text<64>,

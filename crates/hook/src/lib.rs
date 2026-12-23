@@ -95,6 +95,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
         FRAME => protect("the frame", frame),
         weather::BAKE => {
             protect("the light of the track", weather::bake);
+            call.answer = 0;
             return true;
         }
         READ_MESSAGE => protect("a session message", session_message::receive),

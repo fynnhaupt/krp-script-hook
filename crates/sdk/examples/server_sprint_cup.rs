@@ -29,8 +29,15 @@ struct SprintCup {
     admins: Vec<String>,
     /// By GUID: the name and the points
     points: BTreeMap<String, (String, u32)>,
-    /// The leader of the final has finished
-    is_decided: bool,
+    /// What the drivers get for the final whose leader has finished
+    awards: Option<Vec<Award>>,
+}
+
+/// Points for a driver, who may have left by the time they count.
+struct Award {
+    guid: String,
+    name: String,
+    points: u32,
 }
 
 fn say(context: &mut Context, text: &str) {
@@ -67,30 +74,53 @@ fn set_programme(context: &mut Context) -> Result<()> {
     context.restart_event(&plan)
 }
 
-impl SprintCup {
-    fn add(&mut self, context: &Context, number: i32, points: u32) {
-        let drivers = context.drivers();
+/// What the drivers get for the final as it stands.
+fn awards(context: &Context) -> Vec<Award> {
+    let drivers = context.drivers();
+    let mut awards = vec![];
+    let mut add = |number: i32, points: u32| {
         if let Some(driver) = drivers.iter().find(|driver| driver.number == number) {
-            let entry = self.points.entry(driver.guid.to_string()).or_default();
-            entry.0 = driver.name.to_string();
-            entry.1 += points;
+            awards.push(Award {
+                guid: driver.guid.to_string(),
+                name: driver.name.to_string(),
+                points,
+            });
+        }
+    };
+    for standing in context.standings() {
+        let place = standing.position as usize - 1;
+        if standing.state == DriverState::RACING
+            && standing.laps > 0
+            && let Some(points) = POINTS.get(place)
+        {
+            add(standing.number, *points);
         }
     }
+    // The game keeps the results of the qualifying during the race
+    let qualifying = context.standings_of(SessionKind::QUALIFYING, 0);
+    if let Some(fastest) = qualifying.first().filter(|standing| standing.best_lap > 0) {
+        add(fastest.number, 1);
+    }
+    awards
+}
 
+/// Whether the leader of the final has finished, and others may still drive.
+fn is_final_over(context: &Context) -> bool {
+    context
+        .session()
+        .is_some_and(|now| now.kind == SessionKind::FINAL && now.state == SessionState::OVER)
+}
+
+impl SprintCup {
+    /// Adds the points of the final, once.
     fn score(&mut self, context: &mut Context) {
-        for standing in context.standings() {
-            let place = standing.position as usize - 1;
-            if standing.state == DriverState::RACING
-                && standing.laps > 0
-                && let Some(points) = POINTS.get(place)
-            {
-                self.add(context, standing.number, *points);
-            }
-        }
-        // The game keeps the results of the qualifying during the race
-        let qualifying = context.standings_of(SessionKind::QUALIFYING, 0);
-        if let Some(fastest) = qualifying.first().filter(|standing| standing.best_lap > 0) {
-            self.add(context, fastest.number, 1);
+        let Some(awards) = self.awards.take() else {
+            return;
+        };
+        for award in awards {
+            let entry = self.points.entry(award.guid).or_default();
+            entry.0 = award.name;
+            entry.1 += award.points;
         }
         let mut table: Vec<_> = self.points.values().cloned().collect();
         table.sort_by_key(|(_, points)| std::cmp::Reverse(*points));
@@ -107,7 +137,7 @@ impl Script for SprintCup {
         Ok(Self {
             admins: admins.split_whitespace().map(str::to_owned).collect(),
             points: BTreeMap::new(),
-            is_decided: false,
+            awards: None,
         })
     }
 
@@ -119,16 +149,16 @@ impl Script for SprintCup {
                     say(context, &format!("Number {first} starts from the pole!"));
                 }
             }
-            Event::SessionStarted { .. } => self.is_decided = false,
-            Event::SessionState(SessionState::OVER) => {
-                let session = context.session();
-                self.is_decided = session.is_some_and(|now| now.kind == SessionKind::FINAL);
-            }
-            // Now the others have finished too. A final that somebody ends early has no `OVER`.
-            Event::SessionState(SessionState::COMPLETED) if self.is_decided => {
-                self.is_decided = false;
+            // Now the others have finished too. A final that somebody ends early has no `OVER`, and
+            // so no points.
+            Event::SessionState(SessionState::COMPLETED) => {
+                if self.awards.is_some() {
+                    self.awards = Some(awards(context));
+                }
                 self.score(context);
             }
+            // Somebody didn't wait for that, and the results are gone
+            Event::EventStarted | Event::SessionStarted { .. } => self.score(context),
             Event::Chat(chat)
                 if &*chat.text == "/sprint"
                     && self
@@ -141,6 +171,13 @@ impl Script for SprintCup {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn frame(&mut self, context: &mut Context) {
+        // Until the end others can still finish, and an event that starts again has no results
+        if is_final_over(context) {
+            self.awards = Some(awards(context));
         }
     }
 }

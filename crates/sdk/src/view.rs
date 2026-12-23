@@ -17,7 +17,8 @@ codes! {
         NAMES = 1,
         /// The flags, in a session with others. Shown, they always are on the HUD, and not in the
         /// hands of the marshals. Hidden, they are only with the marshals: a script that hides them
-        /// should show the player some other way what they say.
+        /// should show the player some other way what they say. [`Context::flags`](crate::Context::flags)
+        /// tells all but the blue flag.
         FLAGS = 2,
         /// The frame rate, on every screen.
         FRAME_RATE = 3,

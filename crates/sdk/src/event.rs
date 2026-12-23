@@ -135,7 +135,8 @@ impl Context {
         self.list(self.api.racing_line)
     }
 
-    /// The places in the pit where karts stand, each facing as its kart does.
+    /// The middle of each pit stall, facing as its kart does. The game puts a kart ahead of the
+    /// middle, with its front wheels at the front end of the stall.
     pub fn pit_stalls(&self) -> Vec<Pose> {
         self.list(self.api.pit_stalls)
     }

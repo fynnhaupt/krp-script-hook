@@ -16,6 +16,9 @@ const FREE: c_int = 183;
 const POINT: c_int = 1;
 const SPOT: c_int = 2;
 
+/// The number that the sun has to get
+const SUN: c_int = 0;
+
 const RECORDS: usize = 0x96F540;
 const RECORD_SIZE: usize = 60;
 
@@ -97,6 +100,30 @@ fn write(light: c_int, record: Record) {
     unsafe { game::write(RECORDS + RECORD_SIZE * light as usize, record) };
 }
 
+fn create_light(kind: c_int) -> Option<c_int> {
+    let mut handle: c_int = 0;
+    // SAFETY: the engine writes a number.
+    let failed = unsafe { game::engine()(CREATE, &raw mut handle, kind) };
+    (failed == 0).then_some(handle)
+}
+
+fn free_light(handle: c_int) {
+    // SAFETY: the engine gave this number.
+    unsafe { game::engine()(FREE, handle) };
+}
+
+/// Creates a light, but never the first of the engine's: it takes the direction of all shadows from
+/// that one, so it must stay free for the sun, which comes only after the event has opened.
+fn beside_sun(create: impl Fn() -> Option<c_int>, free: impl Fn(c_int)) -> Option<c_int> {
+    let first = create()?;
+    if first != SUN {
+        return Some(first);
+    }
+    let next = create();
+    free(first);
+    next
+}
+
 pub fn create(script: ScriptId, light: &LampLight) -> Result<u32, Refusal> {
     let record = Record::new(light)?;
     if !state::is_open() {
@@ -107,12 +134,8 @@ pub fn create(script: ScriptId, light: &LampLight) -> Result<u32, Refusal> {
             "there are {MOST_LAMPS} lamps already"
         )));
     }
-    let mut handle: c_int = 0;
-    // SAFETY: the engine writes a number.
-    let failed = unsafe { game::engine()(CREATE, &raw mut handle, record.kind) };
-    if failed != 0 {
-        return Err("the game has no room for another lamp".into());
-    }
+    let handle = beside_sun(|| create_light(record.kind), free_light)
+        .ok_or("the game has no room for another lamp")?;
     write(handle, record);
     let number = objects::next_number();
     LAMPS.with_borrow_mut(|lamps| lamps.insert(number, (script, handle)));
@@ -135,8 +158,7 @@ fn free_all(fits: impl Fn(ScriptId, u32) -> bool) {
             .collect()
     });
     for (_, (_, handle)) in gone {
-        // SAFETY: the engine gave this number.
-        unsafe { game::engine()(FREE, handle) };
+        free_light(handle);
     }
 }
 
@@ -213,6 +235,30 @@ mod tests {
         assert_eq!((beam.kind, beam.direction), (SPOT, [0.0, 1.0, 0.0]));
         assert!((beam.outer - 45.0_f32.to_radians().cos()).abs() < 1e-6);
         assert!(beam.inner > beam.outer);
+    }
+
+    #[test]
+    fn the_first_light_stays_free_for_the_sun() {
+        for (size, before, lamp) in [
+            (3, vec![], Some(1)),
+            (3, vec![0], Some(1)),
+            (3, vec![1], Some(2)),
+            (1, vec![], None),
+            (1, vec![0], None),
+        ] {
+            let taken = RefCell::new(before.clone());
+            let create = || {
+                let mut taken = taken.borrow_mut();
+                let free = (0..size).find(|light| !taken.contains(light))?;
+                taken.push(free);
+                Some(free)
+            };
+            let made = beside_sun(create, |light| {
+                taken.borrow_mut().retain(|one| *one != light)
+            });
+            assert_eq!(made, lamp, "{before:?}");
+            assert_eq!(taken.borrow().contains(&SUN), before.contains(&SUN));
+        }
     }
 
     #[test]

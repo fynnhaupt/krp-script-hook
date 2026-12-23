@@ -583,7 +583,8 @@ impl Context {
     }
 
     /// Ends the session that runs, and starts this one 5 seconds later: practice, qualifying,
-    /// warmup, prefinal or final. Its length is that of the server's settings.
+    /// warmup, prefinal or final. Its length is that in
+    /// [`event_settings`](Self::event_settings).
     ///
     /// Needs a race event, not a testing day, and at least one driver. With `pause_session` in the
     /// server's settings, later sessions than that can't be started. Drivers on the track are
