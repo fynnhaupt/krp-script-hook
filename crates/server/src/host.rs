@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use krp_script_hook_host::scripts::{
-    self, Kind, answer, api_folder, api_last_error, api_log, api_name, ask, give, give_list,
+    self, Kind, api_folder, api_last_error, api_log, api_name, ask, attempt, give, give_list,
 };
-use krp_script_hook_sdk::abi::{ENTRY as PLAYER_ENTRY, FAILED};
+use krp_script_hook_sdk::abi::ENTRY as PLAYER_ENTRY;
 use krp_script_hook_sdk::server::abi::{self, Api, Bytes, Plan, ScriptId, Status, Str};
 use krp_script_hook_sdk::server::{
     Checkpoint, Driver, EventPlan, EventSettings, HookVersion, Kart, KartSetup, Penalty, Player,
@@ -13,10 +13,12 @@ use krp_script_hook_sdk::server::{
 };
 use krp_script_hook_sdk::{
     Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, TrackInfo,
-    TrackPosition, Vec3,
+    TrackPosition, Vec3, Weather,
 };
 
-use crate::{chat, event, messages, penalties, players, server, sessions, setups, state, track};
+use crate::{
+    chat, event, messages, penalties, players, server, sessions, setups, state, track, weather,
+};
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
 
@@ -68,6 +70,11 @@ static API: Api = Api {
     starting_grid: api_starting_grid,
     penalties: api_penalties,
     setup: api_setup,
+    track_wetness: api_track_wetness,
+    set_track_wetness: api_set_track_wetness,
+    reset_track_surface: api_reset_track_surface,
+    hold_weather: api_hold_weather,
+    release_weather: api_release_weather,
 };
 
 static KIND: Kind = Kind {
@@ -79,8 +86,7 @@ static KIND: Kind = Kind {
         PLAYER_ENTRY,
         "a script for players: it belongs into the scripts folder of a player's game",
     ),
-    // A server script owns nothing in the server
-    forget: |_| {},
+    forget: weather::release,
 };
 
 /// Sets where the scripts are.
@@ -126,13 +132,6 @@ unsafe extern "C" fn api_track(_id: ScriptId, out: *mut TrackInfo) -> Status {
 unsafe extern "C" fn api_tracks(_id: ScriptId, out: *mut Track, room: usize) -> usize {
     // SAFETY: the script passes a list with this much room.
     unsafe { give_list(out, room, event::tracks) }
-}
-
-/// Does something for a script. The game tells the hook at once what that causes, and may crash,
-/// so the state of the scripts must not be borrowed meanwhile.
-fn attempt(id: ScriptId, action: impl FnOnce() -> Result<(), String>) -> Status {
-    let result = ask(Err("the hook failed".to_owned()), action);
-    answer(id, |_| result.map_err(|error| (FAILED, error)))
 }
 
 unsafe extern "C" fn api_send_chat(id: ScriptId, text: Str) -> Status {
@@ -366,4 +365,26 @@ unsafe extern "C" fn api_pit_stalls(_id: ScriptId, out: *mut Pose, room: usize) 
 unsafe extern "C" fn api_grid(_id: ScriptId, out: *mut Pose, room: usize) -> usize {
     // SAFETY: the script passes a list with this much room.
     unsafe { give_list(out, room, track::grid) }
+}
+
+unsafe extern "C" fn api_track_wetness(_id: ScriptId, out: *mut f32) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, weather::track_wetness) }
+}
+
+unsafe extern "C" fn api_set_track_wetness(id: ScriptId, wetness: f32) -> Status {
+    attempt(id, || weather::set_track_wetness(wetness))
+}
+
+unsafe extern "C" fn api_reset_track_surface(id: ScriptId) -> Status {
+    attempt(id, weather::reset_track_surface)
+}
+
+unsafe extern "C" fn api_hold_weather(id: ScriptId, to: *const Weather) -> Status {
+    // SAFETY: the script passes weather.
+    attempt(id, || weather::hold(id, unsafe { &*to }))
+}
+
+unsafe extern "C" fn api_release_weather(id: ScriptId) {
+    ask((), || weather::release(id));
 }

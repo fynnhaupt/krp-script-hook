@@ -4,8 +4,8 @@ use std::ffi::c_char;
 use std::path::{Path, PathBuf};
 
 use krp_script_hook_host::scripts::{
-    self, Host, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, copy,
-    give, give_list, with,
+    self, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, attempt, copy,
+    give, give_list, taken, with,
 };
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
@@ -224,12 +224,6 @@ unsafe extern "C" fn api_is_alone(_id: ScriptId) -> bool {
     ask(false, state::is_alone)
 }
 
-/// The error for what another script has.
-fn taken(host: &Host, owner: ScriptId) -> (Status, String) {
-    let owner = host.script(owner).map(|script| script.name.clone());
-    (abi::TAKEN, owner.unwrap_or_default())
-}
-
 unsafe extern "C" fn api_register_hotkey(id: ScriptId, hotkey: Hotkey) -> Status {
     let status = answer(id, |host| {
         input::register_hotkey(id, hotkey).map_err(|owner| taken(host, owner))
@@ -350,18 +344,6 @@ unsafe extern "C" fn api_create_image(
 
 unsafe extern "C" fn api_free_image(id: ScriptId, image: u32) {
     ask((), || screen::free_image(id, image));
-}
-
-/// Changes something about a kart or the world.
-fn attempt(id: ScriptId, change: impl FnOnce() -> Result<(), Refusal>) -> Status {
-    // Not inside `answer`: a fault in the game or in the script's data would leave the state borrowed
-    let result = ask(Err("the hook failed".into()), change);
-    answer(id, |host| {
-        result.map_err(|refusal| match refusal {
-            Refusal::Taken(owner) => taken(host, owner),
-            Refusal::Failed(reason) => (abi::FAILED, reason),
-        })
-    })
 }
 
 unsafe extern "C" fn api_hold_control(id: ScriptId, control: Control, value: f32) -> Status {
@@ -845,7 +827,7 @@ unsafe fn create(
         let number = make()?;
         // SAFETY: guaranteed by the caller.
         unsafe { out.write(number) };
-        Ok(())
+        Ok::<_, Refusal>(())
     })
 }
 

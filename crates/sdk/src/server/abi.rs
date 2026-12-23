@@ -12,13 +12,13 @@ use super::data::{
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
     Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, Text,
-    TrackInfo, TrackPosition, Vec3,
+    TrackInfo, TrackPosition, Vec3, Weather,
 };
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 6 };
+pub const VERSION: Version = Version { major: 0, minor: 7 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -187,6 +187,16 @@ pub struct Api {
         unsafe extern "C" fn(ScriptId, number: i32, out: *mut Penalty, room: usize) -> usize,
     /// See [`Context::setup`](super::Context::setup).
     pub setup: unsafe extern "C" fn(ScriptId, number: i32, out: *mut KartSetup) -> Status,
+    /// See [`Context::track_wetness`](super::Context::track_wetness).
+    pub track_wetness: Ask<f32>,
+    /// See [`Context::set_track_wetness`](super::Context::set_track_wetness).
+    pub set_track_wetness: unsafe extern "C" fn(ScriptId, wetness: f32) -> Status,
+    /// See [`Context::reset_track_surface`](super::Context::reset_track_surface).
+    pub reset_track_surface: unsafe extern "C" fn(ScriptId) -> Status,
+    /// See [`Context::hold_weather`](super::Context::hold_weather).
+    pub hold_weather: unsafe extern "C" fn(ScriptId, *const Weather) -> Status,
+    /// See [`Context::release_weather`](super::Context::release_weather).
+    pub release_weather: unsafe extern "C" fn(ScriptId),
 }
 
 impl std::fmt::Debug for Api {
