@@ -1,6 +1,7 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
-//! in a file of that name. It logs every event and message; one with the name `do` is a command.
+//! in a file of that name, and `welcome.txt` goes to the next player who runs the counterpart. It logs
+//! every event and message; one with the name `do` is a command.
 
 #[path = "../../hook/examples/stream/mod.rs"]
 mod stream;
@@ -112,6 +113,23 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
                 player => context.send_message_to(PlayerId(number(player)), name, text.as_bytes()),
             }
         }
+        "share" => {
+            let mut words = rest.splitn(3, ' ');
+            let [to, key, value] = [0; 3].map(|_| words.next().unwrap_or_default());
+            let value = value.as_bytes();
+            match to {
+                "all" => context.set_state(key, value),
+                player => context.set_player_state(PlayerId(number(player)), key, value),
+            }
+        }
+        "unshare" => {
+            let (to, key) = rest.split_once(' ').unwrap_or((rest, ""));
+            match to {
+                "all" => context.clear_state(key),
+                player => context.clear_player_state(PlayerId(number(player)), key),
+            }
+            Ok(())
+        }
         "kick" => context.kick(PlayerId(number(rest))),
         "ban" => context.ban(PlayerId(number(rest))),
         "close" => context.close_server(),
@@ -175,8 +193,9 @@ impl Script for TestScript {
             let log = context.log();
             if let Some(arguments) = command.strip_prefix("stream ") {
                 let numbers: Vec<_> = arguments.split(' ').flat_map(str::parse).collect();
-                if let [player, count] = numbers[..] {
-                    self.stream = Some((PlayerId(player), Stream::new(count as u32)));
+                if let [player, count, ref size @ ..] = numbers[..] {
+                    let size = size.first().map_or(800, |size| *size as usize);
+                    self.stream = Some((PlayerId(player), Stream::new(count as u32, size)));
                 }
                 continue;
             }
@@ -188,6 +207,11 @@ impl Script for TestScript {
             if let Some(player) = command.strip_prefix("away ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {}", context.is_away(player)));
+                continue;
+            }
+            if let Some(player) = command.strip_prefix("hook ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {:?}", context.hook_version(player)));
                 continue;
             }
             if let Some(number) = command.strip_prefix("kart ") {
@@ -234,6 +258,14 @@ impl Script for TestScript {
 
     fn event(&mut self, context: &mut Context, event: &Event) {
         context.log().info(format!("{event:?}"));
+        // As early as a script can: the text is a message for the player
+        if let Event::CounterpartStarted(player) = event {
+            let text = take(context, "welcome.txt");
+            if !text.is_empty() {
+                let result = context.send_message_to(player.id, "welcome", text.as_bytes());
+                context.log().info(format!("welcome: {result:?}"));
+            }
+        }
         let command = take(context, "event.txt");
         if act(context, &command).is_none() {
             misbehave(&command);

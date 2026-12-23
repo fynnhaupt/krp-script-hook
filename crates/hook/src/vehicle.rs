@@ -14,12 +14,14 @@ use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, Vec3, WorldValue};
 
 use crate::game::{self, EngineCall};
-use crate::{karts, state};
+use crate::{forces, karts, state};
 
 /// The server's rule against aids. The game doesn't send them then.
 const NO_AIDS: usize = 0x67BA38;
 /// The ODE world of the player's kart, as a pointer.
 const WORLD: usize = 0x95A0E0;
+/// In that world, in kg/m³.
+const AIR_DENSITY: usize = 0x95D444;
 const FIND_VEHICLE: usize = 0x1E90B0;
 const SET_POSITION: usize = 0x30DAE0;
 const SET_ROTATION: usize = 0x30DB30;
@@ -32,12 +34,20 @@ const PLACE: c_int = 481;
 const RESET: c_int = 482;
 const HOLD: c_int = 483;
 const STARTER_CALL: u32 = 507;
+/// The driver's arm and head: `(handle, part, action, amount)`.
+const GESTURE: u32 = 511;
+const ARM: i32 = 0;
 const SHIFT_UP: c_int = 499;
 const SHIFT_DOWN: c_int = 500;
 const BRAKE_BIAS: c_int = 502;
 const RADIATOR_COVER: c_int = 503;
 
 // Offsets in the vehicle object
+/// Whether karts behind it get less air.
+pub const SLIPSTREAM: usize = 0x22F90;
+/// The stiffness of the left front corner and then the right one.
+const FRONT_STIFFNESS: usize = 0x23328;
+const BALLAST: usize = 0x23920;
 const TANK: usize = 0x23940;
 const FUEL: usize = 0x23958;
 const RPS: usize = 0x23BE0;
@@ -45,6 +55,8 @@ const LIMITER_COUNT: usize = 0x23C1C;
 const LIMITER: usize = 0x23C20;
 const TORQUE_POINTS: usize = 0x23C40;
 const TORQUE_CURVE: usize = 0x23C48;
+const HAS_CLUTCH: usize = 0x23C8C;
+const CLUTCH_TORQUE: usize = 0x23C90;
 const ENGINE_TEMPERATURE: usize = 0x23CF8;
 const WATER_TEMPERATURE: usize = 0x23D20;
 const CYLINDER_TEMPERATURE: usize = 0x23D40;
@@ -57,6 +69,8 @@ const BIAS: usize = 0x23A0C;
 const BRAKING_SYSTEM: usize = 0x23A08;
 const GEAR_COUNT: usize = 0x2413C;
 const GEAR: usize = 0x24234;
+/// A `double`: teeth of the front sprocket for each of the rear one.
+const FINAL_DRIVE: usize = 0x24690;
 const AXLE_SPEED: usize = 0x246B0;
 const DRAG: usize = 0x249C4;
 const LIFT: usize = 0x249C8;
@@ -68,11 +82,14 @@ const WHEEL_SIZE: usize = 0x868;
 const IS_SIMULATED: usize = 0x37F90;
 /// The velocity of the kart, taken from its bodies in each step, as [`MATRIX`] is.
 const VELOCITY: usize = 0x37B60;
-const IS_FROZEN: usize = 0x37FA0;
+/// How fast it turns, about the axes of the world.
+const SPIN: usize = 0x37B70;
+pub const IS_FROZEN: usize = 0x37FA0;
 const FROZEN_AT: usize = 0x37FA4;
 
 // In a wheel
 const COLD_PRESSURE: usize = 0x18;
+const BEARING_FRICTION: usize = 0x20;
 const RADIUS: usize = 0x24;
 /// Where it touched the ground in the step before the last, and in the last one.
 const CONTACTS: [usize; 2] = [0x68C, 0x698];
@@ -84,15 +101,24 @@ const TREAD: usize = 0x7A0;
 const GRIPS: usize = 0x234;
 const SURFACES: usize = 14;
 
+/// In a collision space: what it is, and what it touches.
+const CATEGORY_BITS: usize = 0x78;
+const COLLIDE_BITS: usize = 0x7C;
+const GROUND_AND_WALLS: u32 = 0x3;
+/// The karts that are simulated here, and those of other players.
+const OWN_KARTS: u32 = 0x300;
+const ALL_KARTS: u32 = 0xF00;
+
 // In a body
+const BODY_MASS: usize = 0x48;
 const BODY_POSITION: usize = 0xC0;
 const BODY_ROTATION: usize = 0xD0;
 const BODY_VELOCITY: usize = 0x110;
 const BODY_SPIN: usize = 0x120;
 
 /// Faster than any kart; more makes the simulation fail.
-const TOP_SPEED: f32 = 300.0;
-const TOP_SPIN: f32 = 50.0;
+pub const TOP_SPEED: f32 = 300.0;
+pub const TOP_SPIN: f32 = 50.0;
 pub const FAR: f32 = 100_000.0;
 
 /// Why a script doesn't get what it wants.
@@ -211,7 +237,7 @@ pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
 }
 
 /// For what only has steps, such as on and off.
-fn check_whole(value: f32) -> Result {
+pub fn check_whole(value: f32) -> Result {
     if value == value.round() {
         Ok(())
     } else {
@@ -264,8 +290,36 @@ fn control_call(control: Control) -> Option<(u32, f32, f32)> {
         Control::TUCK => (508, 0.0, 1.0),
         Control::AIR_CHOKE => (509, 0.0, 1.0),
         Control::RADIATOR_ARM_COVER => (510, 0.0, 1.0),
+        _ => (arm_action(control).map(|_| GESTURE)?, 0.0, 1.0),
+    })
+}
+
+/// What the driver's arm does for a control.
+fn arm_action(control: Control) -> Option<i32> {
+    Some(match control {
+        Control::RAISE_ARM => 3,
+        Control::COMPLAIN => 4,
+        Control::WIN_GESTURE => 5,
+        Control::ANGRY_GESTURE => 6,
+        Control::THUMBS_UP => 7,
+        Control::VISOR_WIPE => 8,
         _ => return None,
     })
+}
+
+/// What the arm does with these gestures held, of which the first one that is on wins. One that is
+/// held off doesn't count from the player either.
+fn arm_of(wanted: i32, held: impl Iterator<Item = (i32, bool)>) -> i32 {
+    let mut wanted = wanted;
+    for (action, is_on) in held {
+        if is_on {
+            return action;
+        }
+        if wanted == action {
+            wanted = 0;
+        }
+    }
+    wanted
 }
 
 fn aid_call(aid: Aid) -> Option<u32> {
@@ -282,7 +336,7 @@ fn aid_call(aid: Aid) -> Option<u32> {
 }
 
 /// Sets what a script holds, unless another one holds it.
-fn hold<K: PartialEq, V>(
+pub fn hold<K: PartialEq, V>(
     list: &mut Vec<(ScriptId, K, V)>,
     script: ScriptId,
     what: K,
@@ -335,6 +389,44 @@ pub fn release_aid(script: ScriptId, aid: Aid) {
     });
 }
 
+/// Sets a control of a spawned kart, for which the game sends none.
+pub fn set_control(handle: i32, control: Control, value: f32) -> Result {
+    let arm = arm_action(control);
+    let call = match control {
+        Control::STARTER | Control::TUCK => control_call(control),
+        _ if arm.is_some() => control_call(control),
+        _ => None,
+    };
+    let Some((id, least, most)) = call else {
+        return Err(Refusal::Failed(format!("{control:?} can't be set")));
+    };
+    check_range(value, least..=most)?;
+    check_whole(value)?;
+    // SAFETY: the vehicle exists, and the calls take these numbers.
+    unsafe {
+        match arm {
+            Some(action) => {
+                let action = if value == 0.0 { 0 } else { action };
+                game::engine()(id as c_int, handle, ARM, action, 1.0_f64);
+            }
+            None => {
+                game::engine()(id as c_int, handle, value as c_int);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Switches an aid of a spawned kart, for which the game sends none.
+pub fn set_aid(handle: i32, aid: Aid, is_on: bool) -> Result {
+    let Some(id) = aid_call(aid).filter(|_| aid != Aid::AUTO_TYRE_CHANGE) else {
+        return Err(Refusal::Failed(format!("{aid:?} can't be set")));
+    };
+    // SAFETY: the vehicle exists, and the calls take one more number.
+    unsafe { game::engine()(id as c_int, handle, c_int::from(is_on)) };
+    Ok(())
+}
+
 /// Puts what the scripts hold into a call of the game that carries a control or an aid.
 pub fn change(call: &mut EngineCall) {
     let is_off = IS_OFF.get() && call.id() == STARTER_CALL;
@@ -346,6 +438,16 @@ pub fn change(call: &mut EngineCall) {
         return;
     }
     with_drive(|drive| {
+        if call.id() == GESTURE {
+            if call.argument(1) as i32 == ARM {
+                let held = drive
+                    .controls
+                    .iter()
+                    .filter_map(|(_, control, value)| Some((arm_action(*control)?, *value != 0.0)));
+                call.set_int(2, arm_of(call.argument(2) as i32, held));
+            }
+            return;
+        }
         for (_, control, value) in &drive.controls {
             if control_call(*control).is_some_and(|(id, ..)| id == call.id()) {
                 if ANALOG_CALLS.contains(&call.id()) {
@@ -379,7 +481,7 @@ pub fn shift(kart: i32, up: bool) -> Result {
 
 // ---- Place and motion ----
 
-fn dot(a: Vec3, b: Vec3) -> f32 {
+pub fn dot(a: Vec3, b: Vec3) -> f32 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
 
@@ -477,16 +579,22 @@ fn forget_moves(handle: i32) {
 /// Forgets a kart that is about to go for good, with what scripts hold of it.
 pub fn forget(kart: i32, handle: i32) {
     forget_moves(handle);
+    forces::forget(kart);
     HELD.with_borrow_mut(|held| {
         held.retain(|held| !matches!(held.what, What::Kart(own, _) if own == kart))
     });
 }
 
-fn velocity(vehicle: Vehicle) -> Vec3 {
+pub fn velocity(vehicle: Vehicle) -> Vec3 {
     moved(vehicle).map_or_else(|| vehicle.read(VELOCITY), |moved| moved.velocity)
 }
 
-fn pose(vehicle: Vehicle) -> Pose {
+/// How fast it turns, about the axes of the world.
+pub fn spin(vehicle: Vehicle) -> Vec3 {
+    vehicle.read(SPIN)
+}
+
+pub fn pose(vehicle: Vehicle) -> Pose {
     let matrix: Matrix = vehicle.read(MATRIX);
     if let Some(moved) = moved(vehicle) {
         return moved.pose;
@@ -500,11 +608,23 @@ fn pose(vehicle: Vehicle) -> Pose {
 }
 
 /// The parts that the kart is made of, each a body of the physics.
-fn bodies(vehicle: Vehicle) -> impl Iterator<Item = usize> {
+pub fn bodies(vehicle: Vehicle) -> impl Iterator<Item = usize> {
     BODIES
         .into_iter()
         .map(move |offset| vehicle.read::<usize>(offset))
         .filter(|body| *body != 0)
+}
+
+pub fn mass(body: usize) -> f32 {
+    // SAFETY: the callers got the body from its vehicle.
+    unsafe { read(body + BODY_MASS) }
+}
+
+/// # Safety
+/// The place must hold a `Vec3`, and the game must cope with the new one.
+pub unsafe fn add(place: usize, more: Vec3) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { write(place, read::<Vec3>(place) + more) };
 }
 
 pub fn place(kart: i32, position: Vec3, heading: f32, reset: bool) -> Result {
@@ -691,11 +811,21 @@ pub fn value(kart: i32, value: KartValue) -> Option<f32> {
         KartValue::RADIATOR_COVER if vehicle.has_radiator() => float(RADIATOR),
         KartValue::DRAG => float(DRAG),
         KartValue::LIFT => float(LIFT),
+        KartValue::BALLAST => float(BALLAST),
+        KartValue::FINAL_DRIVE => {
+            let ratio: f64 = vehicle.read(FINAL_DRIVE);
+            (ratio > 0.0).then(|| (1.0 / ratio) as f32)?
+        }
+        KartValue::CLUTCH_TORQUE if vehicle.read::<i32>(HAS_CLUTCH) != 0 => float(CLUTCH_TORQUE),
+        KartValue::WHEEL_DRAG => float(WHEELS + BEARING_FRICTION),
+        KartValue::SLIPSTREAM => vehicle.read::<i32>(SLIPSTREAM) as f32,
         KartValue::REV_LIMIT if vehicle.read::<i32>(LIMITER_COUNT) > 0 => float(LIMITER) * 60.0,
         KartValue::POWER
         | KartValue::FRONT_GRIP
         | KartValue::REAR_GRIP
+        | KartValue::FRONT_STIFFNESS
         | KartValue::WALLS
+        | KartValue::KARTS
         | KartValue::IGNITION => held().unwrap_or(1.0),
         KartValue::FROZEN => held().unwrap_or(0.0),
         _ => return None,
@@ -786,22 +916,52 @@ enum What {
     World(WorldValue),
 }
 
-/// What happens to a field of 4 bytes.
+/// What happens to a field, of 8 bytes for a `Double` and of 4 for the others.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Change {
     Float(f32),
+    Double(f64),
     Int(i32),
     Times(f32),
     AtLeast(i32),
+    /// Takes these bits away. Several held values can do that to one field
+    Without(u32),
 }
 
 impl Change {
-    fn apply(self, before: u32) -> u32 {
-        match self {
+    fn apply(self, before: u64) -> u64 {
+        let low = before as u32;
+        u64::from(match self {
+            Self::Double(value) => return value.to_bits(),
             Self::Float(value) => value.to_bits(),
             Self::Int(value) => value as u32,
-            Self::Times(factor) => (f32::from_bits(before) * factor).to_bits(),
-            Self::AtLeast(least) => (before as i32).max(least) as u32,
+            Self::Times(factor) => (f32::from_bits(low) * factor).to_bits(),
+            Self::AtLeast(least) => (low as i32).max(least) as u32,
+            Self::Without(bits) => low & !bits,
+        })
+    }
+
+    /// # Safety
+    /// The place must hold a field of the change's size.
+    unsafe fn read(self, place: usize) -> u64 {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            match self {
+                Self::Double(_) => read(place),
+                _ => u64::from(read::<u32>(place)),
+            }
+        }
+    }
+
+    /// # Safety
+    /// As for [`read`](Self::read), and the game must cope with the new value.
+    unsafe fn write(self, place: usize, value: u64) {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            match self {
+                Self::Double(_) => write(place, value),
+                _ => write(place, value as u32),
+            }
         }
     }
 }
@@ -810,8 +970,9 @@ impl Change {
 #[derive(Debug)]
 struct Field {
     place: usize,
-    before: u32,
-    now: u32,
+    change: Change,
+    /// For [`Change::Without`] the bits that were there
+    before: u64,
 }
 
 /// A value that a script holds.
@@ -851,10 +1012,11 @@ impl Target {
 /// The fields behind a held value, and what to do with them.
 fn changes(what: What, target: Target, amount: f32) -> Vec<(usize, Change)> {
     let value = match what {
-        What::World(_) => {
-            // Down is less than zero
+        // Down is less than zero
+        What::World(WorldValue::GRAVITY) => {
             return vec![(target.curve + 0x3C, Change::Float(-amount))];
         }
+        What::World(_) => return vec![(game::base() + AIR_DENSITY, Change::Float(amount))],
         What::Kart(_, value) => value,
     };
     let Some(vehicle) = target.vehicle else {
@@ -868,6 +1030,12 @@ fn changes(what: What, target: Target, amount: f32) -> Vec<(usize, Change)> {
             .flat_map(|surface| [0, 4].map(|field| tyre + GRIPS + 32 * surface + field))
             .map(|place| (place, Change::Times(amount)))
             .collect()
+    };
+    let collisions = |changes: &[(usize, Change)]| {
+        let space: usize = vehicle.read(COLLISION_SPACE);
+        let changes = if space == 0 { &[] } else { changes };
+        let in_space = |(offset, change): &(usize, Change)| (space + offset, *change);
+        changes.iter().map(in_space).collect()
     };
     match value {
         KartValue::DRAG => vec![(at(DRAG), Change::Float(amount))],
@@ -887,14 +1055,30 @@ fn changes(what: What, target: Target, amount: f32) -> Vec<(usize, Change)> {
         // The front wheels share one tyre, and so do the rear ones
         KartValue::FRONT_GRIP => grip(0),
         KartValue::REAR_GRIP => grip(2),
+        // The wheels find the ground another way
         KartValue::WALLS if amount == 0.0 => {
-            let space: usize = vehicle.read(COLLISION_SPACE);
-            // Other karts only: neither the ground, which the wheels find another way, nor walls
-            (space != 0)
-                .then_some((space + 0x7C, Change::Int(0xF00)))
-                .into_iter()
-                .collect()
+            collisions(&[(COLLIDE_BITS, Change::Without(GROUND_AND_WALLS))])
         }
+        // Two things touch if one of them wants to, so the others must not find this one either
+        KartValue::KARTS if amount == 0.0 => collisions(&[
+            (COLLIDE_BITS, Change::Without(ALL_KARTS)),
+            (CATEGORY_BITS, Change::Without(OWN_KARTS)),
+        ]),
+        KartValue::BALLAST => vec![(at(BALLAST), Change::Float(amount))],
+        KartValue::FINAL_DRIVE => {
+            vec![(at(FINAL_DRIVE), Change::Double(1.0 / f64::from(amount)))]
+        }
+        KartValue::CLUTCH_TORQUE => vec![(at(CLUTCH_TORQUE), Change::Float(amount))],
+        KartValue::FRONT_STIFFNESS => [0, 4]
+            .map(|side| (at(FRONT_STIFFNESS + side), Change::Times(amount)))
+            .to_vec(),
+        KartValue::WHEEL_DRAG => [0, 1, 2, 3]
+            .map(|wheel| {
+                let friction = at(WHEELS + WHEEL_SIZE * wheel + BEARING_FRICTION);
+                (friction, Change::Float(amount))
+            })
+            .to_vec(),
+        KartValue::SLIPSTREAM => vec![(at(SLIPSTREAM), Change::Int(amount as i32))],
         KartValue::IGNITION if amount == 0.0 => vec![(at(STARTER), Change::Int(-1))],
         _ => vec![],
     }
@@ -909,7 +1093,7 @@ impl Held {
             self.target = target;
         }
         let Some(target) = target else { return };
-        // SAFETY: `changes` gives fields of 4 bytes in the target, which exists.
+        // SAFETY: `changes` gives fields of the target, which exists.
         unsafe { self.change(&changes(self.what, target, self.amount)) };
         self.freeze(target, self.amount != 0.0);
     }
@@ -917,7 +1101,7 @@ impl Held {
     /// Changes these fields, and gives back those that aren't changed any more.
     ///
     /// # Safety
-    /// The places must be fields of 4 bytes, as must those of the call before.
+    /// The places must be fields of their change's size, as must those of the call before.
     unsafe fn change(&mut self, changes: &[(usize, Change)]) {
         let is_grip = self.is_grip();
         // Those that the new amount leaves alone
@@ -931,23 +1115,29 @@ impl Held {
         for (place, change) in changes.iter().copied() {
             // SAFETY: guaranteed by the caller.
             unsafe {
-                let found = read::<u32>(place);
+                let found = change.read(place);
+                let is_without = matches!(change, Change::Without(_));
                 match self.fields.iter_mut().find(|field| field.place == place) {
+                    // Another held value may have put its own bits back meanwhile
+                    Some(field) if is_without => field.before |= found,
                     Some(field) => {
-                        field.now = change.apply(field.before);
-                        if found != field.now {
-                            write(place, field.now);
+                        // Something else is there: the game has a new value, such as for new weather
+                        if found != field.change.apply(field.before) {
+                            field.before = found;
                         }
+                        field.change = change;
                     }
-                    None => {
-                        let now = change.apply(found);
-                        write(place, now);
-                        self.fields.push(Field {
-                            place,
-                            before: found,
-                            now,
-                        });
-                    }
+                    None => self.fields.push(Field {
+                        place,
+                        change,
+                        before: found,
+                    }),
+                }
+                let before = self.fields.iter().find(|field| field.place == place);
+                let before = before.map_or(found, |field| field.before);
+                let now = change.apply(if is_without { found } else { before });
+                if found != now {
+                    change.write(place, now);
                 }
             }
         }
@@ -990,8 +1180,12 @@ impl Field {
     fn restore(&self) {
         // SAFETY: the callers make sure that the target still exists.
         unsafe {
-            if read::<u32>(self.place) == self.now {
-                write(self.place, self.before);
+            let found = self.change.read(self.place);
+            if let Change::Without(bits) = self.change {
+                let had = self.before & u64::from(bits);
+                self.change.write(self.place, found | had);
+            } else if found == self.change.apply(self.before) {
+                self.change.write(self.place, self.before);
             }
         }
     }
@@ -1049,7 +1243,21 @@ fn hold_value(script: ScriptId, kart: i32, value: KartValue, amount: f32) -> Res
                 return Err("the kart has no engine to limit".into());
             }
         }
-        KartValue::WALLS | KartValue::IGNITION | KartValue::FROZEN => {
+        KartValue::BALLAST => check_range(amount, 0.0..=500.0)?,
+        KartValue::FINAL_DRIVE => check_range(amount, 1.0..=50.0)?,
+        KartValue::CLUTCH_TORQUE => {
+            check_range(amount, 0.0..=1000.0)?;
+            if vehicle.read::<i32>(HAS_CLUTCH) == 0 {
+                return Err("the kart has no clutch".into());
+            }
+        }
+        KartValue::FRONT_STIFFNESS => check_range(amount, 0.1..=5.0)?,
+        KartValue::WHEEL_DRAG => check_range(amount, 0.0..=100.0)?,
+        KartValue::WALLS
+        | KartValue::KARTS
+        | KartValue::IGNITION
+        | KartValue::FROZEN
+        | KartValue::SLIPSTREAM => {
             check_range(amount, 0.0..=1.0)?;
             check_whole(amount)?;
         }
@@ -1063,19 +1271,23 @@ pub fn release_value(script: ScriptId, kart: i32, value: KartValue) {
 }
 
 pub fn world_value(value: WorldValue) -> Option<f32> {
-    if value != WorldValue::GRAVITY {
-        return None;
-    }
     let target = Target::find(What::World(value))?;
-    // SAFETY: the physics world exists.
-    Some(-unsafe { read::<f32>(target.curve + 0x3C) })
+    // SAFETY: the physics world exists, and static data.
+    unsafe {
+        match value {
+            WorldValue::GRAVITY => Some(-read::<f32>(target.curve + 0x3C)),
+            WorldValue::AIR_DENSITY => Some(game::read(AIR_DENSITY)),
+            _ => None,
+        }
+    }
 }
 
 pub fn hold_world_value(script: ScriptId, value: WorldValue, amount: f32) -> Result {
-    if value != WorldValue::GRAVITY {
-        return Err(Refusal::Failed(format!("there is no {value:?}")));
+    match value {
+        WorldValue::GRAVITY => check_range(amount, -100.0..=100.0)?,
+        WorldValue::AIR_DENSITY => check_range(amount, 0.5..=2.5)?,
+        _ => return Err(Refusal::Failed(format!("there is no {value:?}"))),
     }
-    check_range(amount, -100.0..=100.0)?;
     hold_what(script, What::World(value), amount)
 }
 
@@ -1175,13 +1387,32 @@ mod tests {
     }
 
     #[test]
+    fn a_held_gesture_wins_over_the_players() {
+        let arm = |wanted, held: &[(i32, bool)]| arm_of(wanted, held.iter().copied());
+        assert_eq!(arm(7, &[]), 7);
+        assert_eq!(arm(7, &[(3, true)]), 3);
+        assert_eq!(arm(0, &[(4, false), (3, true)]), 3);
+        // The player can't do one that is held off, but the others
+        assert_eq!([arm(4, &[(4, false)]), arm(7, &[(4, false)])], [0, 7]);
+        assert_eq!(hold_control(1, Control::RAISE_ARM, 1.0), Ok(()));
+        assert!(hold_control(1, Control::LOOK_LEFT, 1.0).is_err());
+    }
+
+    #[test]
     fn a_change_is_always_made_from_the_old_value() {
-        let before = 2.0_f32.to_bits();
-        assert_eq!(Change::Times(1.5).apply(before), 3.0_f32.to_bits());
-        assert_eq!(Change::Float(7.0).apply(before), 7.0_f32.to_bits());
+        let before = u64::from(2.0_f32.to_bits());
+        assert_eq!(
+            Change::Times(1.5).apply(before),
+            u64::from(3.0_f32.to_bits())
+        );
+        assert_eq!(
+            Change::Float(7.0).apply(before),
+            u64::from(7.0_f32.to_bits())
+        );
         assert_eq!(Change::AtLeast(1).apply(0), 1);
         assert_eq!(Change::AtLeast(1).apply(2), 2);
-        assert_eq!(Change::Int(-1).apply(0), u32::MAX);
+        assert_eq!(Change::Int(-1).apply(0), u64::from(u32::MAX));
+        assert_eq!(Change::Double(0.1).apply(0), 0.1_f64.to_bits());
     }
 
     #[test]
@@ -1217,6 +1448,56 @@ mod tests {
         }
         held.fields.iter().for_each(Field::restore);
         assert_eq!(show(), [10.0, 7.0, 30.0]);
+    }
+
+    fn held(value: KartValue) -> Held {
+        Held {
+            script: 1,
+            what: What::Kart(7, value),
+            amount: 0.0,
+            target: None,
+            fields: vec![],
+        }
+    }
+
+    #[test]
+    fn two_values_can_hold_bits_of_one_field() {
+        let mut bits = 0xF03_u32;
+        let place = &raw mut bits as usize;
+        // SAFETY: the place is the number above, which nothing else uses meanwhile.
+        let show = || unsafe { read::<u32>(place) };
+        let (mut walls, mut karts) = (held(KartValue::WALLS), held(KartValue::KARTS));
+        // SAFETY: as above.
+        let frame = |walls: &mut Held, karts: &mut Held| unsafe {
+            walls.change(&[(place, Change::Without(0x3))]);
+            karts.change(&[(place, Change::Without(0xF00))]);
+        };
+        frame(&mut walls, &mut karts);
+        frame(&mut walls, &mut karts);
+        assert_eq!(show(), 0);
+        walls.fields.iter().for_each(Field::restore);
+        assert_eq!(show(), 0x3);
+        frame(&mut walls, &mut karts);
+        karts.fields.iter().for_each(Field::restore);
+        assert_eq!(show(), 0xF00);
+        walls.fields.iter().for_each(Field::restore);
+        assert_eq!(show(), 0xF03);
+    }
+
+    #[test]
+    fn a_new_value_of_the_game_is_what_comes_back() {
+        let mut density = 1.2_f32;
+        let place = &raw mut density as usize;
+        let mut held = held(KartValue::DRAG);
+        // SAFETY: as above.
+        unsafe {
+            held.change(&[(place, Change::Float(2.0))]);
+            write(place, 1.1_f32);
+            held.change(&[(place, Change::Float(2.0))]);
+            assert_eq!(read::<f32>(place), 2.0);
+            held.fields.iter().for_each(Field::restore);
+            assert_eq!(read::<f32>(place), 1.1);
+        }
     }
 
     #[test]

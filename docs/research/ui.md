@@ -552,11 +552,24 @@ In event 5 the callbacks set the camera and karts, draw the 3D scene (engine cal
 - Esc opens the pause menu `test_panel`. In a test session it pauses the game and shows the pointer; engine call 835 then returned `1`, and `0` after `ID_CONTINUE` (observed).
 - The multiplayer HUD also draws flags and start lights from `misc\hud\flags.cfg` and `misc\hud\startlights.cfg` (`pos/left`, `top`, `right`, `bottom`, and one picture per flag or light), and position and name above other karts. The keys `1` to `0` send the ten quick chats at `0x66DEA8` (40 bytes each) while the chat input is closed; F5 shows and hides the chat history. All read, none tried.
 
+### Names, flags and frame rate
+
+| What | Setting | How the game uses it |
+| ---- | ------- | -------------------- |
+| Names above karts | `0x66DE7C`, `hide_names` | `mtrackm` sends engine call 208 for the labels' set `0x8F6898` with it, at the beginning of each picture |
+| Flags | `0x66DE78`, `2d_flags` | Not `0`: always on the HUD, and the marshals show none. `0`: marshals along the track, and on the HUD only where no marshal is near |
+| Frame rate | `0x66E038`, `showfps` | Sent with engine call 20 `(show, 1)` in every frame, on every screen |
+
+- `mtrackm` draws the flag last among its pictures, with engine call 235 `(handle, colour factor)`. The handles are in the table at `0x3EB980`: 16 bytes a row, the name's address and the handle at `+8`, up to a row without a name. No setting hides the flags altogether; a hook that swallows 235 for these handles does (observed).
+- Which flag a driver sees is from `0x13FF10`: bit 4 at `0x5BC1A0 + 0x29C4 + 576 * entry` is the blue one (observed).
+
 ### Dash
 
 The dash is drawn in two ways: on the steering wheel in 3D (`gfx_c.cfg`, `gfx_s.cfg`), and as a HUD in 2D (`dashes\<dash>\hud\hud_c.cfg`, or `hud_s.cfg` if `type` in the kart's `hud.cfg` is `shifter`). It is read when the track screen opens (`0x224a0`).
 
 The game has two views, cockpit and chase (see [camera.md](camera.md#view-choice)). In the chase view the 2D dash is always drawn. In the cockpit view it is drawn only when `0x66E080` is set, the option "Show HUD" (`show_HUD` under `[view]` in `profile.ini`, default `0`). Read in `0x121100` and `0x125380`; with the default options it was not there in the cockpit view (observed).
+
+**Hiding it.** The function that draws the 2D dash (`0x24940`) runs over its pages, and the `int` at `0x9501AC` is how many there are. It is written when the track opens (`0x224a0`) and read by nothing else. With `0` there while the picture is made, the 2D dash is gone in both views; the dash on the wheel, the drawing of plugins and the overlay stay (observed).
 
 The keys of these files, the values a dash can show and the timing in `display.cfg` are in [content-files.md](content-files.md#dash).
 
@@ -656,6 +669,19 @@ Then a second check of the claims above, with a small DLL of our own, loaded int
 A third check, with a virtual mouse and keyboard on the track, is in [script-camera-and-panels.md](script-camera-and-panels.md#runtime-check). Events 6 to 8, values `2` and `4` of event 17, the held keys, the change to the pit, the path length and unloading in the callback were observed in that check.
 
 Not covered: a real mouse and keyboard, events 16 and 20, guides and tooltips, `.pnt` files, loose files in the game folder, VR, and everything in multiplayer.
+
+### HUD parts, 2026-12-23
+
+`release14`, on the test track, with the hook's `hold_hud` and pictures of the window. A plugin drew a box in `Draw`, and a script text, a circle and a picture.
+
+| Tried | Result |
+| ----- | ------ |
+| Dash hidden, shown, and released, in the chase and the cockpit view | Gone; there, also in the cockpit; as the player's option says. The box and the script's drawing stayed in every picture |
+| Frame rate shown and hidden against the player's option | As asked for; the option's global never changed |
+| Flags on a private server, the blue flag written into the driver's entry | Hidden with either value of `2d_flags`, back after the release |
+| Names, with a label added to the game's set `0x8F6898` | Hidden and shown against either value of `hide_names` |
+
+Not covered: the name of a real second driver, a marshal's flag (the test track has no marshals), and VR.
 
 ## Unknowns
 

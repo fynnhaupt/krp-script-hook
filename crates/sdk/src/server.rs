@@ -90,19 +90,72 @@
 //!
 //! - Messages arrive complete, once each, and in the order they were sent, also on a bad
 //!   connection. They wait for the next frame on the other side.
-//! - Only what is still on its way when the player leaves, loses the connection or loads again for a
-//!   [restart of the event](Context::restart_event) is lost, without an error for the sender. If
+//! - Only what is still waiting or on its way is lost without an error for the sender, when the player
+//!   leaves, loses the connection or loads again for a
+//!   [restart of the event](Context::restart_event), or when one of the two scripts stops. If
 //!   something must not get lost, let the counterpart answer it.
-//! - A name has at most 64 bytes and the data 800. Turning values into bytes is up to the scripts.
-//!   The name of the scripts themselves may have at most 100 bytes.
+//! - A name has at most 64 bytes and the data 256 KiB. Turning values into bytes is up to the
+//!   scripts. The name of the scripts themselves may have at most 100 bytes.
+//! - A message of up to 800 bytes goes at once. A larger one goes bit by bit, 256 KiB in about 17
+//!   seconds, or in some minutes while other scripts send as much as they can. What the script sends
+//!   after it waits behind it, and also behind [shared state](#shared-state) that is not sent yet.
+//!   Other scripts can still send, but only one large message at a time goes to each player.
 //! - All scripts together can send 16 KiB at once to each player, and then 16 KiB per second,
 //!   because the connection is shared with laps and session states. A message counts with its data,
-//!   both names and about 40 bytes more. A player's scripts have the same to the server.
+//!   both names and about 40 bytes more. A player's scripts have the same to the server. Large
+//!   messages keep to that by themselves: each script can have two of the largest waiting for each
+//!   player.
 //! - What can't be sent gives an error. A message to all goes to everybody who can get it, and gives an
 //!   error if somebody can't.
 //! - Don't trust what comes from a player: the player's hook or script can be a changed one. Only
 //!   whom it is from is certain. So check it, and don't log or answer all of it.
 //! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
+//!
+//! # Shared state
+//!
+//! For what holds until it changes, such as the score of a match, a server script sets a value under
+//! a key with [`Context::set_state`]. Its counterparts read it with
+//! [`Context::state`](crate::Context::state) and hear of each change with
+//! [`Event::StateChanged`](crate::Event::StateChanged). Who joins later gets all of it by itself.
+//!
+//! ```
+//! # use krp_script_hook_sdk::Result;
+//! use krp_script_hook_sdk::server::{Context, Event, Script};
+//! # struct Laps { count: u32 }
+//!
+//! impl Script for Laps {
+//! #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self { count: 0 }) }
+//!     fn event(&mut self, context: &mut Context, event: &Event) {
+//!         if let Event::Lap(_) = event {
+//!             self.count += 1;
+//!             if let Err(error) = context.set_state("laps", &self.count.to_le_bytes()) {
+//!                 context.log().warning(error.to_string());
+//!             }
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! - [`Context::set_player_state`] sets a value for one player, which goes before the one for all.
+//! - Only the newest value counts: if one changes faster than it can be sent, the player never sees
+//!   those in between. Use messages for what has to arrive each time.
+//! - When a message arrives, all values are at least as new as when it was sent. That includes the
+//!   first message after [`Event::CounterpartStarted`].
+//! - A key has at most 64 bytes. All values of a script for all players may have 64 KiB together,
+//!   and so may those for each player. Each counts with its key and 64 bytes more.
+//! - Values share the limit of the messages, but wait instead of giving an error: 64 KiB take about
+//!   4 seconds if nothing else is sent.
+//! - The values for all stay until the script changes them or stops, also when
+//!   [the event starts again](Context::restart_event). Those for a player end when the player
+//!   leaves, and a restart of the event counts as that too.
+//! - Players can't change the state. Let them send a message instead.
+//!
+//! # Players with other versions
+//!
+//! A player's krp-script-hook can be older or newer than the server's krp-server. What both know goes
+//! on working. With one from before there were shared state and large messages, sending more than 800
+//! bytes gives an error, the counterpart has no state, and the server's log has a warning for each
+//! such player. [`Context::hook_version`] tells a script which version a player has.
 //!
 //! What the crate says about [the C runtime](crate), [threads](crate#threads) and
 //! [crashes](crate#crashes) holds here as well: while a callback runs, the server stands still for
@@ -322,8 +375,9 @@ impl Context {
     ///
     /// If nobody runs the counterpart, or if the name or the data is too long. Also if one of the
     /// players can't get it, mostly because the scripts have sent too much to this player in a short
-    /// time: the error names those, and all others get the message. So don't send it to all again. If
-    /// you have to know who gets it, use [`send_message_to`](Self::send_message_to) for each.
+    /// time, or because the player's krp-script-hook is too old for more than 800 bytes. The error
+    /// names those, and all others get the message, so don't send it to all again. If you have to
+    /// know who gets it, use [`send_message_to`](Self::send_message_to) for each.
     pub fn send_message(&mut self, name: &str, data: &[u8]) -> Result<()> {
         // SAFETY: on the main thread, and name and data live until the call returns.
         self.check(unsafe {
@@ -336,12 +390,67 @@ impl Context {
     /// # Errors
     ///
     /// If the player isn't there or doesn't run the counterpart, if the name or the data is too long,
-    /// or if the scripts have sent too much to this player in a short time. Nothing is sent then.
+    /// if the scripts have sent too much to this player in a short time, or if the player's
+    /// krp-script-hook is too old for more than 800 bytes. Nothing is sent then.
     pub fn send_message_to(&mut self, player: PlayerId, name: &str, data: &[u8]) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe {
             (self.api.send_message_to)(self.script, player, Str::new(name), Bytes::new(data))
         })
+    }
+
+    /// The version of krp-script-hook that this player has, whether or not a counterpart runs there.
+    ///
+    /// The player's hook tells it a moment after [`Event::PlayerJoined`]. If there is still none after
+    /// a second or two, the player has no hook, or one from before it told its version. If
+    /// [the scripts of players are off](crate#on-a-server), there is never one. Like all that comes
+    /// from a player, it can be made up.
+    pub fn hook_version(&self, player: PlayerId) -> Option<HookVersion> {
+        // SAFETY: on the main thread, with a place for the answer.
+        ask(|out| unsafe { (self.api.hook_version)(self.script, player, out) })
+    }
+}
+
+/// # Shared state
+///
+/// For the scripts of the same name in the players' games; see [Shared state](self#shared-state).
+impl Context {
+    /// Sets a value for all players, also for those who join later. Nothing happens if it is the one
+    /// that is there already.
+    ///
+    /// # Errors
+    ///
+    /// If the key has more than 64 bytes or a zero in it, or if all values together would have more
+    /// than 64 KiB. The value is as before then.
+    pub fn set_state(&mut self, key: &str, value: &[u8]) -> Result<()> {
+        // SAFETY: on the main thread, and key and value live until the call returns.
+        self.check(unsafe { (self.api.set_state)(self.script, Str::new(key), Bytes::new(value)) })
+    }
+
+    /// Takes away the value that [`set_state`](Self::set_state) has set.
+    pub fn clear_state(&mut self, key: &str) {
+        // SAFETY: on the main thread, and the key lives until the call returns.
+        unsafe { (self.api.clear_state)(self.script, Str::new(key)) };
+    }
+
+    /// Sets a value for one player, which goes before the one for all. The player doesn't have to run
+    /// the counterpart yet. It ends when the player [leaves](Event::PlayerLeft).
+    ///
+    /// # Errors
+    ///
+    /// If the player isn't there, and as for [`set_state`](Self::set_state).
+    pub fn set_player_state(&mut self, player: PlayerId, key: &str, value: &[u8]) -> Result<()> {
+        // SAFETY: as for `set_state`.
+        self.check(unsafe {
+            (self.api.set_player_state)(self.script, player, Str::new(key), Bytes::new(value))
+        })
+    }
+
+    /// Takes away the value that [`set_player_state`](Self::set_player_state) has set. The player
+    /// has the one for all again, if there is one.
+    pub fn clear_player_state(&mut self, player: PlayerId, key: &str) {
+        // SAFETY: as for `clear_state`.
+        unsafe { (self.api.clear_player_state)(self.script, player, Str::new(key)) };
     }
 }
 

@@ -8,7 +8,7 @@ use std::time::Instant;
 const RATE: f64 = 16.0 * 1024.0;
 /// What every packet counts on top of its size, as the game sends as much around it. So many small
 /// ones can't cost more than a few large ones.
-const PER_PACKET: usize = 32;
+pub const PER_PACKET: usize = 32;
 /// What the server takes from a player at once. Far more than he may send at once, as what an outage
 /// has held up comes all together. The server drops a player who is silent for 100 seconds, so an
 /// honest hook never gets here, and a changed one still can't send more than the rate for long.

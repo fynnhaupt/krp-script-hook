@@ -1,5 +1,5 @@
-//! A panel for the player's kart, open with F1: more power, grip and gravity, a repair, and a place
-//! to come back to. All of it goes back when the script stops.
+//! A panel for the player's kart, open with F1: more power, grip and gravity, driving through walls
+//! and other karts, a repair, and a place to come back to. All of it goes back when the script stops.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example tuning`, and copy
 //! `target\release\examples\tuning.dll` to `scripts\tuning\tuning.dll` in the game's folder.
@@ -15,6 +15,7 @@ struct Tuning {
     grip: f32,
     gravity: f32,
     has_walls: bool,
+    has_karts: bool,
     /// Where the kart was, with its speed
     saved: Option<(Pose, Vec3)>,
 }
@@ -26,6 +27,7 @@ struct Wishes {
     grip: bool,
     gravity: bool,
     walls: bool,
+    karts: bool,
     repair: bool,
     save: bool,
     back: bool,
@@ -49,6 +51,10 @@ impl Tuning {
         if wishes.walls {
             let walls = f32::from(u8::from(self.has_walls));
             context.set_kart_value(kart, KartValue::WALLS, walls)?;
+        }
+        if wishes.karts {
+            let karts = f32::from(u8::from(self.has_karts));
+            context.set_kart_value(kart, KartValue::KARTS, karts)?;
         }
         if wishes.repair
             && let Some(state) = context.kart_state(kart)
@@ -82,6 +88,7 @@ impl Script for Tuning {
             grip: 1.0,
             gravity: 9.81,
             has_walls: true,
+            has_karts: true,
             saved: None,
         })
     }
@@ -103,6 +110,7 @@ impl Script for Tuning {
             wishes.grip = ui.slider("Grip", &mut self.grip, 0.1..=3.0);
             wishes.gravity = ui.slider("Gravity", &mut self.gravity, 0.0..=20.0);
             wishes.walls = ui.checkbox("Walls", &mut self.has_walls);
+            wishes.karts = ui.checkbox("Other karts", &mut self.has_karts);
             wishes.repair = ui.button("Repair");
             ui.space();
             wishes.save = ui.button("Remember this place");

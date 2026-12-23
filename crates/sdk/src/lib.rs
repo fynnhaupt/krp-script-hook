@@ -61,6 +61,9 @@
 //! The server script goes first, as it is told when this one runs. Until the server has answered that,
 //! which takes a moment after the player has joined, sending gives an error.
 //!
+//! The server script can also [share values](server#shared-state) that hold until it changes them:
+//! [`Context::state`] reads one, and [`Event::StateChanged`] tells of a change.
+//!
 //! # Threads
 //!
 //! The hook calls a script on the game's main thread, and only there can the game be called. That
@@ -98,6 +101,7 @@ pub mod runtime;
 pub mod server;
 mod session;
 mod sound;
+mod view;
 mod world;
 
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
@@ -111,6 +115,7 @@ pub use panel::{Panel, Ui};
 pub use replay::*;
 pub use session::*;
 pub use sound::*;
+pub use view::*;
 pub use world::*;
 
 /// A script. Register it with [`script!`].

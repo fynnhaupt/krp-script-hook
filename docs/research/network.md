@@ -668,6 +668,18 @@ A dedicated server with the server hook, started with `--private`, and a guest o
 - **Event restart.** The server got event 10 for the guest. After he had pressed Start again, messages worked in both directions.
 - **Without a server hook.** In a session [hosted by another game](two-clients.md#repeating-the-setup) the guest's scripts stayed off, so nothing was sent.
 
+## Runtime check: shared state and large messages (2026-12-23, `release14`)
+
+A dedicated server with the server hook, started with `--private`, and a guest on the same PC with the hook.
+
+- **Large messages.** Messages of 262,144 bytes went in both directions at once, in parts of 960 bytes, at 16 KiB per second each way. All arrived unchanged, one every 16.7 s. The guest drove two laps meanwhile, of 54.059 and 54.129 s, whose splits and times came as usual.
+- **Small messages meanwhile.** 45 of another script in each direction took 52 ms to the guest and 35 ms to the server (median), at most 61 ms. That is from writing a script's command file to the line in the other side's log.
+- **A script that crashes in between.** The server script crashed 5 s into its large message: its state was gone in the guest, and the large message of another script still arrived.
+- **Versions.** A server hook and a hook from before this, each with a new other side: 100 messages of 800 bytes went both ways, a larger one gave an error, and there was no state.
+- **Joining.** 20,000 bytes of state were there before the first message that the server script sent when it heard of the guest, 1.1 s after the pit screen. The same after an event restart.
+- **Forged data.** A guest sent 300 beginnings of a message of 256 KiB, 250 parts, 220 other wrong packets, and 400 times in turn that a script had stopped and begun, all in one frame. The server's memory stayed at 61 MB, and messages still went both ways.
+- **The clocks don't agree at first.** The server's clock `0x9A14BC` and the guest's network time `0xE0700C`, read from outside at the same moment: for the first seconds after joining the guest was 150 ms behind (median, at most 180 ms). Later, and after an event restart, they were equal or one tick of 30 ms apart. The copy of the server's clock in the game module, `0x562F80`, is one more tick behind. So scripts get no common time: right after a join it would be wrong, and on a real connection it [can be off as well](connection-quality.md#the-clock-matters-more-than-the-delay).
+
 ## Unknowns
 
 - For [data of a script](#data-of-a-script): whether `bandwidth` changes how much fits.
