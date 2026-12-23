@@ -380,7 +380,7 @@ fn tell(script: String, event: Event) {
     scripts::tell_later(script, move |id| scripts::call(id, Call::Event, &event));
 }
 
-/// Tells a player's hook whether a script runs here. Returns whether the game took it.
+/// Sends a packet to a player's hook. Returns whether the game took it.
 fn transmit(player: PlayerId, packet: &Packet) -> bool {
     packet
         .encode()
@@ -770,5 +770,11 @@ mod tests {
         assert!(guests.take_stopped(|_| true).is_empty());
         assert_eq!(guests.take_stopped(|_| false), [(MAX, "radio".to_owned())]);
         assert!(!guests.runs(MAX, "radio"));
+        // Once, unless the game has refused to send it
+        assert!(guests.take_stopped(|_| false).is_empty());
+        let guest = guests.0.get_mut(&MAX).unwrap();
+        guest.stopped.push("radio".into());
+        assert_eq!(guests.take_stopped(|_| false), [(MAX, "radio".to_owned())]);
+        assert!(guests.take_stopped(|_| false).is_empty());
     }
 }
