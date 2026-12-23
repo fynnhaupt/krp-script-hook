@@ -7,10 +7,10 @@ mod stream;
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Light,
-    Playback, PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem,
-    Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, ViewValue, Weather, WorldObject,
-    WorldValue, script,
+    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Lamp,
+    LampLight, Light, Mount, Playback, PlayingSound, Pose, Result, Script, SessionKind,
+    SessionPlan, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3,
+    ViewValue, Weather, WorldObject, WorldValue, script,
 };
 
 use dash::Dash;
@@ -33,6 +33,7 @@ struct TestScript {
 #[derive(Default)]
 struct World {
     objects: Vec<WorldObject>,
+    lamps: Vec<Lamp>,
     karts: Vec<SpawnedKart>,
     ghosts: Vec<Ghost>,
     /// Where to draw every kind of shape
@@ -506,6 +507,26 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
                 .set_opacity(number(1)?);
             Ok(())
         }
+        "drop" => {
+            let _ = world.objects.remove(number(0)? as usize);
+            Ok(())
+        }
+        "unspawn" => {
+            let _ = world.karts.remove(number(0)? as usize);
+            Ok(())
+        }
+        // lamp x y z strength radius [direction x y z angle]
+        "lamp" => context
+            .create_lamp(&lamp(&numbers)?)
+            .map(|new| world.lamps.push(new)),
+        "relamp" => {
+            world
+                .lamps
+                .get_mut(number(0)? as usize)?
+                .set(&lamp(&numbers[1..])?);
+            Ok(())
+        }
+        "object" => return change_object(world, context, &arguments[1..]),
         "free" => {
             *world = World::default();
             Ok(())
@@ -593,6 +614,77 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
         Ok(()) => "ok".to_owned(),
         Err(error) => format!("ERROR {error}"),
     })
+}
+
+fn lamp(numbers: &[f32]) -> Option<LampLight> {
+    let number = |index: usize| numbers.get(index).copied();
+    let strength = number(3)?;
+    Some(LampLight {
+        position: Vec3::new(number(0)?, number(1)?, number(2)?),
+        color: Color::rgb(strength, strength, strength),
+        radius: number(4)?,
+        direction: Vec3::new(
+            number(5).unwrap_or_default(),
+            number(6).unwrap_or_default(),
+            number(7).unwrap_or_default(),
+        ),
+        angle: number(8).unwrap_or_default(),
+    })
+}
+
+/// Changes an object: its number, a word for the function, a name if it needs one, then numbers.
+fn change_object(world: &mut World, context: &Context, arguments: &[String]) -> Option<String> {
+    let [object, function, rest @ ..] = arguments else {
+        return None;
+    };
+    let object = world.objects.get_mut(object.parse::<usize>().ok()?)?;
+    let name = rest.first().map(String::as_str).unwrap_or_default();
+    let numbers: Vec<f32> = rest.iter().filter_map(|text| text.parse().ok()).collect();
+    let number = |index: usize| numbers.get(index).copied();
+    // x y z heading pitch
+    let pose = |first: usize| {
+        let position = Vec3::new(number(first)?, number(first + 1)?, number(first + 2)?);
+        let flat = Pose::upright(position, number(first + 3).unwrap_or_default());
+        let pitch = number(first + 4).unwrap_or_default().to_radians();
+        Some(Pose {
+            up: flat.up * pitch.cos() + flat.forward * -pitch.sin(),
+            forward: flat.forward * pitch.cos() + flat.up * pitch.sin(),
+            ..flat
+        })
+    };
+    let result = match function.as_str() {
+        "showpart" => match object.part(name) {
+            Some(mut part) => {
+                part.set_visible(number(0)? != 0.0);
+                Ok(())
+            }
+            None => return Some("no part".into()),
+        },
+        "part" => match object.part(name) {
+            Some(mut part) => {
+                part.set_pose(&pose(0)?);
+                Ok(())
+            }
+            None => return Some("no part".into()),
+        },
+        "place" => {
+            object.place(&pose(0)?);
+            Ok(())
+        }
+        "load" => object.load_animation(name),
+        "animation" => object.set_animation(name, number(0)?),
+        "frame" => object.set_texture_frame(name, number(0)? as u32),
+        "glow" => object.set_glow(name, Color::rgb(number(0)?, number(1)?, number(2)?)),
+        "paint" => object.set_paint(context.folder().join(name)),
+        // attach kart mount x y z heading
+        "attach" => object.attach(number(0)? as i32, Mount(number(1)? as i32), &pose(2)?),
+        "detach" => {
+            object.detach();
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(result.map_or_else(|error| format!("ERROR {error}"), |()| "ok".into()))
 }
 
 /// Changes the kart: a word for the function, then its numbers. Values, controls, aids and items go
@@ -822,6 +914,16 @@ impl TestScript {
                 match picture {
                     Ok(picture) => self.picture = Some(picture),
                     Err(error) => log.error(error.to_string()),
+                }
+            }
+            // Other pixels for that picture: one colour, or too many
+            "update" => {
+                let number = |place: usize| arguments.get(place)?.parse().ok();
+                let color = [0, 1, 2].map(|place| number(place).unwrap_or(0));
+                let count = number(3).unwrap_or(4);
+                let pixels = vec![[color[0], color[1], color[2], 255]; count.into()];
+                if let Some(picture) = &mut self.picture {
+                    log.info(format!("update: {:?}", picture.update(&pixels)));
                 }
             }
             "take" => {

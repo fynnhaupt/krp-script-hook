@@ -206,8 +206,9 @@ struct Resources {
     context: HGLRC,
     extensions: Extensions,
     atlas: Option<Atlas>,
-    /// The textures of the scripts' pictures, by the pictures' numbers
-    images: HashMap<u32, u32>,
+    /// The textures of the scripts' pictures and the version of the pixels in each, by the pictures'
+    /// numbers
+    images: HashMap<u32, (u32, u32)>,
 }
 
 #[derive(Default)]
@@ -218,7 +219,7 @@ pub struct Painter {
 /// The picture to draw on. Lengths are in pixels, from the top left.
 pub struct Canvas<'a> {
     atlas: RefCell<&'a mut Atlas>,
-    images: RefCell<&'a mut HashMap<u32, u32>>,
+    images: RefCell<&'a mut HashMap<u32, (u32, u32)>>,
     /// The font size of the hook's own texts
     size: i32,
     pub width: f32,
@@ -270,17 +271,29 @@ impl Canvas<'_> {
     fn textured(&self, image: &Image, color: Color, corners: impl FnOnce()) {
         // SAFETY: as above, and an image has as many pixels as its size says.
         unsafe {
-            let texture = *self
-                .images
-                .borrow_mut()
-                .entry(image.number)
-                .or_insert_with(|| {
-                    let (width, height) = (image.width as i32, image.height as i32);
-                    let pixels = image.pixels.as_ptr().cast();
-                    new_texture(width, height, GL_RGBA8, GL_RGBA, pixels)
-                });
+            let (width, height) = (image.width as i32, image.height as i32);
+            let pixels = image.pixels.as_ptr();
+            let mut images = self.images.borrow_mut();
+            let (texture, version) = images.entry(image.number).or_insert_with(|| {
+                let texture = new_texture(width, height, GL_RGBA8, GL_RGBA, pixels.cast());
+                (texture, image.version)
+            });
             glEnable(GL_TEXTURE_2D);
-            glBindTexture(GL_TEXTURE_2D, texture);
+            glBindTexture(GL_TEXTURE_2D, *texture);
+            if *version != image.version {
+                *version = image.version;
+                glTexSubImage2D(
+                    GL_TEXTURE_2D,
+                    0,
+                    0,
+                    0,
+                    width,
+                    height,
+                    GL_RGBA,
+                    GL_UNSIGNED_BYTE,
+                    pixels.cast(),
+                );
+            }
             set_color(color);
             glBegin(GL_QUADS);
             corners();
@@ -530,7 +543,7 @@ impl Painter {
                 glPixelStorei(name, 0);
             }
             for image in screen::take_freed() {
-                if let Some(texture) = resources.images.remove(&image) {
+                if let Some((texture, _)) = resources.images.remove(&image) {
                     glDeleteTextures(1, &texture);
                 }
             }

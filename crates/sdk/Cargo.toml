@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [[example]]
+name = "mascot"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "hello"
 crate-type = ["cdylib"]
 
@@ -76,6 +80,14 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "server_track_limits"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "server_showers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "server_sprint_cup"
 crate-type = ["cdylib"]
 
 [dependencies]

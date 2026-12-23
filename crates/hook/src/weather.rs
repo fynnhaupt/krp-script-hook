@@ -3,21 +3,18 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_int};
 
+use krp_script_hook_host::weather::{CLIENT, Record, SERVER, check};
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Color, Conditions, Light, Vec3, Weather};
 
 use crate::game::{self, EngineCall};
-use crate::state;
+use crate::lamps;
+use crate::state::{self, Connection};
 use crate::vehicle::{self, Refusal};
 
-/// The physics worlds of the player's kart and of the server.
-const OWN_WORLD: c_int = 1;
-const SERVER_WORLD: c_int = 2;
 const SERVER_STATE: usize = 0x9954A4;
 
-const SET_CONDITIONS: c_int = 369;
-const SET_WETNESS: c_int = 337;
-/// How wet the whole track is, in the player's world.
+/// How wet the whole track is in the player's world, as the game last read it for a frame.
 const WETNESS: usize = 0x95AEBC;
 const TRACK_ID: usize = 0x67B900;
 const TRACK_LAYOUT: usize = 0x67B920;
@@ -25,7 +22,7 @@ const TRACK_LAYOUT: usize = 0x67B920;
 const AMBIENT: c_int = 71;
 const FOG: c_int = 72;
 /// Works out the light on things that don't move.
-const BAKE: c_int = 73;
+pub const BAKE: u32 = 73;
 const SUN_DIRECTION: c_int = 180;
 const SUN_COLOR: c_int = 181;
 const SUN: usize = 0x8F15A8;
@@ -45,37 +42,6 @@ const MATERIAL_LIGHT: usize = 4;
 /// So long the light has to stand still, or has to be moving, until walls and trees get it.
 const SETTLED: f32 = 0.25;
 const LONGEST: f32 = 3.0;
-
-/// As the game keeps the weather.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Record {
-    conditions: i32,
-    air_temperature: f32,
-    track_temperature: f32,
-    air_density: f32,
-    wind_speed: f32,
-    wind_direction: f32,
-}
-
-impl From<&Weather> for Record {
-    fn from(weather: &Weather) -> Self {
-        // As the game works it out, for a track at sea level
-        let pressure = if weather.conditions == Conditions::CLEAR {
-            1030.0
-        } else {
-            1000.0
-        };
-        Self {
-            conditions: weather.conditions.0,
-            air_temperature: weather.air_temperature,
-            track_temperature: weather.track_temperature,
-            air_density: pressure * 100.0 / (287.12 * (weather.air_temperature + 273.15)),
-            wind_speed: weather.wind_speed,
-            wind_direction: weather.wind_direction,
-        }
-    }
-}
 
 struct HeldWeather {
     script: ScriptId,
@@ -97,6 +63,18 @@ impl HeldWeather {
     fn note(&mut self, place: *mut Record, record: Record) {
         self.before.retain(|(other, _)| *other != place);
         self.before.push((place, record));
+    }
+
+    /// Notes how wet somebody else's server has made the track, which nothing else changes in the
+    /// player's world. Returns true if it did.
+    fn note_wetness(&mut self, now: f32) -> bool {
+        /// Far more than a wetness changes on its way through the engine
+        const TOLERANCE: f32 = 1e-6;
+        let is_other = (now - marked(self.wetness)).abs() > TOLERANCE;
+        if is_other {
+            self.wetness_before = now;
+        }
+        is_other
     }
 
     /// Notes what the records of the current session have, unless it is the script's.
@@ -128,6 +106,8 @@ struct Tinted {
 
 thread_local! {
     static WEATHER: RefCell<Option<HeldWeather>> = const { RefCell::new(None) };
+    /// What the server has changed its weather to, until the player has it
+    static FROM_SERVER: Cell<Option<Record>> = const { Cell::new(None) };
     static LIGHT: RefCell<Option<HeldLight>> = const { RefCell::new(None) };
     /// The light that the game wants, from the engine calls it makes.
     static GAME_LIGHT: Cell<Option<Light>> = const { Cell::new(None) };
@@ -160,26 +140,20 @@ fn session_number() -> i32 {
 
 /// The client's record for the current session.
 fn record() -> Option<*mut Record> {
+    const CURRENT: i32 = -1;
     if !state::has_sessions() {
         return None;
     }
-    // SAFETY: the function answers with static data, or null.
-    let record = unsafe { function!(0x7D510, fn(i32) -> *mut Record)(-1) };
-    (!record.is_null()).then_some(record)
-}
-
-/// The server's record for a session.
-fn server_record(session: i32) -> Option<*mut Record> {
-    // SAFETY: as above.
-    let record = unsafe { function!(0x9AB50, fn(i32) -> *mut Record)(session) };
-    (!record.is_null()).then_some(record)
+    // SAFETY: an event is open.
+    unsafe { CLIENT.record(CURRENT) }
 }
 
 /// The records of the current session, of the client and of the server.
 fn current_records() -> impl Iterator<Item = *mut Record> {
     let own = record();
     let server = if own.is_some() && has_server() {
-        server_record(session_number())
+        // SAFETY: the server has the event that is open.
+        unsafe { SERVER.record(session_number()) }
     } else {
         None
     };
@@ -189,6 +163,23 @@ fn current_records() -> impl Iterator<Item = *mut Record> {
 fn wetness() -> f32 {
     // SAFETY: static data.
     unsafe { game::read(WETNESS) }
+}
+
+/// The same as it is right now, which can be newer.
+fn exact_wetness() -> f32 {
+    // SAFETY: static data.
+    unsafe { CLIENT.wetness() }
+}
+
+/// What a script's wetness becomes in the player's world on somebody else's server: too little off to
+/// matter, but the server's own wetness can be told from it, also a full or a dry one.
+fn marked(wetness: f32) -> f32 {
+    const MARK: f32 = 1e-5;
+    if wetness < 0.5 {
+        wetness + MARK
+    } else {
+        wetness - MARK
+    }
 }
 
 /// Copies the weather of now to the sessions that come next.
@@ -217,34 +208,16 @@ fn switch(to: Record, wetness: Option<f32>) {
     let Some(own) = record() else { return };
     let session = session_number();
     let has_server = has_server();
-    // SAFETY: the functions check the session and write its weather.
-    unsafe {
-        type SetSession = unsafe extern "C" fn(i32, i32, f32, f32, f32, f32) -> c_int;
-        let set = |rva: usize| {
-            let set: SetSession = std::mem::transmute(game::base() + rva);
-            set(
-                session,
-                to.conditions,
-                to.air_temperature,
-                to.track_temperature,
-                to.wind_speed,
-                to.wind_direction,
-            );
-        };
-        set(0x147D00);
-        if has_server {
-            set(0x13D900);
-        }
-    }
-    // SAFETY: the records are static data, and the engine calls read the one they get.
+    // SAFETY: an event is open, on both sides if the server runs here, and the records are static
+    // data.
     unsafe {
         own.write(to);
-        game::engine()(SET_CONDITIONS, OWN_WORLD, &raw const to);
+        CLIENT.set(session, &to);
         if has_server {
-            if let Some(record) = server_record(session) {
+            if let Some(record) = SERVER.record(session) {
                 record.write(to);
             }
-            game::engine()(SET_CONDITIONS, SERVER_WORLD, &raw const to);
+            SERVER.set(session, &to);
         }
     }
     let mut track: c_int = 0;
@@ -263,10 +236,22 @@ fn switch(to: Record, wetness: Option<f32>) {
         function!(0x19CB0, fn(f32, f32) -> c_int)(to.wind_speed, to.wind_direction);
     }
     if let Some(wetness) = wetness {
-        let world = if has_server { SERVER_WORLD } else { OWN_WORLD };
-        // SAFETY: the engine call takes a world and a number.
-        unsafe { game::engine()(SET_WETNESS, world, f64::from(wetness)) };
+        let side = if has_server { SERVER } else { CLIENT };
+        // SAFETY: as above.
+        unsafe { side.set_wetness(wetness) };
     }
+}
+
+/// Switches to what a script holds.
+fn switch_to_held(to: Record, wetness: Option<f32>) {
+    let mark = |wetness| {
+        if has_server() {
+            wetness
+        } else {
+            marked(wetness)
+        }
+    };
+    switch(to, wetness.map(mark));
 }
 
 pub fn weather() -> Option<Weather> {
@@ -284,17 +269,7 @@ pub fn weather() -> Option<Weather> {
 }
 
 pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> {
-    if !Conditions::ALL.contains(&weather.conditions) {
-        return Err(Refusal::Failed(format!(
-            "there is no {:?}",
-            weather.conditions
-        )));
-    }
-    vehicle::check_range(weather.air_temperature, -50.0..=60.0)?;
-    vehicle::check_range(weather.track_temperature, -50.0..=100.0)?;
-    vehicle::check_range(weather.wind_speed, 0.0..=50.0)?;
-    vehicle::check_range(weather.wind_direction, -360.0..=360.0)?;
-    vehicle::check_range(weather.wetness, 0.0..=1.0)?;
+    check(weather)?;
     let Some(now) = record() else {
         return Err("there is no session".into());
     };
@@ -307,6 +282,9 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
             held.record = record;
             // The track goes on drying in the meantime, and keeps its dry line
             let is_other = held.wetness != weather.wetness;
+            if is_other && !has_server() {
+                held.note_wetness(exact_wetness());
+            }
             held.wetness = weather.wetness;
             Ok(is_other.then_some(weather.wetness))
         }
@@ -316,7 +294,7 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
                 record: now,
                 wetness: weather.wetness,
                 before: vec![],
-                wetness_before: self::wetness(),
+                wetness_before: exact_wetness(),
             };
             new.note_current();
             new.record = record;
@@ -325,7 +303,7 @@ pub fn hold_weather(script: ScriptId, weather: &Weather) -> Result<(), Refusal> 
         }
     })?;
     if now != record || wetness.is_some() {
-        switch(record, wetness);
+        switch_to_held(record, wetness);
     }
     Ok(())
 }
@@ -340,6 +318,35 @@ pub fn release_weather(script: ScriptId) {
     }
     if let Some(before) = record().and_then(|place| held.before(place)) {
         switch(before, Some(held.wetness_before));
+    }
+}
+
+/// The server has other weather from now on. Its own message only changes the record, which the game
+/// reads when a session starts.
+pub fn take_servers(weather: Record) {
+    FROM_SERVER.set(Some(weather));
+}
+
+/// Changes to the weather of the server, or keeps it for later while a script holds another.
+fn follow_server() {
+    // While the player loads, the game makes the weather itself
+    if state::connection() != Connection::Joined || record().is_none() {
+        return;
+    }
+    let Some(weather) = FROM_SERVER.take() else {
+        return;
+    };
+    let is_held = WEATHER.with_borrow_mut(|held| {
+        let Some(held) = held else { return false };
+        // The server has changed the records of all sessions
+        held.before.clear();
+        for place in current_records() {
+            held.note(place, weather);
+        }
+        true
+    });
+    if !is_held {
+        switch(weather, None);
     }
 }
 
@@ -400,9 +407,13 @@ fn send(light: &Light) {
     }
 }
 
-fn bake() {
-    // SAFETY: the call takes nothing.
-    unsafe { game::engine()(BAKE) };
+/// Works out the light on walls, trees and the like again. They would keep that of a lamp after it
+/// has moved, so they never get any.
+pub fn bake() {
+    lamps::darken(|| {
+        // SAFETY: the call takes nothing.
+        unsafe { game::engine()(BAKE as c_int) };
+    });
 }
 
 /// The sky's handle and model.
@@ -580,28 +591,33 @@ pub fn frame(elapsed: f32) {
             bake();
         }
     }
-    // The next session of an event starts with weather of its own, and a server may change it
+    follow_server();
+    // The next session of an event starts with weather of its own, and a server may change it. One
+    // elsewhere also goes on sending how wet its track is
     let is_other = |held: &mut HeldWeather| {
         // SAFETY: static data.
         let now = unsafe { record()?.read() };
+        let is_elsewhere = !has_server();
+        let is_wetness_other = is_elsewhere && held.note_wetness(exact_wetness());
         if now == held.record {
-            return None;
+            return is_wetness_other.then_some((held.record, held.wetness));
         }
         held.note_current();
-        if now.conditions == Conditions::RAIN.0 {
+        if !is_elsewhere && now.conditions == Conditions::RAIN.0 {
             held.wetness_before = 1.0;
         }
         Some((held.record, held.wetness))
     };
     let wanted = WEATHER.with_borrow_mut(|held| held.as_mut().and_then(is_other));
     if let Some((record, wetness)) = wanted {
-        switch(record, Some(wetness));
+        switch_to_held(record, Some(wetness));
     }
 }
 
 /// The event closes, and the game makes all of this anew for the next one.
 pub fn close() {
     WEATHER.take();
+    FROM_SERVER.take();
     if LIGHT.take().is_some() {
         end_light();
     }
@@ -613,11 +629,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_density_is_the_games() {
-        let record = Record::from(&Weather::new(Conditions::CLEAR));
-        assert!((record.air_density - 1.2237).abs() < 0.001, "{record:?}");
-        let rain = Record::from(&Weather::new(Conditions::RAIN));
-        assert!((rain.air_density - 1.2129).abs() < 0.001, "{rain:?}");
+    fn the_wetness_of_a_server_comes_back() {
+        let mut held = HeldWeather {
+            script: 1,
+            record: Record::default(),
+            wetness: 1.0,
+            before: vec![],
+            wetness_before: 0.25,
+        };
+        assert!(!held.note_wetness(marked(1.0)));
+        assert_eq!(held.wetness_before, 0.25);
+        assert!(held.note_wetness(0.5));
+        assert_eq!(held.wetness_before, 0.5);
+        // Also if it is what the script holds
+        for wetness in [1.0, 0.0] {
+            held.wetness = wetness;
+            assert!(held.note_wetness(wetness));
+            assert_eq!(held.wetness_before, wetness);
+        }
     }
 
     #[test]

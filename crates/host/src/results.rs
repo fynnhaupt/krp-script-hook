@@ -13,6 +13,8 @@ use crate::game;
 
 /// Finds the record of a session in either event.
 const RECORD: usize = 0x149300;
+/// In the record: the state of the session
+const RECORD_STATE: usize = 0xC;
 /// The most karts in an event
 pub const MOST_KARTS: i32 = 50;
 
@@ -122,12 +124,7 @@ impl Side {
             return None;
         }
         let [session, group, _, _, state, ..] = values;
-        // SAFETY: the function finds the record of a session in the event, or null.
-        let record = unsafe {
-            let record: unsafe extern "C" fn(usize, i32, i32) -> *const i32 =
-                std::mem::transmute(game::base() + RECORD);
-            record(game::base() + self.event, session, group)
-        };
+        let record = self.record(session, group);
         (!record.is_null()).then(|| Current {
             side: self,
             session,
@@ -137,6 +134,41 @@ impl Side {
             // SAFETY: a record starts with this.
             is_in_use: unsafe { record.read() } != 0,
         })
+    }
+
+    /// Any session of the event that has begun, also one that is over: the event keeps its results
+    /// until the same one or an earlier one begins.
+    ///
+    /// # Safety
+    /// As for [`current`](Self::current).
+    pub unsafe fn session(&'static self, kind: SessionKind, group: i32) -> Option<Current> {
+        // SAFETY: guaranteed by the caller.
+        let session = session_number(unsafe { self.event_kind() }, kind, group)?;
+        let record = self.record(session, group);
+        if record.is_null() {
+            return None;
+        }
+        // SAFETY: a record starts with this, and has its state there.
+        let (is_in_use, state) =
+            unsafe { (record.read() != 0, record.byte_add(RECORD_STATE).read()) };
+        is_in_use.then_some(Current {
+            side: self,
+            session,
+            group,
+            record: record as usize - game::base(),
+            state,
+            is_in_use,
+        })
+    }
+
+    /// The place of a session in the event, or null. The group isn't checked.
+    fn record(&self, session: i32, group: i32) -> *const i32 {
+        // SAFETY: the function only calculates it. There is a side only in a hooked game.
+        unsafe {
+            let record: unsafe extern "C" fn(usize, i32, i32) -> *const i32 =
+                std::mem::transmute(game::base() + RECORD);
+            record(game::base() + self.event, session, group)
+        }
     }
 
     /// # Safety
@@ -156,6 +188,25 @@ fn session_kind(event: EventKind, session: i32) -> SessionKind {
         (EventKind::CHALLENGE, 2) => SessionKind::FINAL,
         _ => SessionKind::WAITING,
     }
+}
+
+/// The game's number for a session with karts, if this kind of event has it, and room for the group.
+fn session_number(event: EventKind, kind: SessionKind, group: i32) -> Option<i32> {
+    /// As many as practice, qualifying and warmup have room for
+    const GROUPS: i32 = 2;
+    let is_timed = [
+        SessionKind::PRACTICE,
+        SessionKind::QUALIFYING,
+        SessionKind::WARMUP,
+    ]
+    .contains(&kind);
+    let groups = if event == EventKind::RACE && is_timed {
+        GROUPS
+    } else {
+        1
+    };
+    let session = (1..=7).find(|session| session_kind(event, *session) == kind)?;
+    (kind != SessionKind::WAITING && (0..groups).contains(&group)).then_some(session)
 }
 
 /// The game uses one number for the start lights and for the end of a timed session.
@@ -384,6 +435,30 @@ mod tests {
         assert_eq!(session_kind(EventKind::CHALLENGE, 2), SessionKind::FINAL);
         assert_eq!(session_kind(EventKind::TESTING, 1), SessionKind::TESTING);
         assert_eq!(session_kind(EventKind::RACE, 0), SessionKind::WAITING);
+    }
+
+    #[test]
+    fn finds_only_sessions_and_groups_that_the_event_has_room_for() {
+        let number = |kind, group| session_number(EventKind::RACE, kind, group);
+        assert_eq!(number(SessionKind::PRACTICE, 0), Some(1));
+        assert_eq!(number(SessionKind::QUALIFYING, 1), Some(2));
+        assert_eq!(number(SessionKind::FINAL, 0), Some(7));
+        for (kind, group) in [
+            (SessionKind::PRACTICE, 2),
+            (SessionKind::PRACTICE, -1),
+            (SessionKind::FINAL, 1),
+            (SessionKind::TESTING, 0),
+            (SessionKind::WAITING, 0),
+            (SessionKind(99), 0),
+        ] {
+            assert_eq!(number(kind, group), None, "{kind:?} {group}");
+        }
+        let other = |event, kind| session_number(event, kind, 0);
+        assert_eq!(other(EventKind::TESTING, SessionKind::TESTING), Some(1));
+        assert_eq!(other(EventKind::TESTING, SessionKind::WAITING), None);
+        assert_eq!(other(EventKind::TESTING, SessionKind::FINAL), None);
+        assert_eq!(other(EventKind::CHALLENGE, SessionKind::FINAL), Some(2));
+        assert_eq!(other(EventKind::NONE, SessionKind::PRACTICE), None);
     }
 
     #[test]

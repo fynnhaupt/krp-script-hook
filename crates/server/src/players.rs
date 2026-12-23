@@ -8,7 +8,7 @@ use krp_script_hook_host::bytes::{float, int, pose, text, vector};
 use krp_script_hook_host::game;
 use krp_script_hook_host::kart::{BLOCK_SIZE, Block};
 use krp_script_hook_host::places::Stall;
-use krp_script_hook_sdk::server::{Event, Kart, Player, PlayerId};
+use krp_script_hook_sdk::server::{Event, Kart, KartSetup, Player, PlayerId};
 use krp_script_hook_sdk::{KartState, Text, Vec3};
 
 use crate::bans;
@@ -117,6 +117,11 @@ impl Entry<'_> {
         }
     }
 
+    /// The kart's setup, which the game copies here when it comes. The notes behind it stay there.
+    fn setup(&self) -> KartSetup {
+        KartSetup::new(std::array::from_fn(|item| int(self.0, 0x1864 + 4 * item)))
+    }
+
     /// None while the server doesn't know where it is, such as right after driving out.
     fn kart(&self) -> Option<Kart> {
         let is_known = int(self.0, 0x224) != 0;
@@ -186,6 +191,14 @@ pub fn all() -> Vec<Player> {
             .filter(|player| joined.contains_key(&player.id))
             .collect()
     })
+}
+
+/// The driver whose kart has this number in the network, and its setup.
+pub fn setup_of(entity: i32) -> Option<(Player, KartSetup)> {
+    entries()
+        .filter(|entry| int(entry.0, 0x204) == entity)
+        .map(|entry| (entry.player(), entry.setup()))
+        .find(|(player, _)| !player.is_spectator)
 }
 
 pub fn karts() -> Vec<Kart> {

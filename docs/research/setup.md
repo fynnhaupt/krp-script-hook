@@ -11,6 +11,7 @@ What a kart setup is, how to read and change it from a script, what each value m
 | Task | How |
 | ---- | --- |
 | Read the local kart's setup | Engine call 489 with the vehicle handle (`0x66D148`) and a 204-byte buffer (observed). Or read it from the kart slot at `+0x9BF8`, which needs no call (observed) |
+| Read a player's setup on the server | [the server's entry](server-scripting.md#setups) at `+0x1864` |
 | Read another player's setup | Kart slot `+0x9BF8`, filled from the network once the other game has sent it with 860 ([observed](two-drivers.md#what-the-other-player-sees)) |
 | Learn what a kart offers: names, limits, steps | Engine call 490, 7,520 bytes: the [kart description](#kart-description) |
 | The same for a kart nobody drives | Create it from its files with engine call 524, read it with 527, destroy it with 528 (observed) |

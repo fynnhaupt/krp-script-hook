@@ -97,6 +97,7 @@ mod event;
 mod input;
 mod kart;
 mod log;
+mod object;
 mod panel;
 mod replay;
 #[doc(hidden)]
@@ -118,6 +119,7 @@ pub use event::*;
 pub use input::*;
 pub use kart::*;
 pub use log::Log;
+pub use object::*;
 pub use panel::{Panel, Ui};
 pub use replay::*;
 pub use session::*;

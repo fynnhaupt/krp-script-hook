@@ -15,13 +15,14 @@ use krp_script_hook_host::inbox::Inbox;
 use krp_script_hook_host::outbox::{Outbox, Sending};
 use krp_script_hook_host::scripts;
 use krp_script_hook_host::values::Values;
+use krp_script_hook_host::weather::Record;
 use krp_script_hook_sdk::Event;
 use krp_script_hook_sdk::abi::{Bytes, Call, Message, ScriptId, Str};
 use krp_script_hook_sdk::server::HookVersion;
 
 use crate::state::{self, Connection};
 use crate::vehicle::Refusal;
-use crate::{game, log};
+use crate::{game, log, weather};
 
 /// Engine call: sends data to the server or to another client
 const SEND: c_int = 840;
@@ -49,8 +50,8 @@ struct Link {
     is_refused: bool,
 }
 
-/// What the server has sent for a script.
-#[derive(Debug, PartialEq, Eq)]
+/// What the server has sent: for a script, or for the hook.
+#[derive(Debug, PartialEq)]
 enum News {
     Message {
         script: String,
@@ -58,7 +59,11 @@ enum News {
         data: Vec<u8>,
     },
     /// The values under these keys have changed
-    State { script: String, keys: Vec<String> },
+    State {
+        script: String,
+        keys: Vec<String>,
+    },
+    Weather(Record),
 }
 
 impl Link {
@@ -147,6 +152,7 @@ impl Link {
                 }
                 None
             }
+            Packet::Weather(record) => Some(News::Weather(record)),
             _ => None,
         }
     }
@@ -213,6 +219,7 @@ pub fn receive(number: i32, content: &[u8]) {
     match news {
         Some(News::Message { script, name, data }) => tell_later(script, name, data),
         Some(News::State { script, keys }) => tell_state_later(&script, &keys),
+        Some(News::Weather(record)) => weather::take_servers(record),
         None => {}
     }
 }
@@ -241,8 +248,18 @@ pub fn tell_later(script: String, name: String, data: Vec<u8>) {
 /// Tells the server which scripts have started or stopped, and sends what waits. Before the scripts
 /// get their frame.
 pub fn frame(are_running: bool) {
+    let connection = state::connection();
+    // The next server may have no hook, and then says nothing
+    if matches!(
+        connection,
+        Connection::None | Connection::Alone | Connection::Joining
+    ) {
+        SERVER_CHANNEL.set(channel::FIRST_VERSION);
+    }
+    // Where scripts are off, the server still has to know whom it can tell the weather
+    let is_known = are_running || channel::knows_weather(SERVER_CHANNEL.get());
     // From then on the server takes messages: it has let the player into the session
-    if !are_running || state::connection() != Connection::Joined {
+    if !is_known || connection != Connection::Joined {
         // The state was that of the server or the event that is over
         for (script, values) in LINK.take().states {
             tell_state_later(&script, values.keys());
@@ -346,6 +363,7 @@ pub fn send(id: ScriptId, name: String, data: Vec<u8>) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use krp_script_hook_host::channel::Kind;
+    use krp_script_hook_sdk::{Conditions, Weather};
 
     use super::*;
 
@@ -438,6 +456,13 @@ mod tests {
         assert_eq!(receive(&mut link, &cleared), changed(&["score"]));
         assert_eq!(receive(&mut link, &cleared), None);
         assert!(link.states["radio"].get("score").is_none());
+    }
+
+    #[test]
+    fn the_weather_of_the_server_needs_no_script() {
+        let record = Record::from(&Weather::new(Conditions::RAIN));
+        let news = receive(&mut link(), &Packet::Weather(record));
+        assert_eq!(news, Some(News::Weather(record)));
     }
 
     #[test]

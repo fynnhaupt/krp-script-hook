@@ -24,7 +24,11 @@ Everything here was done on the main thread, from the detour of the network tick
 | See who is away | engine call 801 | the player's game reports it after 300 s without input |
 | Read the server's name and places | engine calls 812 and 821 | |
 | Start a session | `0x139000(session, 0, server time)` | [only in a race event](#starting-a-session) |
-| Change track or weather | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
+| Read the setup of a kart | the entry's copy at [`+0x1864`](#setups), after game event 18 | the player's game sends it, so it can be forged; the player's notes are in it too |
+| Read a session that is over | the [getters](#laps-and-standings) with its session and group | [not every one is still there](#sessions-that-are-over) |
+| Change the weather, make the track wet | [the four records, engine calls 369 and 337, and message 8](#weather-for-everybody) | a player's sky and air need a hook in his game, or the next session |
+| Take rubber and marbles off the track | [engine calls 317 and 327](#the-ground) with world 2 | the wetness stays |
+| Change track, weather, programme or rules | engine calls 775 and 772 | **crashes the game of everyone who is [on track](#starting-the-event-again) or [watches live](#who-watches-live), and with [some tracks](#a-track-without-linetga) of everyone connected**; an unknown track crashes the server |
 
 ## Players
 
@@ -44,6 +48,7 @@ Everything here was done on the main thread, from the detour of the network tick
 | `+0x234`, `+0x244`, `+0x254` | position x, y, z |
 | `+0x280` | speed in m/s |
 | `+0x210`, 5,716 bytes | the whole 512 struct, see [the state of a kart](#the-state-of-a-kart) |
+| `+0x1864` | the kart's [setup](#setups), 708 bytes |
 | `+0x3114` | on track. Written in each event 7 for connected drivers only, so **for a spectator it is what the last driver with this entry left** (read) |
 
 - **Test `+0x0`, `+0x4` and `+0x224` together.** After a driver had left a testing day, his entry was still in use, with "on track" at `1`; only the pose was no longer valid. After going off track, the last pose stays in place with "valid" at `0`.
@@ -72,6 +77,14 @@ Compared with the guest's own struct while he drove, with `c_kf1` and `b_kz1` (o
 | acceleration, fuel, temperatures, engine damage, distance, time, wheel load, wear | `0` |
 
 "Tucked" is in the packet as well (read), but was not observed: holding tuck with the probe never made the guest tuck, so it was `0` in his own struct too.
+
+### Setups
+
+A client sends the [setup record](setup.md#setup-record) with engine call 860 when the player leaves the garage with "Done" (`0xccba0`) and when a session begins (`0x84c20`). The server keeps it, raises event 18 with the entity id, and its handler (`0xb2950`) copies the 708 bytes to `+0x1864` of the entry (read).
+
+All 51 numbers were the same as the guest's own at `0x66C8A0`: after joining, and after a change of the sixth one there and back (observed). The game doesn't compare a new setup with the one before (read); the server hook does, and tells scripts only of another one.
+
+**The record holds the player's notes** behind the 51 numbers. They are his own: don't pass them on. What the numbers mean depends on the kart's file, which the server doesn't read, so it can't tell more than the indexes.
 
 ### The track
 
@@ -105,6 +118,17 @@ They agree with the live feed, which cuts to whole milliseconds:
 - **In session `0` of a race event, don't ask for karts**: that session has no data, and [some getters crash](result-exports.md#getters) (read).
 - The standings are sorted by the next event 7, not at once: right after a disqualification the old order was still there.
 - Each new session starts with empty results. The earlier ones stay readable under their session number (read).
+
+### Sessions that are over
+
+The records of earlier sessions stay in the event struct, so all getters answer for them too (observed: the qualifying during the prefinal and the final, the prefinal during the final).
+
+- **Starting a session clears its own record and those of all later ones** (`0x1338b0` → `0x133510`; observed: a second qualifying emptied the prefinal and the final). A restart of the event clears everything.
+- **Test that the record is in use** (`+0x0`). `0x149300`, which finds it, doesn't check the group, and ignores it for the sessions `5` to `7`; `0x13b500` crashes without a record (read).
+- Practice, qualifying and warmup have the groups `0` and `1`. With 10 drivers and `series_maxdrivers=6`, the qualifying had two groups of 5: the second one started by itself 5 s after the first had ended, and both were there in the prefinal (observed).
+- "In the pit" comes from the driver's entry, so it always tells about now.
+
+`0x13de80(session, group, place, out number, out had left)` gives the starting grid of a race. Those who had left before the start come last, with the last value at `1` (read). `0x130320(number, session, group, index, out offence, out lap, out type, out value)` gives a penalty: the type is `0` for seconds, and `1` for a drop to last.
 
 ## Noticing changes
 
@@ -258,6 +282,31 @@ No field tells the server that somebody watches, but his camera does. Each clien
 
 **Leaving the server doesn't help**, as the old handle stays in the player's game until it is closed. A guest who was kicked on `essay` joined the same server again on `ring_kartbahn` and crashed at the same place. A fresh game joined `ring_kartbahn` without a crash, and the first game joined `essay` again without one (observed). So the hook refuses the change also with nobody connected. It can't help a player who comes from a track with the file on another server; that he crashes too follows from the above.
 
+## Weather for everybody
+
+A change without a new start of the event, on the server's main thread:
+
+1. Write the [weather record](effects-and-weather.md#the-weather-record) into all four places of the block `0x562F90` (practice, qualifying, warmup, races). The game makes them at event 5 only and reads the one of the session at each session start (`0x9b2f0`), so this holds for the next sessions too (observed), also after the first session began again for an empty server (observed). A new start of the event makes them anew (observed).
+2. Engine call 369 with world 2 and the record, and `0x13d900` for the session's record, as at a session start.
+3. Engine call 337 with world 2 for the [wetness](effects-and-weather.md#whole-track-wetness), if it should change. The players' world 1 has it by itself, with and without the dynamic surface (observed).
+4. Engine call 790 with kind `8` and the 100 bytes of the block. The players' games only copy it to `0x410120`. Who joins later gets it in event 11 anyway (read; a guest who joined then had it all, observed).
+
+What a player has of it:
+
+| | At once | From the next session on |
+| - | ------- | ------------------------ |
+| Wetness | yes | yes |
+| Record of the session in `0x410120` | yes | yes |
+| World 1 (temperatures, density, wind), sky, flags, session record | only if a hook makes the [complete switch](live-conditions.md#the-complete-weather-switch) in his game | yes |
+
+All observed with a guest without a hook, and with one. The wetness goes on by itself on the server, and each change overwrites what a script in a player's game has set in world 1. So a script that wants its own wetness there has to set it again after every one (observed).
+
+### The ground
+
+`!track reset`, by an admin or a poll, is game event 17 with command `4`. It makes the engine calls 317, 327 and 349 with world 2 (`0xb27d0`, read): rubber, marbles and [deformation](effects-and-weather.md#wetness-rubber-marbles-and-deformation) go back to the loaded track. Rubber and marbles did on the server and on a guest (observed); the wetness stayed.
+
+A guest got changes of rubber and marbles only while he was on the track. In the pit his grids kept `0` for 20 s; 6 s after a change on the track he had it (observed).
+
 ## Simulated drivers
 
 For tests of standings with one license:
@@ -331,6 +380,48 @@ Four starts of a dedicated server with `--private` and one guest, whose hook wro
 - The example `server_track_limits` told of the guest as he drove onto the grass.
 
 Not covered: two real drivers, karts that are damaged, and a driver who tucks.
+
+### Programme and results (2026-12-23, `release14`)
+
+Ten starts of a dedicated server with `--private`, a script with test commands, and one guest, with simulated drivers and laps of `0x12f220`. The settings are in [network.md](network.md#runtime-check-event-settings-2026-12-23-release14).
+
+- **Restarts** with another name, programme or rules on the same track: five with the guest in the pit or in the choice of the kart, whose game went on each time, and six with nobody there. One more changed the track and the programme together. With him on the track the server hook refused one that changed only the name and a rule, and the session went on.
+- **Refused**, with the event going on: lengths and laps outside the range, an unknown start, a name of 100 bytes, no session at all, a practice or prefinal in a quick race, lengths on a testing day, a prefinal alone when the race is a share of the distance.
+- **Results** of earlier sessions as [above](#sessions-that-are-over). Sessions that the event doesn't have, and groups `1`, `2` and `7` where there is none, gave nothing.
+- **Starting grid**: in the order of the qualifying, 10 drivers with two groups too.
+- **Penalties**: 5 s, 3 s, 4 s and a drop to last came back in this order, with lap 1.
+- **The example `server_sprint_cup`** set its programme as it loaded, before a player was there. It gave 10 points for the final and one for the qualifying, and started a qualifying for an admin's `/sprint`.
+
+The guest's game closed three times by the check's own doing: calls of `0xccba0` and of 823 with wrong arguments, and probably the pause menu's callback just as the game was going to the pit itself.
+
+- **A change in the garage**: with one value of its working copy changed, "Done" brought `SetupChanged` within 2 s, and the value was in the setup.
+- **Watching live**: with the guest in the live replay, a plan that changed only the name and the rules was refused.
+- **Limited tyre sets**: as the guest opened the garage, his game sent engine call 268 for the button `ID_TYRESETRESET`, which exchanges a worn set for a new one. Without the rule it didn't.
+- **Tucking**: the probe sent `1` with engine call 508, but the guest never tucked, as `+0x24AE8` of his kart was `1` ([a known obstacle](engine-calls.md#tucking)). So "tucked" was `0` on both sides here too.
+
+Not covered: a second real driver.
+
+### Weather for everybody (2026-12-23, `release14`)
+
+Six runs of a dedicated server with `--private`: three with the new hook in the guest's game, one that forbids scripts of players, one with a guest without a hook, and one with the hook of the version before. Three of them were without the dynamic surface. One guest on the same PC, in the pit and driving. Read in the guest's game: wetness `0x95AEBC`, world 1 from `0x95D438`, sky `0x8F15B4`, and the block `0x410120`.
+
+| Check | Result |
+| ----- | ------ |
+| Wetness 0.6 on the server | `0.6` in the guest's world 1 within 3 s |
+| Rain, 12 °C, 5 m/s, with a hook in the guest's game | conditions `2`, 12 °C and density 1.2214 in world 1, sky `2`, all within 2 s |
+| 30 changes one after the other while he drove | he drove on |
+| The practice ended and the final started | both had the held weather |
+| The guest left and came back | had the held weather when he was in the pit |
+| Release, and a crash of the script | the weather of the settings, on both sides; the wetness too |
+| `772` while the weather was held | the server had the weather of the settings again |
+| A script in the guest's game holds a sky, a wetness and later a density | it kept them through changes on the server and 11 s of the server's drying, and at release had the server's newest weather. The density stayed until its own release |
+| The server changes to exactly the wetness that the guest's script holds, 1 or 0 | after the release he had the server's |
+| Another server script changes weather or wetness meanwhile | refused |
+| The server forbids scripts of players | the same as with a hook |
+| Guest without a hook, or with an older one | wetness and block at once, world 1 and sky as before; without a hook all after the next session start |
+| 337 without the dynamic surface | works; 317, 327 and 349 do nothing and don't fail |
+
+Not covered: a second real driver, ruts in soft ground, rain on a track with occluders.
 
 ## Unknowns
 

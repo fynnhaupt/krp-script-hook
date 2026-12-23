@@ -1,5 +1,5 @@
 //! What the hook for players and the server hook share: loading and calling scripts, the way
-//! into the game, and reading a kart and the track there.
+//! into the game, and reading and changing what both sides of it have.
 
 pub mod ansi;
 pub mod bytes;
@@ -17,6 +17,7 @@ pub mod results;
 pub mod scripts;
 pub mod track;
 pub mod values;
+pub mod weather;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

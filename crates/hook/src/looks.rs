@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::ffi::{CString, c_int};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use krp_script_hook_sdk::KartLook;
 use krp_script_hook_sdk::abi::ScriptId;
@@ -20,7 +20,7 @@ use crate::{ansi, log, state};
 /// they get.
 const LOAD: u32 = 82;
 const COPY: u32 = 156;
-const REPAINT: c_int = 158;
+pub const REPAINT: c_int = 158;
 const MOST_FILES: usize = 10;
 
 const FREE_MODEL: usize = 0x737F0;
@@ -44,9 +44,9 @@ const PARTS: [usize; 19] = [
 
 /// A paint file, and the names of the textures it paints.
 #[derive(Clone, Debug, PartialEq)]
-struct Paint {
-    path: CString,
-    textures: BTreeSet<Vec<u8>>,
+pub struct Paint {
+    pub path: CString,
+    pub textures: BTreeSet<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -104,7 +104,7 @@ fn step(shown: &Wish, wish: &Wish, is_new: bool) -> Step {
 }
 
 /// The address of a kart's models, if it has some.
-fn block(kart: i32) -> Option<usize> {
+pub fn block(kart: i32) -> Option<usize> {
     let slot = state::slot(kart).filter(|slot| state::has_models(*slot))?;
     let block = game::base() + slot + BLOCK;
     (read(block, 0) != 0).then_some(block)
@@ -174,22 +174,24 @@ pub fn hold_paints(script: ScriptId, kart: i32, files: &[PathBuf]) -> Result<(),
     }
     let paints = files
         .iter()
-        .map(|file| {
-            // The engine says nothing about a missing one
-            let textures = File::open(file)
-                .and_then(textures)
-                .map_err(|error| Refusal::Failed(format!("{}: {error}", file.display())))?
-                .ok_or_else(|| Refusal::Failed(format!("{} is no paint", file.display())))?;
-            let path = ansi::path(file).ok_or_else(|| {
-                Refusal::Failed(format!("the game can't use the path {}", file.display()))
-            })?;
-            Ok::<_, Refusal>(Paint { path, textures })
-        })
+        .map(|file| read_paint(file))
         .collect::<Result<Vec<_>, _>>()?;
     hold(script, kart, |held| {
         held.wish.paints = paints;
         held.is_new = true;
     })
+}
+
+/// Looks into a paint file, as the engine says nothing about a missing one.
+pub fn read_paint(file: &Path) -> Result<Paint, Refusal> {
+    let textures = File::open(file)
+        .and_then(textures)
+        .map_err(|error| Refusal::Failed(format!("{}: {error}", file.display())))?
+        .ok_or_else(|| Refusal::Failed(format!("{} is no paint", file.display())))?;
+    let path = ansi::path(file).ok_or_else(|| {
+        Refusal::Failed(format!("the game can't use the path {}", file.display()))
+    })?;
+    Ok(Paint { path, textures })
 }
 
 /// The names of the textures in a paint file, or nothing if it isn't a whole one. The layout is

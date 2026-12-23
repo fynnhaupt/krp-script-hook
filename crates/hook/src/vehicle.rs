@@ -10,6 +10,8 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_int;
 
+pub use krp_script_hook_host::scripts::Refusal;
+use krp_script_hook_host::weather;
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, TorquePoint, Vec3, WorldValue};
 
@@ -121,19 +123,6 @@ const BODY_SPIN: usize = 0x120;
 pub const TOP_SPEED: f32 = 300.0;
 pub const TOP_SPIN: f32 = 50.0;
 pub const FAR: f32 = 100_000.0;
-
-/// Why a script doesn't get what it wants.
-#[derive(Debug, PartialEq)]
-pub enum Refusal {
-    Taken(ScriptId),
-    Failed(String),
-}
-
-impl From<&str> for Refusal {
-    fn from(text: &str) -> Self {
-        Self::Failed(text.to_owned())
-    }
-}
 
 type Result<T = ()> = std::result::Result<T, Refusal>;
 
@@ -265,15 +254,7 @@ pub fn on_track(kart: i32) -> Result<Vehicle> {
 }
 
 pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
-    if range.contains(&value) {
-        Ok(())
-    } else {
-        Err(Refusal::Failed(format!(
-            "{value} is not from {} to {}",
-            range.start(),
-            range.end()
-        )))
-    }
+    Ok(weather::check_range(value, range)?)
 }
 
 /// For what only has steps, such as on and off.

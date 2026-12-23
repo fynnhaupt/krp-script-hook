@@ -74,6 +74,14 @@ _Avoid_: lock, override, claim
 A model, a simple shape or a solid box that a script has put into the world. It stays until the script drops it or stops; a solid box also goes when the track closes.
 _Avoid_: prop, entity
 
+**Mount**:
+A place on a kart that a world object can be attached to, such as the helmet. The object then moves with it.
+_Avoid_: slot, socket, bone
+
+**Lamp**:
+A light that a script has put into the world, without a body.
+_Avoid_: light (that is the sun and sky of the track)
+
 **Spawned kart**:
 A kart that a script has made and drives, with physics of its own. Its number is negative.
 _Avoid_: bot, AI kart, NPC
