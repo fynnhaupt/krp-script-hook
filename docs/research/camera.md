@@ -62,7 +62,9 @@ The server uses 837 to send the near karts first (`0x307780`): it measures from 
 | `0x408860` | `int` | `0` cockpit (from the driver's head), `1` chase. Loaded from `[view] curview` in `profile.ini` when the track opens (`0x1bcb0`), saved when it closes (`0x21050`) |
 | `0x408864` | `int` | cockpit forced: `0` in `mtrack`, the race's setting `0x67BA34` in `mtrackm` |
 
-A script that forces the chase view has to keep it out of the profile: the game saves it before any plugin hears that the track closes (observed: the next start began with the forced view). The save is the engine call 42 `(file, section, key, value)` with the key `curview`; replacing the value there worked.
+A script that forces a view has to keep it out of the profile: the game saves it before any plugin hears that the track closes (observed: the next start began with the forced view). The save is the engine call 42 `(file, section, key, value)` with the key `curview`; replacing the value there worked. Simpler, and for all settings of the view alike: [have the script's value there only while the picture is made](profile-and-config.md#a-value-only-while-the-picture-is-made).
+
+The player's key calls `0x1c230` while the picture is made, and that sends engine call 711 right after it has changed `0x408860`.
 
 While `0x408864` is not `0`, the game shows the cockpit whatever `0x408860` says, and `0x1c230` does nothing (both observed). Don't clear it on a server: it is a rule of the race.
 
@@ -413,6 +415,18 @@ While driving, 176, 177, 393 and 398 came once per frame each (about 1,500 frame
 Opening the replay from the track and going back starts the run again: `RunInit` and `RunStart` came, and the kart stood at the start.
 
 Not covered: how any of it looks, because the window was minimized (for a replaced camera, see the screenshots' results in [script-camera-and-panels.md](script-camera-and-panels.md#free-camera)); other players; the pit and home cameras; look back and side look with the real keys.
+
+### Settings of the view, 2026-12-23
+
+`release14`, on the test track, window shown, with the hook's `hold_view_value` and pictures of the window.
+
+| Tried | Result |
+| ----- | ------ |
+| View, field of view (30, 80, 90, 100), driver, steering wheel | As asked for from the next picture, and the player's own after the release |
+| The four `…mul` settings at 0, 1 and 3, slowly driving a curve with `long` at about -0.06 | Nod of 0, 0.07° and 0.24°, in proportion to factor times `long` |
+| `corner_anticipation` 1 on a lap, 2 with steering 0.5 | Look 7° to the inside in the curves and 0 on the straights; 10° |
+| The player's key while a script held the view | No effect, also not after the release. Without a script it changed the view |
+| `0x408864` at `1` from a server with `force_cockpit` | The cockpit stayed; field of view and hidden driver worked there |
 
 ## Unknowns
 
