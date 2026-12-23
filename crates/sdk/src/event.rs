@@ -127,7 +127,7 @@ impl Context {
 /// # Places on the track
 impl Context {
     /// The fastest way around the track, as its maker has recorded it and the game shows with the
-    /// driving aid for it. A point about every metre, in driving direction. Empty if the track has
+    /// driving aid for it. In driving direction, with a point every 4 m on the tracks of the game. Empty if the track has
     /// none.
     pub fn racing_line(&self) -> Vec<TrackPosition> {
         self.list(self.api.racing_line)
