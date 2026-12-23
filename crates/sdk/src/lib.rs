@@ -161,6 +161,8 @@ mod sound;
 mod track_object;
 mod view;
 mod viewpoint;
+#[cfg(doctest)]
+mod wiki;
 mod world;
 
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};

@@ -1,0 +1,47 @@
+name: Wiki
+
+# Copies docs/wiki/ into the GitHub wiki, which is a Git repository of its own. The wiki holds
+# exactly these files: edits made on GitHub are overwritten.
+#
+# GitHub creates that repository only when somebody saves the first page in the browser.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/wiki/**
+      - .github/workflows/wiki.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: ${{ github.workflow }}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Publish the pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          if ! git clone --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.wiki.git" wiki; then
+            echo "::error::Can't clone the wiki. If it has no page yet, save a first one at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki and run this workflow again."
+            exit 1
+          fi
+          rsync --archive --delete --exclude .git docs/wiki/ wiki/
+          cd wiki
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --message "publish docs/wiki from ${GITHUB_SHA::7}"
+          git push
