@@ -293,8 +293,8 @@ impl Context {
     ///
     /// **Don't trust it.** It is what the player's own game says about the kart, and a changed game
     /// can say anything. The server doesn't check it, so take it for a display or a hint to a
-    /// marshal, not as a proof. Only what a wheel stands on and how wet it is there is the server's
-    /// own answer, for the place where the player's game says the kart is.
+    /// marshal, not as a proof. Only what the ground is like under the wheels is the server's own
+    /// answer, for the place where the player's game says the kart is.
     ///
     /// Players' games don't send everything. Here these are always `0`: the acceleration, the fuel,
     /// the temperatures, the engine's damage, the distance, the time and the ride height, and of a

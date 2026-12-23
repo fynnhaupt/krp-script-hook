@@ -40,17 +40,28 @@ fn is_finite(point: Vec3) -> bool {
         .all(|part| part.is_finite())
 }
 
-/// A physics world of the engine.
+/// A physics world of the engine. Only for the moment: the event may close.
 #[derive(Clone, Copy)]
 pub struct World(c_int);
 
-/// That of the player's kart
-pub const CLIENT: World = World(1);
-/// That of the server
-pub const SERVER: World = World(2);
-
-/// Only for a hooked game that has opened an event.
 impl World {
+    /// That of the player's kart.
+    ///
+    /// # Safety
+    /// Only on the main thread of a hooked game, while an event is open. The result must not be
+    /// kept.
+    pub unsafe fn client() -> Self {
+        Self(1)
+    }
+
+    /// That of the server.
+    ///
+    /// # Safety
+    /// As for [`client`](Self::client), with an event of the server.
+    pub unsafe fn server() -> Self {
+        Self(2)
+    }
+
     fn address(self) -> usize {
         game::base() + FIRST_WORLD + WORLD_SIZE * (self.0 as usize - 1)
     }
@@ -58,7 +69,8 @@ impl World {
     /// The length of the centre line, if a track is loaded.
     pub fn length(self) -> Option<f32> {
         let mut length = 0.0_f32;
-        // SAFETY: the engine checks whether the world has a track.
+        // SAFETY: a world is there only in a hooked game, and the engine checks whether it has a
+        // track.
         let failed = unsafe { game::engine()(TRACK_LENGTH, self.0, &raw mut length) };
         (failed == 0 && length > 0.0).then_some(length)
     }

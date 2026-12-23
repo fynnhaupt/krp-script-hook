@@ -194,8 +194,8 @@ pub fn karts() -> Vec<Kart> {
 
 pub fn kart_state(number: i32) -> Option<KartState> {
     entries()
-        .find(|entry| entry.player().number == number && entry.player().on_track)?
-        .state()
+        .filter(|entry| entry.player().number == number)
+        .find_map(|entry| entry.state())
 }
 
 /// Notes that a player has finished loading, and is in the pit.

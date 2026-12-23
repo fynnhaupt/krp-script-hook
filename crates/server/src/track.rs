@@ -4,7 +4,7 @@
 use krp_script_hook_host::bytes::{float, vector};
 use krp_script_hook_host::game;
 use krp_script_hook_host::results::SERVER;
-use krp_script_hook_host::track::{self, World};
+use krp_script_hook_host::track::World;
 use krp_script_hook_sdk::server::Checkpoint;
 use krp_script_hook_sdk::{EventKind, Ground, Pose, Segment, TrackPosition, Vec3};
 
@@ -21,7 +21,8 @@ const CHECKPOINT_SIZE: usize = 40;
 
 /// The world with the track of the event.
 fn world() -> Option<World> {
-    (sessions::event_kind() != EventKind::NONE).then_some(track::SERVER)
+    // SAFETY: the server has an event, so the game is hooked. This runs on the main thread.
+    (sessions::event_kind() != EventKind::NONE).then(|| unsafe { World::server() })
 }
 
 pub fn centre_line() -> Vec<Segment> {
