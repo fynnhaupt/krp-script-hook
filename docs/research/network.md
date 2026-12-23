@@ -712,7 +712,7 @@ A dedicated server with `--private` on `krptest` and one guest on the same PC. A
 
 A testing day took a name and a rule. A quick race with 4 minutes of qualifying and 3 laps kept a practice of 9 minutes in its settings and had none.
 
-Not covered: whether the guest's game then really forbids what the rules forbid; only its copy was read.
+What the rules then do: limited tyre sets take away the garage's button for a new set ([observed](server-scripting.md#programme-and-results-2026-12-23-release14)). For the others see [camera.md](camera.md) and [input.md](input.md).
 
 ## Unknowns
 

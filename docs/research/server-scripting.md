@@ -383,7 +383,7 @@ Not covered: two real drivers, karts that are damaged, and a driver who tucks.
 
 ### Programme and results (2026-12-23, `release14`)
 
-Seven starts of a dedicated server with `--private`, a script with test commands, and one guest, with simulated drivers and laps of `0x12f220`. The settings are in [network.md](network.md#runtime-check-event-settings-2026-12-23-release14).
+Ten starts of a dedicated server with `--private`, a script with test commands, and one guest, with simulated drivers and laps of `0x12f220`. The settings are in [network.md](network.md#runtime-check-event-settings-2026-12-23-release14).
 
 - **Restarts** with another name, programme or rules on the same track: five with the guest in the pit or in the choice of the kart, whose game went on each time, and six with nobody there. One more changed the track and the programme together. With him on the track the server hook refused one that changed only the name and a rule, and the session went on.
 - **Refused**, with the event going on: lengths and laps outside the range, an unknown start, a name of 100 bytes, no session at all, a practice or prefinal in a quick race, lengths on a testing day, a prefinal alone when the race is a share of the distance.
@@ -394,7 +394,12 @@ Seven starts of a dedicated server with `--private`, a script with test commands
 
 The guest's game closed three times by the check's own doing: calls of `0xccba0` and of 823 with wrong arguments, and probably the pause menu's callback just as the game was going to the pit itself.
 
-Not covered: a second real driver; a setup that a player changes in the garage by hand; a guest who watches live while only the programme changes, for whom the hook makes the same check as for a track.
+- **A change in the garage**: with one value of its working copy changed, "Done" brought `SetupChanged` within 2 s, and the value was in the setup.
+- **Watching live**: with the guest in the live replay, a plan that changed only the name and the rules was refused.
+- **Limited tyre sets**: as the guest opened the garage, his game sent engine call 268 for the button `ID_TYRESETRESET`, which exchanges a worn set for a new one. Without the rule it didn't.
+- **Tucking**: the probe sent `1` with engine call 508, but the guest never tucked, as `+0x24AE8` of his kart was `1` ([a known obstacle](engine-calls.md#tucking)). So "tucked" was `0` on both sides here too.
+
+Not covered: a second real driver.
 
 ### Weather for everybody (2026-12-23, `release14`)
 
