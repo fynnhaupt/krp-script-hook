@@ -52,6 +52,54 @@
 //! }
 //! ```
 //!
+//! # Commands
+//!
+//! A script registers a command with [`Context::register_command`], and a player writes it into the
+//! chat, with `/` in front:
+//!
+//! ```
+//! # use krp_script_hook_sdk::{Error, Offence, Result};
+//! use krp_script_hook_sdk::server::{Argument, Command, CommandCall, Context, Script};
+//! # struct Judge;
+//!
+//! impl Script for Judge {
+//!     fn load(context: &mut Context) -> Result<Self> {
+//!         let penalty = Command::new("penalty", "Gives a driver a time penalty")
+//!             .with(Argument::number("driver"))
+//!             .with(Argument::number("seconds"));
+//!         context.register_command(&penalty)?;
+//!         Ok(Self)
+//!     }
+//!
+//!     fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+//!         if call.player.guid != "0123456789ABCDEF" {
+//!             return Err(Error::new("only for marshals"));
+//!         }
+//!         let seconds = call.number("seconds")?.unsigned_abs();
+//!         context.give_penalty(call.number("driver")?, Offence::CUTTING, seconds)?;
+//!         context.send_chat_to(call.player.id, "Done.")
+//!     }
+//! }
+//! ```
+//!
+//! - Nobody else sees a command, no script gets it as an [`Event::Chat`], and it isn't in the
+//!   server's chat log. The player reads the own line as always.
+//! - The hook checks the arguments. If one is missing, too many or not a number, the script isn't
+//!   called, and the player reads `Write /penalty <driver> <seconds>`. The error that
+//!   [`Script::command`] returns goes to the player too.
+//! - `/help` lists the commands of all scripts, and `/help penalty` tells how one is used.
+//! - As long as any script has a command, all other text that starts with `/` is answered with "There is no
+//!   command" and not shown to the others. So a command with a typing error stays secret too. While no
+//!   script has one, it is chat like all else.
+//! - Everybody can write every command and sees it in the list. Who may use it is up to the script:
+//!   check [`Player::guid`], not the name, which a player chooses.
+//! - The arguments come from a player, so a changed game can send any text in them. The hook keeps to
+//!   what fits in a line of the chat, and takes out control characters.
+//! - Each player can write five commands at once, and then one per second. What is more is dropped, and
+//!   the player is told so.
+//! - A server with `disable` in the section `[chat]` of its `server.ini` gets no commands: the players'
+//!   games don't send them.
+//!
 //! # Messages
 //!
 //! A server script and the script of the same name in a player's game are counterparts, and can send
@@ -162,6 +210,7 @@
 //! everybody on it.
 
 pub mod abi;
+mod command;
 mod data;
 mod programme;
 #[doc(hidden)]
@@ -178,6 +227,7 @@ use crate::{
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use crate::Checkpoint;
+pub use command::*;
 pub use data::*;
 pub use programme::*;
 
@@ -210,6 +260,16 @@ pub trait Script: Sized + 'static {
     /// The data can be anything, as a player's hook can be changed: check it.
     fn message(&mut self, context: &mut Context, player: &Player, name: &str, data: &[u8]) {
         let _ = (context, player, name, data);
+    }
+
+    /// A player has written a [command](self#commands) of this script, with arguments that fit it.
+    /// Runs before the next [`frame`](Self::frame), in order with the [events](Self::event).
+    ///
+    /// The player reads the error, cut to a line of the chat, and nobody else does. After a success the
+    /// player reads nothing but what the script writes itself.
+    fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+        let _ = (context, call);
+        Ok(())
     }
 
     /// The script ends, as the server closes. Isn't called after a crash.
@@ -322,6 +382,67 @@ impl Context {
     pub fn send_chat_to(&mut self, player: PlayerId, text: &str) -> Result<()> {
         // SAFETY: as above.
         self.check(unsafe { (self.api.send_chat_to)(self.script, player, Str::new(text)) })
+    }
+
+    /// Lets players write a [command](self#commands), which [`Script::command`] then gets. Upper and lower
+    /// case don't count in its name. If this script has registered the name before, the new command
+    /// takes the place of the old one. All commands of a script go when it stops.
+    ///
+    /// # Errors
+    ///
+    /// The first script that registers a name keeps it; for others this fails with
+    /// [`Error::Taken`](crate::Error::Taken). The scripts start in the order of their names. `help` is the
+    /// hook's own.
+    ///
+    /// It also fails for what players can't write or read:
+    ///
+    /// - The names of the command and its arguments have 1 to 20 characters: letters from `a` to `z`
+    ///   in either case, digits, `-` and `_`. The arguments have different names, and there are at most 8 of them.
+    /// - Nothing can follow a [text](Argument::text), and only optional arguments can follow an
+    ///   [optional](Argument::optional) one.
+    /// - The line that tells how to write the command and the help text must each fit into a line, as
+    ///   for [`send_chat`](Self::send_chat).
+    pub fn register_command(&mut self, command: &Command) -> Result<()> {
+        let arguments: Vec<_> = command
+            .arguments
+            .iter()
+            .map(|argument| abi::Argument {
+                name: Str::new(&argument.name),
+                kind: argument.kind,
+                is_optional: argument.is_optional,
+            })
+            .collect();
+        let command = abi::Command {
+            name: Str::new(&command.name),
+            help: Str::new(&command.help),
+            arguments: arguments.as_ptr(),
+            argument_count: arguments.len(),
+        };
+        // SAFETY: on the main thread, and the command lives until the call returns.
+        self.check(unsafe { (self.api.register_command)(self.script, &raw const command) })
+    }
+
+    /// Keeps a player quiet: nobody gets what he writes, neither to all nor to one player, and scripts
+    /// get no [`Event::Chat`] for it. He is told that he is muted when he tries. His
+    /// [commands](self#commands) still work.
+    ///
+    /// It goes by the licence, so it holds when he comes back. It ends with [`unmute`](Self::unmute), or
+    /// when this script or the server stops. If several scripts have muted him, each has to end it.
+    pub fn mute(&mut self, player: PlayerId) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.mute)(self.script, player) })
+    }
+
+    /// Lets a player write again whom this script has [muted](Self::mute). Does nothing if it hasn't.
+    pub fn unmute(&mut self, player: PlayerId) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.unmute)(self.script, player) })
+    }
+
+    /// Whether any script has [muted](Self::mute) a player.
+    pub fn is_muted(&self, player: PlayerId) -> bool {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.is_muted)(self.script, player) }
     }
 
     /// Removes a player from the server, who may come back.

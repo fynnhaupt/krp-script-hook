@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
-use super::abi::{self, Api, Call, Descriptor, Frame, Message, ScriptId, Status};
-use super::{Context, Event, Script};
+use super::abi::{self, Api, Call, Descriptor, Frame, Message, ScriptId, Status, Str};
+use super::{CommandCall, Context, Event, Script};
 use crate::abi::{FAILED, OK};
 use crate::runtime::{guard, log_panics};
 
@@ -80,9 +80,34 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
                 (message, message.name.read(), message.data.read())
             };
             script.message(&mut context, &message.player, &name, &data);
+        } else if kind == Call::Command as u32 {
+            // SAFETY: this kind comes with a command, whose parts are valid during the call.
+            let call = unsafe { read_command(&*data.cast()) };
+            if let Err(error) = script.command(&mut context, &call) {
+                let reason = error.to_string();
+                // SAFETY: on the main thread, and the text lives until the call returns.
+                unsafe { (api.refuse_command)(*id, call.player.id, Str::new(&reason)) };
+            }
         }
         OK
     })
+}
+
+/// # Safety
+/// The parts of the command must be valid.
+unsafe fn read_command(call: &abi::CommandCall) -> CommandCall {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let values = std::slice::from_raw_parts(call.values, call.value_count);
+        CommandCall {
+            player: call.player,
+            name: call.name.read(),
+            values: values
+                .iter()
+                .map(|value| (value.name.read(), value.text.read()))
+                .collect(),
+        }
+    }
 }
 
 fn context(api: &'static Api, script: ScriptId, elapsed: f32) -> Context {
