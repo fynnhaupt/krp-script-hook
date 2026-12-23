@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 
 use krp_script_hook_host::bytes::{float, int, vector};
+use krp_script_hook_host::game::EngineCall;
 use krp_script_hook_sdk::{Contact, Event, HitKind, Vec3};
 
 use crate::objects::{in_world, remote_object};
@@ -33,6 +34,20 @@ const REMOTE_PARTS: usize = 0x235E8;
 const PART_SIZE: usize = 0x6E0;
 const PART_NOTE: usize = 0x358;
 const PART_IS_LOOSE: usize = 0x610;
+
+/// Asks for the contacts of a world: the world, the list, its length, and room for how many.
+const ASK: u32 = 417;
+const MOST: usize = 3;
+/// The game has room for the sparks of this many, and crashes with more.
+const MOST_SPARKS: i32 = 10;
+
+/// Lets the game see only as many contacts as it can cope with. Without karts of scripts there are
+/// hardly ever that many.
+pub fn change(call: &mut EngineCall) {
+    if call.id() == ASK && call.argument(MOST) as i32 > MOST_SPARKS {
+        call.set_int(MOST, MOST_SPARKS);
+    }
+}
 
 /// One side of a contact.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -8,6 +8,7 @@ mod chat;
 mod contacts;
 mod controllers;
 mod effects;
+mod entrants;
 pub mod events;
 mod flags;
 mod fonts;
@@ -46,6 +47,7 @@ mod sounds;
 mod state;
 mod swap;
 mod time;
+mod timing;
 mod track_objects;
 mod trails;
 mod vehicle;
@@ -127,6 +129,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     insets::change(call.id());
     vehicle::change(call);
+    contacts::change(call);
     camera::change(call);
     time::change(call);
     looks::change(call);
@@ -188,6 +191,7 @@ fn frame() {
     for (script, input) in controllers::frame() {
         host::controller_hotkey(script, &input);
     }
+    entrants::tidy();
     events::watch();
     vehicle::frame();
     karts::frame();
@@ -198,6 +202,7 @@ fn frame() {
     trails::frame(seconds);
     effects::frame();
     host::frame(elapsed);
+    entrants::frame();
     acts::frame();
     camera::frame(elapsed);
     view::frame();

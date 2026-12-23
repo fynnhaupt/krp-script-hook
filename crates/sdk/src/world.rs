@@ -415,7 +415,8 @@ pub struct KartControls {
 ///
 /// It has a [number](Self::number), with which everything works that takes a kart's number, such
 /// as [`Context::kart_state`], [`Context::place_kart`] and [`Context::set_kart_value`]. It exists
-/// on this computer only, takes no part in the session, and is gone when the event closes.
+/// on this computer only and is gone when the event closes. The session doesn't know it until
+/// [`enter_session`](Self::enter_session).
 #[derive(Debug)]
 pub struct SpawnedKart(Handle);
 
@@ -453,6 +454,50 @@ impl SpawnedKart {
         // SAFETY: on the main thread.
         let status = unsafe { (api.set_aid)(script, self.number(), aid, is_on) };
         check(script, api.last_error, status)
+    }
+
+    /// Lets it take part in the session with a name and a race number that no other driver has.
+    /// From then on it is in [`Context::standings`] and [`Context::drivers`], and its laps, splits
+    /// and penalties count and come as events like those of a player. The laps go by the game's
+    /// rules: over the finish line, both splits, the speed trap and all checkpoints, or the lap has
+    /// no time, and in a race a penalty.
+    ///
+    /// By its race number it is found only in the results: everything about the kart itself, such
+    /// as [`Context::kart_state`], still takes its [number](Self::number), and it is in neither
+    /// [`Context::karts`] nor [`Event::DriverJoined`](crate::Event::DriverJoined).
+    ///
+    /// It takes part until [`leave_session`](Self::leave_session), or until the session ends or
+    /// starts again. For the next session, enter it again on
+    /// [`Event::SessionStarted`](crate::Event::SessionStarted). A race started with
+    /// [`Context::start_session`] has all karts on the grid by the order in which they enter, so
+    /// put it on the next place of [`Context::grid`] yourself. Nothing judges its start.
+    ///
+    /// In a race, the first to complete the laps wins: the others finish when they cross the line
+    /// next. If the winner leaves the session before anybody else has finished, the race goes on.
+    /// The game itself waits only for the player: once he is out of the race, no lap counts any
+    /// more, and a timed session ends when he has finished his last lap, also for a kart that still
+    /// drives one.
+    ///
+    /// Nothing of it gets into the player's profile, and the game leaves out its automatic
+    /// export of the results of a session in which such a kart took part.
+    ///
+    /// # Errors
+    ///
+    /// Works only while the player [is alone](Context::is_alone), in a session that isn't over. The
+    /// name has at most 31 characters, the number is from 1 to 999, and a session has at most 50
+    /// drivers.
+    pub fn enter_session(&mut self, name: &str, race_number: i32) -> Result<()> {
+        let Handle { api, script, .. } = self.0;
+        // SAFETY: on the main thread, and the name lives until the call returns.
+        let status =
+            unsafe { (api.enter_session)(script, self.number(), Str::new(name), race_number) };
+        check(script, api.last_error, status)
+    }
+
+    /// Takes it out of the session, with its laps. The kart stays on the track.
+    pub fn leave_session(&mut self) {
+        // SAFETY: on the main thread.
+        unsafe { (self.0.api.leave_session)(self.0.script, self.number()) };
     }
 }
 

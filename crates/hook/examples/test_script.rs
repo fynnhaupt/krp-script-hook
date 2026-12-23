@@ -13,10 +13,10 @@ mod stream;
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, ControllerInput, EffectLook, Event,
     Focus, Font, GameEffect, GameSound, Ghost, GhostPose, Hotkey, HudPart, Image, Inset,
-    KartControls, KartLook, KartPart, KartValue, Key, Lamp, LampLight, Light, Mount, ParticleImage,
-    ParticleLook, Particles, Playback, PlayingSound, Pose, Result, Script, SessionKind,
-    SessionPlan, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan,
-    Trail, TrailLook, Vec3, ViewValue, Weather, WorldObject, WorldValue, script,
+    KartControls, KartLook, KartPart, KartValue, Key, Lamp, LampLight, Light, Mount, Offence,
+    ParticleImage, ParticleLook, Particles, Playback, PlayingSound, Pose, Result, Script,
+    SessionKind, SessionPlan, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry,
+    TimeSpan, Trail, TrailLook, Vec3, ViewValue, Weather, WorldObject, WorldValue, script,
 };
 
 use dash::Dash;
@@ -269,6 +269,27 @@ fn change_session(context: &mut Context, arguments: &[String]) -> Option<String>
         }
         "now" => return Some(format!("{:?} {}", context.session(), context.is_paused())),
         "chat" => return Some(format!("{:?}", context.chat())),
+        "standings" => {
+            for driver in context.drivers() {
+                context.log().info(format!("{driver:?}"));
+            }
+            for standing in context.standings() {
+                context.log().info(format!("{standing:?}"));
+            }
+            Ok(())
+        }
+        "laps" => {
+            for lap in context.laps(number(0)? as i32) {
+                context.log().info(format!("{lap:?}"));
+            }
+            Ok(())
+        }
+        "penalty" => context.give_penalty(
+            number(0)? as i32,
+            Offence(number(1)? as i32),
+            number(2)? as u32,
+        ),
+        "last" => context.drop_to_last(number(0)? as i32, Offence(number(1)? as i32)),
         "show" => context.show_chat(arguments.get(1)?, arguments.get(2)?, Color::GREEN),
         "send" => context.send_chat(arguments.get(1)?),
         _ => return None,
@@ -602,6 +623,16 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
         "aid" => {
             let own = world.karts.get_mut(number(0)? as usize)?;
             own.set_aid(Aid(number(1)? as i32), number(2)? != 0.0)
+        }
+        // Into the session with a name and a race number: enter 0 7 Zoe
+        "enter" => {
+            let name = arguments.get(3)?;
+            let kart = world.karts.get_mut(number(0)? as usize)?;
+            kart.enter_session(name, number(1)? as i32)
+        }
+        "leave" => {
+            world.karts.get_mut(number(0)? as usize)?.leave_session();
+            Ok(())
         }
         "ghost" => context
             .create_ghost(&look?)

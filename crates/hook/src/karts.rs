@@ -502,7 +502,7 @@ pub fn in_step(run: impl FnOnce()) {
     IS_IN_STEP.set(false);
 }
 
-fn kart_number(number: u32) -> i32 {
+pub fn kart_number(number: u32) -> i32 {
     -(number as i32)
 }
 
@@ -673,6 +673,45 @@ pub fn drawn(kart: i32) -> Option<Block> {
             state.0.as_ptr().cast::<[u8; BLOCK_SIZE]>().read()
         }))
     })
+}
+
+pub fn is_own(script: ScriptId, kart: i32) -> bool {
+    own(script, kart).is_some()
+}
+
+/// What the game calls a kart in the results.
+pub struct Texts {
+    pub name: CString,
+    pub short: CString,
+    pub category: CString,
+}
+
+pub fn texts(kart: i32) -> Option<Texts> {
+    /// In an entry of the list: the names, and the categories with their count
+    const NAME: usize = 136;
+    const SHORT: usize = 200;
+    const CATEGORY_COUNT: usize = 32;
+    const CATEGORIES: usize = 36;
+    let index = KARTS.index(&ansi::encode(&look(kart)?.kart))?;
+    // SAFETY: the list has an entry with this index, with these texts in it. They are cut to the
+    // room that the results have.
+    unsafe {
+        let entry = game::read::<usize>(KARTS.pointer) + KARTS.entry_size * index as usize;
+        let text = |offset: usize, room: usize| {
+            let text = CStr::from_ptr((entry + offset) as *const c_char).to_bytes();
+            CString::new(&text[..text.len().min(room - 1)]).unwrap_or_default()
+        };
+        let has_category = ((entry + CATEGORY_COUNT) as *const c_int).read_unaligned() > 0;
+        Some(Texts {
+            name: text(NAME, 64),
+            short: text(SHORT, 32),
+            category: if has_category {
+                text(CATEGORIES, 32)
+            } else {
+                CString::default()
+            },
+        })
+    }
 }
 
 /// The engine's handle for a kart that this script has spawned.

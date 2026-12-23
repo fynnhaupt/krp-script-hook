@@ -19,6 +19,10 @@ name = "mirror"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "rivals"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "hello"
 crate-type = ["cdylib"]
 

@@ -17,8 +17,8 @@ use krp_script_hook_sdk::{
     ForceFeedback, GameEffect, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo,
     InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack, Kart,
     KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light,
-    Mount, Mouse, ObjectShape, ParticleFile, ParticleLook, Picture, PitLight, Playback, Player,
-    Pose, RayHit, Replay, SavedSetup, Segment, Session, SessionPlan, Settings, SetupChange,
+    Mount, Mouse, ObjectShape, Offence, ParticleFile, ParticleLook, Picture, PitLight, Playback,
+    Player, Pose, RayHit, Replay, SavedSetup, Segment, Session, SessionPlan, Settings, SetupChange,
     SetupChoices, SetupItem, Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan,
     TorquePoint, TrackInfo, TrackObject, TrackPosition, TrailLook, TyreSet, Vec3, ViewValue,
     Viewpoint, Weather, WorldShape, WorldValue, server,
@@ -26,10 +26,10 @@ use krp_script_hook_sdk::{
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    bindings, camera, chat, contacts, controllers, effects, flags, force_feedback, forces, garage,
-    hidden, input, insets, installed, karts, lamps, log, looks, messages, models, objects,
-    particles, parts, pit, places, race, replay, scene, screen, screenshot, settings, setup,
-    sounds, state, time, track_objects, trails, view, viewpoint, watch, weather,
+    bindings, camera, chat, contacts, controllers, effects, entrants, flags, force_feedback,
+    forces, garage, hidden, input, insets, installed, karts, lamps, log, looks, messages, models,
+    objects, particles, parts, pit, places, race, replay, scene, screen, screenshot, settings,
+    setup, sounds, state, time, track_objects, trails, view, viewpoint, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -239,6 +239,10 @@ static API: Api = Api {
     hold_track_object: api_hold_track_object,
     release_track_object: api_release_track_object,
     set_friction: api_set_friction,
+    enter_session: api_enter_session,
+    leave_session: api_leave_session,
+    give_penalty: api_give_penalty,
+    drop_to_last: api_drop_to_last,
 };
 
 static KIND: Kind = Kind {
@@ -268,6 +272,7 @@ fn forget(id: ScriptId) {
     scene::remove(id);
     camera::release(id);
     insets::remove(id);
+    entrants::remove(id);
     karts::remove(id);
     objects::remove(id);
     track_objects::release_all(id);
@@ -1367,6 +1372,7 @@ unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
         particles::free(id, object);
         trails::free(id, object);
         insets::free(id, object);
+        entrants::leave(id, karts::kart_number(object));
         karts::free(id, object);
         sounds::free(id, object);
     });
@@ -1398,6 +1404,29 @@ unsafe extern "C" fn api_set_control(
 
 unsafe extern "C" fn api_set_aid(id: ScriptId, kart: i32, aid: Aid, is_on: bool) -> Status {
     attempt(id, || karts::set_aid(id, kart, aid, is_on))
+}
+
+unsafe extern "C" fn api_enter_session(id: ScriptId, kart: i32, name: Str, number: i32) -> Status {
+    // SAFETY: the script passes a valid text.
+    let name = unsafe { name.read() };
+    attempt(id, || entrants::enter(id, kart, &name, number))
+}
+
+unsafe extern "C" fn api_leave_session(id: ScriptId, kart: i32) {
+    ask((), || entrants::leave(id, kart));
+}
+
+unsafe extern "C" fn api_give_penalty(
+    id: ScriptId,
+    number: i32,
+    offence: Offence,
+    seconds: u32,
+) -> Status {
+    attempt(id, || entrants::give_penalty(number, offence, seconds))
+}
+
+unsafe extern "C" fn api_drop_to_last(id: ScriptId, number: i32, offence: Offence) -> Status {
+    attempt(id, || entrants::drop_to_last(number, offence))
 }
 
 unsafe extern "C" fn api_create_ghost(

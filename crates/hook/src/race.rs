@@ -4,12 +4,12 @@
 use std::cell::Cell;
 use std::ffi::c_int;
 
-use krp_script_hook_host::results;
+use krp_script_hook_host::results::{self, ENTRIES, ENTRY_COUNT, ENTRY_SIZE};
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{SessionKind, SessionPlan, SessionState};
 
 use crate::vehicle::{self, Refusal};
-use crate::{game, places, state, time, weather};
+use crate::{entrants, game, places, state, time, weather};
 
 /// The event as the server and the client each have it.
 const SERVER: usize = results::SERVER.event;
@@ -19,9 +19,6 @@ const KIND: usize = 0x0;
 const RULES: usize = 0x68;
 const RULE_COUNT: usize = 18;
 const FORCE_START: usize = (0x9C - RULES) / 4;
-const ENTRY_COUNT: usize = 0x2874;
-const ENTRIES: usize = 0x2878;
-const ENTRY_SIZE: usize = 576;
 /// In an entry: how long the kart has been on the track, in milliseconds.
 const TIME_ON_TRACK: usize = 0xD4;
 /// In an entry: whether a lap runs. When it began comes behind it, by the time of the session.
@@ -82,6 +79,7 @@ fn rules(plan: &SessionPlan, length: usize, before: &Rules) -> Rules {
 
 /// Makes the event another one, in which no session has begun.
 fn write(kind: i32, rules: &Rules) {
+    entrants::clear();
     for event in [SERVER, CLIENT] {
         // SAFETY: static data. The game does the same when it opens an event, and starts the first
         // session on its next step.

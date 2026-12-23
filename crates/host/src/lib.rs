@@ -13,6 +13,7 @@ pub mod limit;
 pub mod lists;
 pub mod log;
 pub mod outbox;
+pub mod penalties;
 pub mod places;
 pub mod results;
 pub mod scripts;

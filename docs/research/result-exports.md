@@ -348,14 +348,49 @@ These work on the session itself. On the client's struct they only change what t
 
 | Function | Arguments | Does | Tried |
 | -------- | --------- | ---- | ----- |
-| `0x1412e0` | race number, driver, kart, short name, categories, pit stall | Client: adds an entry. If the race number exists, only its pit stall changes (read) | yes |
+| `0x1412e0` | race number, driver, kart, short name, categories, `int` whether it has left | Client: adds an entry, in the pit and without a stall. The last number goes to `+0xC8` of the entry; give `0`. If the race number exists, only that changes, and it is in the pit (read). It checks neither the lengths (name 40 bytes, kart 64, short name 32, categories 60) nor the limit of 50 entries (read) | yes |
 | `0x1487d0` | session, group, race number | Client: adds it to a session. Call it once: it doesn't check for a double (read) | yes |
 | `0x145dd0` | race number, session, group, `float` lap time, `float` session time at its end, `float[2]` splits, `float` speed, flags | Client: adds a lap, updates bests, leader and classification. `1` for an unknown entry or a kart that has finished | yes |
-| `0x141570` | race number | Client: removes an entry (`0x14d280` with the client's struct) and sorts again | yes |
+| `0x141570` | race number | Client: removes an entry (`0x14d280` with the client's struct) and sorts again. Crashes if a session that has begun lacks the number: `0x14d100` then frees a wild pointer (read), so take a script's driver out [step by step](#karts-of-scripts-in-a-session) | yes |
 | `0x13d900` | session, conditions, `float` air, track temperature, wind speed, wind direction | Server: the weather that the getter `0x13ddc0` and the server's exports show. Doesn't change the weather itself | yes, for `0x13ddc0` |
 | `0x13ea00` | session, group, mode, `int` time, three `int[50]`: order as race numbers, two lists of place shifts | Server: edits the starting grid of a race. Mode `-1` resets, `0` previews, `1` applies. `1` doesn't take the order as it is: it sorts by it together with the shifts, in two passes that mix up indexes (read). [Writing the grid](server-scripting.md#the-starting-grid) is simpler. With `-1` and `1` it also ends the grid editing (state `4096` to `8192`, observed for `-1`). In any other state these return `1`, though the grid has already changed. State `4096` comes only if `+0xA0` in both event structs is `1` when the session starts (observed) | modes `0` and `-1` |
 
 With the first three a script can show a **ghost driver** in the game's own tables. Observed: an entry 99 with a lap 1.5 s faster than the player's best was first in the classification, the player's gap was `1.5`, the HTML and CSV files had both; the server still had one entry. In a race its lap that ended 0.72 s after the player's gave the gap `0.7191`, and `1` lap once the player had finished a lap more. It has no kart on the track, and other drivers don't see it. A new session starts with the server's list, so add it again then (read).
+
+### Karts of scripts in a session
+
+With more than the first three functions, a [spawned kart](spawning-karts.md) takes part in a session of a player who is alone, with laps, a finish and penalties. The local server never knows of it: so it doesn't wait for the kart at the start, and doesn't judge it. All of it was tried in the runs of 23 December 2026 unless marked "read".
+
+**In.** `0x1412e0`, then `0x1487d0`. In a race also write the number to the next free place of the grid in the record (`+0x24D0`, `int[50]`): the game orders karts without a lap by it. Then sort: `0x14c590(struct, session, group)` for testing and timed sessions, `0x14c800` for races. For plugins, `0x164b80(data, 0x1A0)` tells of a new driver (`RaceAddEntry`).
+
+**Out.** For each session of the event that has begun and has the number: `0x14d100(struct, number, session, group)`. Then take the entry out of the list (576 bytes each from `+0x2878`, count at `+0x2874`) and the number out of the grid, sort again, and tell plugins with `0x164bb0(&number, 4)`. Do it before the kind of the event changes, because the sessions lie elsewhere then.
+
+**Place.** Once per step of the server: `0x142c20(number, kind, f32[4][3] wheels, f32[3] direction, f32 speed, 0)`. Kind `0` is on the track, `1` in the pit (with zeros for the rest), `2` without a place. The gaps and flags come from it (read).
+
+**Reports.** The client's own handlers of what a server reports. They update the results, write the chat line and tell the plugins. What is only for the player's own kart (`RunLap`, the trainer, the best lap of the profile) they do only for the player's number (read).
+
+| Handler | Numbers, 4 bytes each |
+| ------- | --------------------- |
+| `0x85c80` a kart's first lap begins | race number, session, group, `float` session time |
+| `0x86300` split | race number, session, group, laps done, split `0` or `1`, `float` time |
+| `0x864d0` speed trap | race number, session, group, laps done, `float` m/s |
+| `0x85db0` lap | race number, session, group, flags (`1` invalid), `float` session time at the end, `float` lap time, two `float` splits, `float` speed, laps done with this one |
+| `0x86580` penalty | `2`, race number, session, group, two unused, how many it had, offence, laps done, `0` time or `1` last place, seconds or the count of last places. No check of the limit of 5 (read) |
+| `0x86580` out | `1`, race number, session, group, state (`3` disqualified), reason |
+
+Count the last places in the server's record (`+0x2818`), or two drivers may get the same place.
+
+**Timing.** The lines lie only in the server's struct, `0x572410`: finish `+0x394`, splits `+0x3B8` and `+0x3DC`, speed trap `+0x400`, 36 bytes each, with the left end at `+0xC` and the right one at `+0x18`. Checkpoints: count `+0x20A0`, 40 bytes each from `+0x20A4`, penalty in seconds at `+0x24`. The game crosses them with the way of the middle of the front axle between two steps of 30 ms, seen from above. The time of a crossing is the time in the state plus the part of the step. In testing and timed sessions that is the time before the step (`0x1319f0`, `0x138370`; the second one read), in a race the time after it (`0x134830`), so a race's first lap is a step longer than one would think. It begins at the time in the state of the first step after the green light, a part of a step and not `0`.
+
+Compared with the game's own times for the player's kart at normal speed: a lap in the test session `73.344` against `73.34416`, its splits within 1 ms; in the first lap of a race a split of `42.031` against `42.0332`. With the time at double speed, up to 8 ms. The speed at the trap is up to 0.1 m/s lower than the game's; why is unknown.
+
+**The end of a race.**
+
+- If the script's kart wins, the client marks the player as finished at the next crossing of the line, but the server lets him drive all laps. With `1` at `+0x2808` of the server's record it ends his race at the next crossing too, as after any other winner. Observed with a player who was a lap behind. If the kart then leaves the session, set `+0x2808` and the time since then, `+0x280C`, back to `0` on both sides, or the race ends without its winner.
+- If the player is out, the server goes to `512` as well, but without a winner: `+0x2808` stays `0`. A timed session goes to its end 10 s after the player has finished his last lap, whoever else still drives (`0x138370`, read).
+- If the player wins, the server has nobody left to wait for and goes to state `512` at once. The client then marks everybody as finished (`0x142040`) and takes no lap any more. Clear `+0x2C` of the kart's result right before the report of its last lap. Its session time goes on from the length of the race, `+0x281C`. Both were observed: gaps and order were right.
+
+**What the game saves.** Nothing with these karts. All files of the user data folder were compared before and after: no replay driver was written. The best lap and the trainer are written when the player leaves a test session from the pit. With a kart at `74.393` and the player at `100.458`, `records.ini` and the `.trn` file in his profile had `100.4584`, and nothing of the kart. With a lap of the kart and none of the player, no record was written. `0x112550` asks for the best lap of the player's own number (read). One exception is taken care of: with [`[export] auto`](#csv) the game would write the session's CSV. `0x857d0` looks at the setting right after the callback `RaceSessionState`, so the hook clears it there and gives it back in the next frame. A race with such karts then wrote none, and the next one without them did.
 
 Not for scripts, but part of the same code:
 
@@ -389,6 +424,8 @@ A second, independent check followed this file step by step in two more runs. Wh
 - **Fourth run.** Own messages of 1,300 and 1,450 bytes. The second size blocked the feed with 815 and hung the game with 816.
 - **Fifth run (`essay`).** 35 made-up drivers were added to the server's own list with `0x1309a0`, after raising the number of pit stalls at `0x572888`: without a free stall it returns `3`. Then `CLASSIFICATION` was read without and with a lap for each, and `0x131090` called for one of each kind. Two such removals in a row crashed the game in `MSVCR90` when the drivers were made up only on the server: the client removes them too (`0x14d280`) and doesn't check that it knows them (read). With each driver also added to the client, by `0x1412e0` and `0x1487d0(session, group, race number)`, three removals ran without a crash, and plugins got `RaceRemoveEntry` for each (observed).
 
+- **Sixth run (`essay`, 23 December 2026).** [Karts of scripts](#karts-of-scripts-in-a-session) in the test session, in qualifying and in ten races over one to three laps: entering, leaving, refusals of a taken number and of 1000, laps, both ends of a race, a missed checkpoint (5 s and an invalid lap; for a kart with five penalties, disqualification with reason `1`), time penalties and last places for the player and the karts, a dropped kart, a script that panicked, the end of the session, and closing the game in the middle of a race. The hook timed the player's kart as well, for the comparison above. Then a winner who left the session while the player was a lap behind (the race went on, and the next kart won), a race that went on after the player had retired (no lap and no penalty counted any more), and leaving the test session from the pit with laps of a kart, with and without one of the player.
+
 Not covered: a second real kart, a remote server, warmup, challenges, groups, contacts between karts, `CHALLENGEDATA`, `DNS` and `RET`, and mode `1` of the grid editing in state `4096`.
 
 ## Unknowns
@@ -396,4 +433,4 @@ Not covered: a second real kart, a remote server, warmup, challenges, groups, co
 - Everything listed as not covered; it is read from the code only.
 - Whether contacts between karts reach the feed, and why the wall hit left no hit record in world 2.
 - Which action offline leads to `0x131090`, and so to `ENTRYREMOVE`: the client's own disconnect (`0x2fe460`) didn't cause it within a second (observed).
-- How the ghost driver looks in the game's own screens; only its data and the files were checked.
+- How the ghost driver and the karts of scripts look in the tables of the game's own screens; only their data, the chat and the files were checked. A player alone in a test session doesn't get to the screens for races.

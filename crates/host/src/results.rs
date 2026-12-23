@@ -11,6 +11,10 @@ use krp_script_hook_sdk::{
 use crate::bytes::int;
 use crate::game;
 
+/// In an event: its entries, one for each driver.
+pub const ENTRY_COUNT: usize = 0x2874;
+pub const ENTRIES: usize = 0x2878;
+pub const ENTRY_SIZE: usize = 576;
 /// Finds the record of a session in either event.
 const RECORD: usize = 0x149300;
 /// In the record: the state of the session
@@ -27,6 +31,13 @@ const RESULTS: usize = 0xE0;
 const RESULT_SIZE: usize = 184;
 /// In a result.
 const HAS_FINISHED: usize = 0x2C;
+const PENALTY_COUNT: usize = 0x50;
+/// In a record: the race number at each place of the starting grid, and whether the leader has
+/// finished the race
+const GRID: usize = 0x24D0;
+const LEADER_HAS_FINISHED: usize = 0x2808;
+/// In a record: the milliseconds since then, which only the server counts
+const SINCE_LEADER: usize = 0x280C;
 
 /// One of the two events, with its getters.
 pub struct Side {
@@ -159,6 +170,27 @@ impl Side {
             state,
             is_in_use,
         })
+    }
+
+    /// The sessions of the event that have begun and have this driver, by their numbers and groups.
+    ///
+    /// # Safety
+    /// As for [`current`](Self::current).
+    pub unsafe fn sessions_with(&'static self, number: i32) -> Vec<(i32, i32)> {
+        // SAFETY: guaranteed by the caller.
+        let event = unsafe { self.event_kind() };
+        let all = SessionKind::ALL
+            .iter()
+            .flat_map(|kind| [(*kind, 0), (*kind, 1)]);
+        all.filter_map(|(kind, group)| {
+            session_number(event, kind, group)?;
+            // SAFETY: as above.
+            let session = unsafe { self.session(kind, group) }?;
+            session
+                .has(number)
+                .then_some((session.session, session.group))
+        })
+        .collect()
     }
 
     /// The place of a session in the event, or null. The group isn't checked.
@@ -349,12 +381,92 @@ impl Current {
     /// Whether a driver has finished. The game's own getter looks the result up with another order
     /// of the karts.
     pub fn has_finished(self, number: i32) -> bool {
+        self.result(number)
+            // SAFETY: the result has this number.
+            .is_some_and(|result| unsafe { game::read::<i32>(result + HAS_FINISHED) } != 0)
+    }
+
+    /// Where the result of a driver is, as an RVA.
+    fn result(self, number: i32) -> Option<usize> {
         // SAFETY: the session exists, and has room for the most karts.
-        unsafe {
-            place(&game::read(self.record), number).is_some_and(|index| {
-                game::read::<i32>(self.record + RESULTS + RESULT_SIZE * index + HAS_FINISHED) != 0
-            })
+        let start = unsafe { game::read(self.record) };
+        place(&start, number).map(|index| self.record + RESULTS + RESULT_SIZE * index)
+    }
+
+    /// Whether a driver takes part in the session.
+    pub fn has(self, number: i32) -> bool {
+        self.result(number).is_some()
+    }
+
+    /// How many drivers take part.
+    pub fn count(self) -> usize {
+        // SAFETY: the session exists.
+        let count: i32 = unsafe { self.read_record(KART_COUNT) };
+        count.clamp(0, MOST_KARTS) as usize
+    }
+
+    /// Lets a driver finish again, for a lap that the game would no longer take.
+    ///
+    /// # Safety
+    /// Only for a driver whom the game doesn't have on the server.
+    pub unsafe fn unfinish(self, number: i32) {
+        if let Some(result) = self.result(number) {
+            // SAFETY: the result has this number.
+            unsafe { game::write(result + HAS_FINISHED, 0_i32) };
         }
+    }
+
+    /// How many penalties a driver has.
+    pub fn penalty_count(self, number: i32) -> i32 {
+        self.result(number)
+            // SAFETY: the result has this number.
+            .map_or(0, |result| unsafe { game::read(result + PENALTY_COUNT) })
+    }
+
+    pub fn leader_has_finished(self) -> bool {
+        // SAFETY: the session exists.
+        unsafe { self.read_record::<i32>(LEADER_HAS_FINISHED) != 0 }
+    }
+
+    /// Lets every driver finish at the next crossing of the line, as after the leader.
+    ///
+    /// # Safety
+    /// Only for a race.
+    pub unsafe fn finish_leader(self) {
+        // SAFETY: the session exists.
+        unsafe { self.write_record(LEADER_HAS_FINISHED, 1_i32) };
+    }
+
+    /// Lets the race go on as if no leader had finished.
+    ///
+    /// # Safety
+    /// As for [`finish_leader`](Self::finish_leader).
+    pub unsafe fn forget_leader(self) {
+        // SAFETY: the session exists.
+        unsafe {
+            self.write_record(LEADER_HAS_FINISHED, 0_i32);
+            self.write_record(SINCE_LEADER, 0_i32);
+        }
+    }
+
+    /// The race numbers of all who take part.
+    pub fn numbers(self) -> Vec<i32> {
+        // SAFETY: the session exists, and has room for the most karts.
+        let numbers: [i32; MOST_KARTS as usize] = unsafe { self.read_record(KART_NUMBERS) };
+        numbers[..self.count()].to_vec()
+    }
+
+    /// The race numbers on the starting grid.
+    pub fn grid(self) -> [i32; MOST_KARTS as usize] {
+        // SAFETY: the session exists.
+        unsafe { self.read_record(GRID) }
+    }
+
+    /// # Safety
+    /// Only for a race, and with the numbers of its drivers.
+    pub unsafe fn set_grid(self, grid: [i32; MOST_KARTS as usize]) {
+        // SAFETY: the session exists.
+        unsafe { self.write_record(GRID, grid) };
     }
 
     pub fn standings(self) -> Vec<Standing> {
