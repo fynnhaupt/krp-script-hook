@@ -75,7 +75,7 @@ Compared with the guest's own struct while he drove, with `c_kf1` and `b_kz1` (o
 
 ### The track
 
-World 2 answers engine calls 312 to 315 and 346 and `0x1e54f0` on a dedicated server just as world 1 does in the guest's game: 1,125 places on `krptest` gave the same text to the last digit, and 2,289 on `essay` too but for the wetness, which had not reached the guest when he was asked. No event, `NaN`, infinite and far places gave no answer and no crash (observed).
+World 2 answers engine calls 312 to 315 and 346 and `0x1e54f0` on a dedicated server just as world 1 does in the guest's game: 1,120 places on `krptest` gave the same text to the last digit, and 2,296 on `essay` too but for the wetness, which had not reached the guest when he was asked. No event, `NaN`, infinite and far places gave no answer and no crash (observed).
 
 - **The world points of a checkpoint have height `0`**, also on `essay`, where the track lies 2 to 10 m higher. Those of stalls have the ground's height (observed).
 - A pit stall is 6 m long, and its distance along the track is its front end. A guest's kart stood with its front axle 0.1 m behind that (observed on `krptest`).
