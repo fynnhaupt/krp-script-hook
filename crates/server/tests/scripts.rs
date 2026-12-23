@@ -9,7 +9,7 @@ use krp_script_hook_sdk::server::{
     Applicant, ChatMessage, Event, LeaveReason, Player, PlayerId, Refusal,
 };
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
-use krp_server_hook::{host, joining, messages};
+use krp_server_hook::{commands, host, joining, messages};
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
 /// don't meet there either; the log is shared, so they use their own script names.
@@ -219,6 +219,7 @@ fn every_event_reaches_every_script_in_the_next_frame() {
         Event::WentToPit(player()),
         Event::BecameDriver(player()),
         Event::SetupChanged { number: 7 },
+        Event::OperatorLine("!hello".into()),
     ];
     for event in events {
         host::event_later(event);
@@ -342,6 +343,79 @@ fn a_crash_in_a_message_switches_off_only_that_script() {
     assert_eq!(logged("message-calm"), ["seen from Zo\u{eb}: fine"]);
 }
 
+/// A player writes a command into the chat.
+fn write(line: &str) {
+    commands::run_later(player(), line.to_owned());
+}
+
+/// What a script has got as commands: the name and the arguments.
+fn commands_of(script: &str) -> Vec<String> {
+    logged(script)
+        .iter()
+        .filter_map(|line| line.strip_prefix("CommandCall "))
+        .filter_map(|line| {
+            Some(
+                line.split_once("name: ")?
+                    .1
+                    .rsplit_once("name: ")?
+                    .1
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_command_reaches_only_its_script_in_the_next_frame() {
+    let server = Server::new("commands");
+    for name in ["first", "second"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("first", "register penalty driver:number why:text?");
+    server.command("second", "register best");
+    server.command("second", "register Penalty");
+    assert_eq!(
+        logged("second").pop().unwrap(),
+        r#"register Penalty: Err(Taken { by: "first" })"#
+    );
+    write("penalty 7 too fast");
+    write("Best");
+    // The hook answers these
+    write("penalty seven");
+    write("help");
+    write("nothing");
+    assert!(commands_of("first").is_empty());
+    host::frame(0.5);
+    assert_eq!(
+        commands_of("first"),
+        [r#""penalty", values: [("driver", "7"), ("why", "too fast")] }"#]
+    );
+    assert_eq!(commands_of("second"), [r#""best", values: [] }"#]);
+}
+
+#[test]
+fn a_script_that_crashes_in_its_command_loses_the_name() {
+    let server = Server::new("command-crash");
+    for name in ["heir", "owner"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    server.command("owner", "register try do:text");
+    server.command("heir", "register try do:text");
+    assert!(logged("heir").pop().unwrap().contains("Taken"));
+    write("try something");
+    write("try panic");
+    write("try something");
+    host::frame(0.5);
+    assert_eq!(host::running(), ["heir"]);
+    assert_eq!(commands_of("owner").len(), 2);
+    server.command("heir", "register try do:text");
+    write("try something");
+    host::frame(0.5);
+    assert_eq!(commands_of("heir").len(), 1);
+}
+
 #[test]
 fn without_a_server_there_is_nothing_and_every_action_says_why() {
     let server = Server::new("nowhere");
@@ -382,6 +456,10 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("send all show hello", "no player runs lost"),
         ("send 11 show hello", "no player with the number 11"),
         ("kick 11", "no player with the number 11"),
+        ("mute 11", "no player with the number 11"),
+        ("unmute 11", "no player with the number 11"),
+        ("register help", "krp-server's own command"),
+        ("register two:words why", "is not 1 to 20 letters"),
         ("disqualify 7", "no server"),
         ("ban 11", "no player with the number 11"),
         ("penalty 7 5", "no server"),
@@ -419,6 +497,8 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     assert_eq!(logged("lost").pop().unwrap(), "runs 11: false");
     server.command("lost", "away 11");
     assert_eq!(logged("lost").pop().unwrap(), "away 11: false");
+    server.command("lost", "muted 11");
+    assert_eq!(logged("lost").pop().unwrap(), "muted 11: false");
     server.command("lost", "wetness\nrelease");
     assert_eq!(
         logged("lost").split_off(logged("lost").len() - 2),

@@ -298,9 +298,10 @@ fn counted<R>(call: impl FnOnce() -> R) -> R {
     result
 }
 
-/// Calls a script with the data that belongs to the kind.
-pub fn call<T>(id: ScriptId, kind: Call, data: &T) {
-    call_with(id, kind, (&raw const *data).cast());
+/// Calls a script with the data that belongs to the kind. Returns whether it runs on; if not, it
+/// crashed.
+pub fn call<T>(id: ScriptId, kind: Call, data: &T) -> bool {
+    call_with(id, kind, (&raw const *data).cast())
 }
 
 /// Calls a script; `false` if it crashed and is gone.
@@ -381,7 +382,8 @@ pub fn tell_later(name: String, tell: impl FnOnce(ScriptId) + 'static) {
     });
 }
 
-fn later(tell: impl FnOnce() + 'static) {
+/// Runs something in the next frame, after what waits already and before the scripts' frames.
+pub fn later(tell: impl FnOnce() + 'static) {
     with(|host| host.events.push(Box::new(tell)));
 }
 

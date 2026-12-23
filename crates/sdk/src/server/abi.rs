@@ -21,7 +21,7 @@ pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Versi
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 10,
+    minor: 11,
 };
 
 /// The name of the function that a server script exports; see [`Entry`].
@@ -42,7 +42,8 @@ pub struct Descriptor {
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
     /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event),
-    /// [`Call::Message`] with a [`Message`], and [`Call::Applicant`] with a [`Question`].
+    /// [`Call::Message`] with a [`Message`], [`Call::Command`] with a [`CommandCall`], and
+    /// [`Call::Applicant`] with a [`Question`].
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
 }
 
@@ -56,6 +57,68 @@ pub struct Message {
     pub name: Str,
     /// What was sent with it.
     pub data: Bytes,
+}
+
+/// What an argument of a command can be. It is no `enum`, because it comes from a script.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArgumentKind(pub u32);
+
+impl ArgumentKind {
+    /// See [`Argument::word`](super::Argument::word).
+    pub const WORD: Self = Self(0);
+    /// See [`Argument::number`](super::Argument::number).
+    pub const NUMBER: Self = Self(1);
+    /// See [`Argument::text`](super::Argument::text).
+    pub const TEXT: Self = Self(2);
+}
+
+/// An [`Argument`](super::Argument) of a command.
+#[expect(missing_docs, reason = "the fields are those of the argument")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Argument {
+    pub name: Str,
+    pub kind: ArgumentKind,
+    pub is_optional: bool,
+}
+
+/// A [`Command`](super::Command) of a script.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Command {
+    /// Its name.
+    pub name: Str,
+    /// What it does.
+    pub help: Str,
+    /// The first argument.
+    pub arguments: *const Argument,
+    /// The number of arguments.
+    pub argument_count: usize,
+}
+
+/// The data of [`Call::Command`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CommandCall {
+    /// Who has written the command.
+    pub player: Player,
+    /// Its name.
+    pub name: Str,
+    /// The first of the arguments that were given.
+    pub values: *const Value,
+    /// The number of arguments that were given.
+    pub value_count: usize,
+}
+
+/// An argument that was given.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Value {
+    /// The name of the argument.
+    pub name: Str,
+    /// What was written for it.
+    pub text: Str,
 }
 
 /// The data of [`Call::Applicant`].
@@ -211,6 +274,16 @@ pub struct Api {
     pub hold_weather: unsafe extern "C" fn(ScriptId, *const Weather) -> Status,
     /// See [`Context::release_weather`](super::Context::release_weather).
     pub release_weather: unsafe extern "C" fn(ScriptId),
+    /// See [`Context::register_command`](super::Context::register_command).
+    pub register_command: unsafe extern "C" fn(ScriptId, *const Command) -> Status,
+    /// Tells a player why the command that the script is called for didn't work, cut to a line.
+    pub refuse_command: unsafe extern "C" fn(ScriptId, PlayerId, reason: Str),
+    /// See [`Context::mute`](super::Context::mute).
+    pub mute: unsafe extern "C" fn(ScriptId, PlayerId) -> Status,
+    /// See [`Context::unmute`](super::Context::unmute).
+    pub unmute: unsafe extern "C" fn(ScriptId, PlayerId) -> Status,
+    /// See [`Context::is_muted`](super::Context::is_muted).
+    pub is_muted: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
     /// See [`Context::set_grid`](super::Context::set_grid). Takes a list of race numbers.
     pub set_grid: unsafe extern "C" fn(ScriptId, first: *const i32, count: usize) -> Status,
 }

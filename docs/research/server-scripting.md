@@ -183,7 +183,7 @@ Sent with 802 at each step of a join, private and to all:
 
 So greet after event 9. The reason: both ways of sending skip clients with a state below `3` (`0x3029c0`, `0x303d80`; read). After an [event restart](#starting-the-event-again) the steps come again, with the same client id.
 
-**A text must not be longer than 99 bytes.** `0x305a50` copies it without a check into a buffer at `0xE066C4`, and 100 bytes later come the chat log's switch (`0xE06728`) and file pointer (`0xE06730`). 99 bytes worked with 802. A player's text of 140 bytes, sent by the test directly, arrived as 112 bytes and **crashed the server**, which wrote a chat log. The game's own text field allows 99, so only a changed game can send this; the server has no protection of its own. A hook can cut the text at the start of event 16 and put switch and pointer back (derived, not tried).
+**A text must not be longer than 99 bytes.** `0x305a50` copies it without a check into a buffer at `0xE066C4`, and 100 bytes later come the chat log's switch (`0xE06728`) and file pointer (`0xE06730`). 99 bytes worked with 802. A player's text of 140 bytes, sent by the test directly, arrived as 112 bytes and **crashed the server**, which wrote a chat log. The game's own text field allows 99, so only a changed game can send this; the server has no protection of its own. A hook can drop the line before that, see [Hiding a line](#hiding-a-line).
 
 ### What a player can send
 
@@ -196,6 +196,25 @@ Read with engine call 803 in event 16:
 | `@#99 text` with no such driver | no |
 
 Bytes above 127 pass unchanged. In which encoding the game's own text field gives them was not checked. With flag `1`, 803 gives what one player writes to another; it copies from `0xE066C4` without a limit (read). The server's own messages raise event 16 too, with client `-1`.
+
+### Hiding a line
+
+A line comes as client message `0x1D`: the type, then whom it is for, then the text with a zero at its end. `1` is for everybody; `2` is for one, whose client id stands before the text. The game does nothing with any other value (read).
+
+The handler for client messages (`0x30A200`) reads the text into 112 bytes without a limit, sends it on as `0x1E` to the others (`0x3029C0`) or to the one (`0x303D80`), and then raises event 16 (`0x305A50`). So **event 16 is too late to hide a line**, and a hook in front of `0x30A200` can drop it whole (read; observed as below). With chat switched off (`0xE066B4`), the handler drops lines itself, but not those of a client with privilege level 2 (read).
+
+Runtime check (2026-12-23, `release14`): a server hook on a dedicated server with a chat log, and one guest on the same PC who wrote with engine call 822 or through `0x7DBF0`, the function for what a player types.
+
+- A dropped line raised no event 16 and wasn't in the server's chat log. The guest had his own line in his history as always. That others don't get it follows from the code: with one licence there was nobody else.
+- The same worked for a private line.
+- Lines of 140 and 1,300 bytes, dropped that way, left the server unharmed, and the next line arrived.
+- 40 lines in one frame arrived together.
+
+### Lines of the operator
+
+What is typed into the server's window, or comes as `MSG` from the [remote admin](result-exports.md#remote-admin), goes through `0x1A7D30(1, text)`: it writes the line into the window and the log, copies it to `0x66BE80` without a limit, and raises event 47. The handler (`0x3BA90`) gets it with engine call 6 `(out text)`, into 112 bytes on its stack, so a longer line can crash the server (read). A line that starts with `!` and isn't a command of the game does nothing (observed with `!mine 1 2`); any other line goes to everybody.
+
+Event 47 had the text of each line of a remote admin at `0x66BE80` (observed for three lines). Typing into the window itself was not tried; it takes the same way (read).
 
 ## Disqualifying
 

@@ -183,7 +183,8 @@ fn connected() -> impl Iterator<Item = Player> {
     })
 }
 
-fn find(id: PlayerId) -> Option<Player> {
+/// The player with this number, also one who still loads.
+pub fn find(id: PlayerId) -> Option<Player> {
     connected().find(|player| player.id == id)
 }
 
