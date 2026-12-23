@@ -293,13 +293,14 @@ impl Context {
     ///
     /// **Don't trust it.** It is what the player's own game says about the kart, and a changed game
     /// can say anything. The server doesn't check it, so take it for a display or a hint to a
-    /// marshal, not as a proof. Only the ground under the wheels is the server's own answer, for
-    /// the place where the player's game says the kart is.
+    /// marshal, not as a proof. Only what a wheel stands on and how wet it is there is the server's
+    /// own answer, for the place where the player's game says the kart is.
     ///
-    /// Players' games don't send everything: what [`KartState`] and [`Wheel`](crate::Wheel) have
-    /// only for the player's kart, or not for the karts of other players, is `0` for every kart
-    /// here. The rest is rounded, such as the throttle to 0.01 and the engine speed to 45
-    /// revolutions per minute.
+    /// Players' games don't send everything. Here these are always `0`: the acceleration, the fuel,
+    /// the temperatures, the engine's damage, the distance and the time, and of a
+    /// [`Wheel`](crate::Wheel) the load and the wear. Its radius is the one without load. Of what is
+    /// sent, much is rounded, such as the throttle to 0.01 and the engine speed to 45 revolutions
+    /// per minute, and the slip of a tyre ends at 10.
     pub fn kart_state(&self, number: i32) -> Option<KartState> {
         // SAFETY: on the main thread, with a place for the answer.
         ask(|out| unsafe { (self.api.kart_state)(self.script, number, out) })
@@ -614,7 +615,8 @@ impl Context {
         self.list(self.api.checkpoints)
     }
 
-    /// The middle of each pit stall, facing as its kart does.
+    /// The middle of each pit stall, facing as its kart does. The game puts a kart ahead of the
+    /// middle, with its front wheels at the front end of the stall.
     pub fn pit_stalls(&self) -> Vec<Pose> {
         self.list(self.api.pit_stalls)
     }

@@ -105,7 +105,8 @@ pub struct Track {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Checkpoint {
-    /// Its left end, seen in driving direction.
+    /// Its left end, seen in driving direction, on the ground. If there is no ground, it has the
+    /// height of the centre line.
     pub left: Vec3,
     /// Its right end.
     pub right: Vec3,
