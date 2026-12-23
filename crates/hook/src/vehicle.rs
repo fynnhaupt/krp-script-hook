@@ -813,8 +813,8 @@ pub fn value(kart: i32, value: KartValue) -> Option<f32> {
         KartValue::LIFT => float(LIFT),
         KartValue::BALLAST => float(BALLAST),
         KartValue::FINAL_DRIVE => {
-            let teeth: f64 = vehicle.read(FINAL_DRIVE);
-            (teeth > 0.0).then(|| (1.0 / teeth) as f32)?
+            let ratio: f64 = vehicle.read(FINAL_DRIVE);
+            (ratio > 0.0).then(|| (1.0 / ratio) as f32)?
         }
         KartValue::CLUTCH_TORQUE if vehicle.read::<i32>(HAS_CLUTCH) != 0 => float(CLUTCH_TORQUE),
         KartValue::WHEEL_DRAG => float(WHEELS + BEARING_FRICTION),

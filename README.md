@@ -78,7 +78,7 @@ Make a library crate with `crate-type = ["cdylib"]` that depends on `krp-script-
 rustflags = ["-C", "target-feature=+crt-static"]
 ```
 
-If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do.
+If a script crashes, the hook switches it off and the game goes on. The [examples](crates/sdk/examples) show what scripts can do. [`boosts`](crates/sdk/examples/boosts.rs), for example, lays boost strips and soft areas on the track that push and brake the kart, and [`tuning`](crates/sdk/examples/tuning.rs) changes its power, grip and gravity and lets it drive through walls and other karts.
 
 A script for a dedicated server uses the SDK's module `server` and the macro `server_script!` instead. It hears who joins, leaves and chats, follows sessions, laps, penalties, standings and karts, and can write to players, kick or disqualify them, start a session, and restart the event on another track or in other weather.
 

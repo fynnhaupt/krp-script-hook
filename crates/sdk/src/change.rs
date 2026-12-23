@@ -307,7 +307,8 @@ impl Context {
     /// [`COMPLAIN`](Control::COMPLAIN), [`WIN_GESTURE`](Control::WIN_GESTURE),
     /// [`ANGRY_GESTURE`](Control::ANGRY_GESTURE), [`THUMBS_UP`](Control::THUMBS_UP) and
     /// [`VISOR_WIPE`](Control::VISOR_WIPE). A raised arm stays up as long as it is held, and the
-    /// others begin again. A driver who is tucked in or has the hand somewhere else does none.
+    /// others begin again. The driver does one at a time, and none while tucked in or with the hand
+    /// somewhere else: of several held gestures the first counts, and the player's own don't count.
     pub fn hold_control(&mut self, control: Control, value: f32) -> Result<()> {
         // SAFETY: on the main thread, because a context exists only in callbacks.
         self.check(unsafe { (self.api.hold_control)(self.script, control, value) })
@@ -391,7 +392,8 @@ impl Context {
     /// The force acts in every step of the simulation on the whole kart, driver included, so it
     /// neither turns nor bends it. The kart speeds up by force / mass whatever the frame rate: a kart
     /// with its driver has about 170 kg, so 1700 N push it as strongly as gravity. Each part may be
-    /// up to 20,000 N, and beyond 300 m/s nothing pushes any further.
+    /// up to 20,000 N, and beyond 300 m/s nothing pushes any further. A
+    /// [frozen](KartValue::FROZEN) kart isn't pushed or turned until it is free again.
     ///
     /// For a push at a point, add the [torque](Self::hold_torque) that it causes.
     pub fn hold_force(&mut self, kart: i32, force: Vec3) -> Result<()> {

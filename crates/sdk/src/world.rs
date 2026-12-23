@@ -422,7 +422,7 @@ impl SpawnedKart {
     /// Sets one more thing that its driver does: the [`STARTER`](Control::STARTER) with `1` to start
     /// and `-1` to stop the engine, [`TUCK`](Control::TUCK) with `0` or `1`, and the
     /// [gestures](Context::hold_control). All stay until the script says something else, but a
-    /// gesture other than a raised arm is done once.
+    /// gesture other than a raised arm is done once. `0` for any gesture ends the one that runs.
     ///
     /// One that can't start at the moment, because the driver is tucked in or shifts, is left out.
     pub fn set_control(&mut self, control: Control, value: f32) -> Result<()> {
