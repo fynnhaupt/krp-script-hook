@@ -12,7 +12,7 @@ A server script may do a few things in the game of a player who has the hook, wi
 
 - Not possible for a server: files or code, reading anything of the PC, sending the player elsewhere, steering the kart, changing the profile. One-time changes of the kart, such as fuel, are out as well, as nothing brings the old value back.
 - The hook trusts no server: it checks each value like that of a script, and limits how many texts and tones there are and how much arrives.
-- Everything ends with the release, the end or the crash of the server script, when the player leaves, and with the connection.
+- Everything ends with the release, the end or the crash of the server script, when the player leaves, and with the connection. A killed server ends nothing: the game doesn't notice it and stays connected until the player leaves.
 - The player's own scripts go first, as with the weather: what one of them holds stays with it, and is the server's after the release. A server that minds can forbid scripts, though a changed hook can ignore that too, see [0007](0007-let-the-server-allow-scripts.md).
 - The hook's log tells the player what the server does.
 - The game's own sounds are not among it: scripts can't play them either, so a server has tones that the hook makes.

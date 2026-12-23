@@ -157,6 +157,8 @@ impl Context {
     /// - Everybody drives with this in his own game. So [`KARTS`](KartValue::KARTS), the ghost mode,
     ///   is for all: a player for whom it isn't held can still be pushed, and the server still
     ///   records the hits.
+    /// - Values far from the usual ones can damage the kart: much [`BALLAST`](KartValue::BALLAST), for
+    ///   example, can tear its bumpers off, and those don't come back with the release.
     /// - After [`IGNITION`](KartValue::IGNITION) or no [`POWER`](KartValue::POWER) the engine may
     ///   stand still, and the player has to start it.
     pub fn hold_kart_value(

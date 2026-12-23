@@ -189,7 +189,8 @@
 //! - What is held for all stays until the script releases it or stops, also when
 //!   [the event starts again](Context::restart_event). What is held for one player ends too when the
 //!   player leaves, and a restart of the event counts as that. The player's own settings are back
-//!   then, and when the connection ends.
+//!   then, and when the connection ends. If the server is killed or its network fails, the player's
+//!   game doesn't notice, and all of it stays until the player leaves.
 //! - **The player's own scripts go first.** A kart value or a part of the HUD that one of them holds
 //!   stays with it, and this script isn't told. As soon as that one lets go, the server's counts. So
 //!   where it matters, [forbid scripts of players](crate#on-a-server), and even then a changed
