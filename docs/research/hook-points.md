@@ -94,7 +94,7 @@ Plain calls and writes on the main thread, at one of the points above. Calls go 
 
 ### Online
 
-The server takes the pose that a client reports and does not correct it. So a kart that a script drives, moves or changes counts in the results and is seen by everyone. The hook runs scripts on a server only if [the server allows them](../decisions/0007-let-the-server-allow-scripts.md), but where they run it locks nothing; a script that wants to be fair changes controls, placement and physics only while the player is alone: `0x9954A4` is not `0` and `0x9A22A0` is `1`, the game's own test (`0x309a20`). With others, also respect what the server forbids: `0x67BA34`, `0x67BA38` (driving aids) and `0x67BA48` (tucking). See [network.md](network.md#what-the-server-checks).
+The server takes the pose that a client reports and does not correct it. So a kart that a script drives, moves or changes counts in the results and is seen by everyone. The hook runs scripts on a server only if [the server allows them](../decisions/0007-let-the-server-allow-scripts.md), but where they run it holds them only to a fixed setup; a script that wants to be fair changes controls, placement and physics only while the player is alone: `0x9954A4` is not `0` and `0x9A22A0` is `1`, the game's own test (`0x309a20`). With others, also respect what the server forbids: `0x67BA34`, `0x67BA38` (driving aids) and `0x67BA48` (tucking). See [network.md](network.md#what-the-server-checks).
 
 ## Engine dispatcher pointer
 
