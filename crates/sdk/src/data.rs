@@ -272,16 +272,15 @@ pub struct Wheel {
     pub contact: Vec3,
     /// Where the ground's surface points there.
     pub normal: Vec3,
-    /// Its place and direction. `0` for the karts of other players.
+    /// Its place and direction.
     pub pose: Pose,
     /// Slip along the wheel, as a multiple of where the tyre grips best.
     pub slip_ratio: f32,
     /// Slip to the side, as a multiple of where the tyre grips best.
     pub slip_angle: f32,
-    /// How fast it turns, in radians per second. For the karts of other players only the front
-    /// wheels have it.
+    /// How fast it turns, in radians per second.
     pub angular_speed: f32,
-    /// Its radius under load, in metres. Only for the player's kart.
+    /// Its radius under load, in metres. For the karts of other players the one without load.
     pub radius: f32,
     /// Wear of the tread's three zones. `0` for the karts of other players.
     pub wear: [f32; 3],
@@ -338,7 +337,9 @@ pub struct KartState {
     pub gear: i32,
     /// The engine doesn't run.
     pub is_stalled: bool,
-    /// The driver is tucked in.
+    /// The driver is tucked in. He does that while [`TUCK`](crate::Control::TUCK) is on, but starts
+    /// only with the wheel almost straight, the head turned to neither side and no gesture going
+    /// on. Never where the server forbids tucking.
     pub is_tucked: bool,
     /// In litres. Only for the player's kart.
     pub fuel: f32,

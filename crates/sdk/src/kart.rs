@@ -44,7 +44,7 @@ pub struct BodyworkPart {
 pub struct KartInfo {
     /// It has an electric motor.
     pub is_electric: bool,
-    /// The driver has a clutch.
+    /// It has a clutch, which can also work on its own.
     pub has_clutch: bool,
     /// How many gears it has, `0` without a gearbox.
     pub gears: i32,
@@ -79,7 +79,7 @@ impl Context {
     /// What a kart touches right now, by its race number. A wall, an object or another kart comes
     /// several times if several parts of the kart touch it, such as the body and a wheel.
     ///
-    /// The ground and cones don't count, nor do the [solid boxes](Self::create_solid_box) of
+    /// A part that has come off no longer belongs to the kart. The ground and cones don't count, nor do the [solid boxes](Self::create_solid_box) of
     /// scripts: the game doesn't keep contacts with them. It keeps at most 20 contacts of all karts
     /// together. Empty while the player watches a replay.
     ///

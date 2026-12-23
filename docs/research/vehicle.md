@@ -441,7 +441,7 @@ The game sets three when it creates a kart: slot 0 the direction over 80 steps, 
 | Pool | Engine calls | Handle lookup | Holds | Used for |
 | ---- | ------------ | ------------- | ----- | -------- |
 | 1 | 479–523 | `0x1e90b0`, table `0x95A090` | the full, simulated kart: this file | the kart driven on this machine |
-| 2 | 524–528 | table `0x96C4C0` | the same layout, filled only with names, choices and geometry; no bodies | drawing karts that are not simulated here: remote karts, **replays**, the kart viewer |
+| 2 | 524–528 | table `0x96C4C0` | the same layout, filled only with names, choices, geometry and the torque curve (observed); no bodies | drawing karts that are not simulated here: remote karts, **replays**, the kart viewer |
 | 3 | 529–534 | `0x1e91d0`, table `0x95A098` | one body that follows the network data. Its object holds the layout of this file from `+0x2D0` on | **remote karts** in a client, and every client's kart on the server |
 
 - Pool 2: 525 gives the default setup, 527 the description (as 490). 526 (`0x1e09a0`) works out the matrices of wheels and parts in a 512 struct, from [a pose](kart-models.md#the-pose-of-526) and a setup.
@@ -460,7 +460,7 @@ Fields of the kart slot that tell them apart:
 | `0x8598` | int | pool 3 handle, for engine calls 529–534 |
 | `0x9EBC` | int | pool 2 handle, for engine calls 524–528 |
 
-For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. **Fuel, temperatures, engine damage and wear stay 0**, because the game does not send them. Damaged and lost parts are sent. What was observed: [two-drivers.md](two-drivers.md#fields-of-a-remote-kart).
+For a remote kart, `0x27910` fills the slot's 512 struct from the network state. It sets the matrix, velocity, speed, angular velocity, `0x8C`–`0xAC` (inputs, engine speed, stalled, limiter), gear and shift, wheel contact and slip, wing, tucking and hands, and the parts. Its own ground probe gives each wheel its surface and wetness, 526 the wheels' matrices, and the radius at `0x94` is that without load. The front wheels have their angular speeds, and both rear wheels get that of the rear axle (observed with a [simulated driver](two-clients.md#simulating-other-drivers): 75, 75, 72 and 72 rad/s, like the kart it was copied from). **Fuel, temperatures, engine damage and wear stay 0**, because the game does not send them. Damaged and lost parts are sent. What was observed: [two-drivers.md](two-drivers.md#fields-of-a-remote-kart).
 
 ## Runtime check (2026-12-22, `release14`)
 
