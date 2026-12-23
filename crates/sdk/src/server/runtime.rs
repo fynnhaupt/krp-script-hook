@@ -3,7 +3,9 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 
-use super::abi::{self, Api, Call, Descriptor, Frame, Message, Question, ScriptId, Status, Str};
+use super::abi::{
+    self, Api, Call, Descriptor, Frame, Message, Question, ScriptId, ScriptMessage, Status, Str,
+};
 use super::{CommandCall, Context, Event, Script};
 use crate::abi::{FAILED, OK};
 use crate::runtime::{guard, log_panics};
@@ -95,6 +97,10 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
                 // SAFETY: the hook has a place for the answer.
                 unsafe { question.refusal.write(refusal) };
             }
+        } else if kind == Call::ScriptMessage as u32 {
+            // SAFETY: this kind comes with a message, whose parts are valid during the call.
+            let (sender, name, data) = unsafe { (*data.cast::<ScriptMessage>()).read() };
+            script.script_message(&mut context, &sender, &name, &data);
         }
         OK
     })

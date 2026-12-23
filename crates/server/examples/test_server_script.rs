@@ -1,6 +1,6 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
-//! in a file of that name, and `welcome.txt` goes to the next player who runs the counterpart. It logs
+//! in a file of that name, `hear.txt` makes it log which other scripts start and stop, and `welcome.txt` goes to the next player who runs the counterpart. It logs
 //! every event, message and applicant; a message with the name `do` is a command.
 //!
 //! `refuse.txt` has lines such as `11 Zoe`: the code of a refusal, and the name, GUID or address of
@@ -13,10 +13,11 @@ use std::fs;
 
 use krp_script_hook_sdk::server::{
     Applicant, Argument, Command, CommandCall, Context, Event, EventPlan, EventWeather, Player,
-    PlayerId, Poll, Refusal, Rules, Script, StartKind,
+    PlayerId, Poll, Refusal, Rules, ScreenText, Script, StartKind, Tone,
 };
 use krp_script_hook_sdk::{
-    Conditions, Error, Offence, Result, SessionKind, Vec3, Weather, server_script,
+    Conditions, Error, HudPart, KartValue, Offence, Result, SessionKind, Vec3, Weather,
+    server_script,
 };
 
 use stream::{Check, Stream};
@@ -177,6 +178,42 @@ fn described(description: &str) -> Command {
     })
 }
 
+/// Acts on the game of a player, or of `all`.
+fn act_on(context: &mut Context, command: &str, rest: &str) -> Option<Result<()>> {
+    let (to, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+    let to = to.parse().ok().map(PlayerId);
+    let numbers: Vec<f32> = rest.split(' ').flat_map(str::parse).collect();
+    let given = |index: usize| numbers.get(index).copied().unwrap_or(f32::NAN);
+    Some(match command {
+        // The name, a time or `-`, and the text
+        "show" => {
+            let mut words = rest.splitn(3, ' ');
+            let [name, seconds, text] = [0; 3].map(|_| words.next().unwrap_or_default());
+            let text = ScreenText {
+                seconds: seconds.parse().ok(),
+                ..ScreenText::new(text)
+            };
+            context.show_text(to, name, &text)
+        }
+        "hide" => {
+            context.hide_text(to, rest);
+            Ok(())
+        }
+        "tone" => context.play_tone(to, &Tone::new(given(0), given(1))),
+        "hold" => context.hold_kart_value(to, KartValue(given(0) as i32), given(1)),
+        "let" => {
+            context.release_kart_value(to, KartValue(given(0) as i32));
+            Ok(())
+        }
+        "hud" => context.hide_hud(to, HudPart(given(0) as i32)),
+        "unhud" => {
+            context.release_hud(to, HudPart(given(0) as i32));
+            Ok(())
+        }
+        _ => return None,
+    })
+}
+
 /// Does what steers the server.
 fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
     let (command, rest) = command.split_once(' ').unwrap_or((command, ""));
@@ -193,6 +230,15 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             match to {
                 "all" => context.send_message(name, text.as_bytes()),
                 player => context.send_message_to(PlayerId(number(player)), name, text.as_bytes()),
+            }
+        }
+        // To another script, or to `all`
+        "talk" => {
+            let mut words = rest.splitn(3, ' ');
+            let [to, name, text] = [0; 3].map(|_| words.next().unwrap_or_default());
+            match to {
+                "all" => context.send_script_message(name, text.as_bytes()),
+                script => context.send_script_message_to(script, name, text.as_bytes()),
             }
         }
         "share" => {
@@ -269,7 +315,7 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             let parts = rest.split_whitespace();
             context.restart_event(&parts.fold(EventPlan::new(), planned))
         }
-        _ => return None,
+        _ => return act_on(context, command, rest),
     })
 }
 
@@ -283,9 +329,13 @@ fn take(context: &Context, file: &str) -> String {
 
 impl Script for TestScript {
     fn load(context: &mut Context) -> Result<Self> {
-        match take(context, "load.txt").as_str() {
-            "refuse" => return Err(Error::new("no, thanks")),
-            command => misbehave(command),
+        for command in take(context, "load.txt").lines() {
+            if command == "refuse" {
+                return Err(Error::new("no, thanks"));
+            }
+            if act(context, command).is_none() {
+                misbehave(command);
+            }
         }
         Ok(Self {
             frames: 0,
@@ -311,6 +361,15 @@ impl Script for TestScript {
             if let Some(player) = command.strip_prefix("runs ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {}", context.runs_counterpart(player)));
+                continue;
+            }
+            if let Some(player) = command.strip_prefix("reach ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {}", context.can_act_on(player)));
+                continue;
+            }
+            if let Some(script) = command.strip_prefix("runs-script ") {
+                log.info(format!("{command}: {}", context.runs_script(script)));
                 continue;
             }
             if let Some(player) = command.strip_prefix("away ") {
@@ -381,7 +440,23 @@ impl Script for TestScript {
         }
     }
 
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let text = String::from_utf8_lossy(data);
+        let line = format!("{name} from the script {script}: {text}");
+        context.log().info(line);
+        if name == "do" && act(context, &text).is_none() {
+            misbehave(&text);
+        }
+    }
+
     fn event(&mut self, context: &mut Context, event: &Event) {
+        if matches!(
+            event,
+            Event::ScriptStarted { .. } | Event::ScriptStopped { .. }
+        ) && !context.folder().join("hear.txt").exists()
+        {
+            return;
+        }
         context.log().info(format!("{event:?}"));
         // As early as a script can: the text is a message for the player
         if let Event::CounterpartStarted(player) = event {

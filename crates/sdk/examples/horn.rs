@@ -1,5 +1,6 @@
 //! A horn for the player's kart: H sounds it, and it is heard where the kart is. Meanwhile the
-//! engine is quieter.
+//! engine is quieter. Other scripts can sound it too, as the one in `menu.rs` does: with a message of the
+//! name `sound`.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example horn`, and copy
 //! `target\release\examples\horn.dll` to `scripts\horn\horn.dll` in the game's folder.
@@ -40,6 +41,23 @@ fn playback(context: &Context) -> Option<Playback> {
     })
 }
 
+impl Horn {
+    fn honk(&mut self, context: &mut Context) {
+        if self.playing.is_some() {
+            return;
+        }
+        let Some(playback) = playback(context) else {
+            return;
+        };
+        match context.play_sound(&self.sound, &playback) {
+            Ok(playing) => self.playing = Some(playing),
+            Err(error) => context.log().warning(error.to_string()),
+        }
+        // If another script has the engine, the horn sounds anyway
+        let _ = context.hold_volume(None, SoundGroup::ENGINE, 0.4);
+    }
+}
+
 impl Script for Horn {
     fn load(context: &mut Context) -> Result<Self> {
         context.register_hotkey(Key::H)?;
@@ -53,18 +71,13 @@ impl Script for Horn {
     }
 
     fn hotkey(&mut self, context: &mut Context, _hotkey: Hotkey) {
-        if self.playing.is_some() {
-            return;
+        self.honk(context);
+    }
+
+    fn script_message(&mut self, context: &mut Context, _script: &str, name: &str, _data: &[u8]) {
+        if name == "sound" {
+            self.honk(context);
         }
-        let Some(playback) = playback(context) else {
-            return;
-        };
-        match context.play_sound(&self.sound, &playback) {
-            Ok(playing) => self.playing = Some(playing),
-            Err(error) => context.log().warning(error.to_string()),
-        }
-        // If another script has the engine, the horn sounds anyway
-        let _ = context.hold_volume(None, SoundGroup::ENGINE, 0.4);
     }
 
     fn frame(&mut self, context: &mut Context) {

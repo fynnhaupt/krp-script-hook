@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::panic::{self, AssertUnwindSafe};
 
 use crate::abi::{self, Api, Call, Descriptor, ScriptId, Status};
-use crate::{Context, Event, Hotkey, Log, Script, Telemetry};
+use crate::{Context, ControllerInput, Event, Hotkey, Log, Script, Telemetry};
 
 struct State<S> {
     script: S,
@@ -102,6 +102,9 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
         } else if kind == Call::Hotkey as u32 {
             // SAFETY: this kind comes with a hotkey.
             script.hotkey(&mut context, unsafe { *data.cast::<Hotkey>() });
+        } else if kind == Call::ControllerHotkey as u32 {
+            // SAFETY: this kind comes with an input.
+            script.controller_hotkey(&mut context, unsafe { &*data.cast::<ControllerInput>() });
         } else if kind == Call::Telemetry as u32 {
             // SAFETY: this kind comes with telemetry.
             script.telemetry(&mut context, unsafe { &*data.cast::<Telemetry>() });
@@ -112,6 +115,10 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
                 (message.name.read(), message.data.read())
             };
             script.message(&mut context, &name, &data);
+        } else if kind == Call::ScriptMessage as u32 {
+            // SAFETY: this kind comes with a message, whose parts are valid during the call.
+            let (sender, name, data) = unsafe { (*data.cast::<abi::ScriptMessage>()).read() };
+            script.script_message(&mut context, &sender, &name, &data);
         }
         abi::OK
     })

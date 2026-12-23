@@ -230,6 +230,9 @@
 //!   whom it is from is certain. So check it, and don't log or answer all of it.
 //! - Where [the scripts of players are off](crate#on-a-server), nobody runs a counterpart.
 //!
+//! Server scripts can send script messages to each other as well, see
+//! [Script messages](crate#script-messages).
+//!
 //! # Shared state
 //!
 //! For what holds until it changes, such as the score of a match, a server script sets a value under
@@ -269,6 +272,55 @@
 //!   leaves, and a restart of the event counts as that too.
 //! - Players can't change the state. Let them send a message instead.
 //!
+//! # Acting on a player's game
+//!
+//! A server script can also do some things in the game of a player who has krp-script-hook, without a
+//! counterpart there, for one player or for all: show a text with [`Context::show_text`], play a tone
+//! with [`Context::play_tone`], hold a value of the player's own kart with
+//! [`Context::hold_kart_value`], and hide a part of the game's HUD with [`Context::hide_hud`].
+//!
+//! ```
+//! # use krp_script_hook_sdk::Result;
+//! use krp_script_hook_sdk::KartValue;
+//! use krp_script_hook_sdk::server::{Context, Event, ScreenText, Script};
+//! # struct Handicap;
+//!
+//! impl Script for Handicap {
+//!     fn load(context: &mut Context) -> Result<Self> {
+//!         // For all, also for those who join later
+//!         context.show_text(None, "title", &ScreenText::new("Handicap race"))?;
+//! #       Ok(Self)
+//!     }
+//!
+//!     fn event(&mut self, context: &mut Context, event: &Event) {
+//!         if let Event::HookReady(player) = event
+//!             && player.name == *"Max"
+//!             && let Err(error) = context.hold_kart_value(Some(player.id), KartValue::POWER, 0.9)
+//!         {
+//!             context.log().warning(error.to_string());
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! - It works also where [the scripts of players are off](crate#on-a-server).
+//! - [`Event::HookReady`] tells that a player can be reached, a moment after
+//!   [`Event::PlayerJoined`], and [`Context::can_act_on`] asks for it. Without krp-script-hook, or
+//!   with a version from before this, a player never can. For a fair race, look at who can't before
+//!   changing the karts of the others.
+//! - What is held for all stays until the script releases it or stops, also when
+//!   [the event starts again](Context::restart_event). What is held for one player ends too when the
+//!   player leaves, and a restart of the event counts as that. The player's own settings are back
+//!   then, and when the connection ends. If the server is killed or its network fails, the player's
+//!   game doesn't notice, and all of it stays until the player leaves.
+//! - **The player's own scripts go first.** A kart value or a part of the HUD that one of them holds
+//!   stays with it, and this script isn't told. As soon as that one lets go, the server's counts. So
+//!   where it matters, [forbid scripts of players](crate#on-a-server), and even then a changed
+//!   hook can leave out everything: it is no protection against cheating.
+//! - Only the newest state counts: if something changes faster than it can be sent, at most 4 KiB per
+//!   second to each player, the player doesn't see all steps.
+//! - The player's hook checks everything again, and the player's log says what the server does.
+//!
 //! # Players with other versions
 //!
 //! A player's krp-script-hook can be older or newer than the server's krp-server. What both know goes
@@ -281,12 +333,14 @@
 //! everybody on it.
 
 pub mod abi;
+mod acting;
 mod command;
 mod data;
 mod poll;
 mod programme;
 #[doc(hidden)]
 pub mod runtime;
+mod scripts;
 
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -299,6 +353,7 @@ use crate::{
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use crate::Checkpoint;
+pub use acting::{ScreenText, Tone};
 pub use command::*;
 pub use data::*;
 pub use poll::*;
@@ -378,6 +433,13 @@ pub trait Script: Sized + 'static {
     fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
         let _ = (context, call);
         Ok(())
+    }
+
+    /// Another script on this server has sent a message; `script` is its name. See
+    /// [Script messages](crate#script-messages). Runs before the next
+    /// [`frame`](Self::frame), after the [events](Self::event).
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let _ = (context, script, name, data);
     }
 
     /// The script ends, as the server closes. Isn't called after a crash.
@@ -689,7 +751,7 @@ impl Context {
         unsafe { (self.api.runs_counterpart)(self.script, player) }
     }
 
-    /// Sends a message to everybody who runs the counterpart.
+    /// Sends a script message to everybody who runs the counterpart.
     ///
     /// # Errors
     ///
@@ -705,7 +767,7 @@ impl Context {
         })
     }
 
-    /// Sends a message to one player.
+    /// Sends a script message to one player.
     ///
     /// # Errors
     ///

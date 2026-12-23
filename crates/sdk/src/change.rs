@@ -103,7 +103,7 @@ codes! {
         /// **It acts only in the player's own game.** In everybody else's game the kart is as solid
         /// as before: if it drives through another player's kart, that one is pushed away there, and
         /// the server records the hit. For nobody to be pushed, a script has to switch it on in the
-        /// games of both, for example when its server script [says so](Context::send_message). The
+        /// games of both, which a server script can [do for all](crate::server::Context::hold_kart_value). The
         /// server and the games of everybody else still record a hit then.
         KARTS = 109,
         /// Held: extra weight in kg, 0 to 500. Most karts have a little of their own.

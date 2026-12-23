@@ -51,6 +51,10 @@ _Avoid_: partner, peer, client script
 A name and some bytes that a script sends to its counterpart. Not a chat message, which players read.
 _Avoid_: event, packet, net event
 
+**Script message**:
+A name and some bytes that a script sends to other scripts in the same process: in one player's game, or on one server. Comes with the sender's name, and never from the other side of the connection.
+_Avoid_: message (that is the counterpart's), call, event
+
 **Command**:
 A line that a player writes into the chat with `/` in front and that only the server script gets that registered its name. Not the game's own, which start with `!`.
 _Avoid_: slash command, chat command (when the chat is clear)
@@ -83,11 +87,15 @@ What scripts draw over the finished picture, in units of which the screen is 108
 _Avoid_: HUD (that is the game's own)
 
 **Hotkey**:
-A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered it. Not a control, which the player binds in the game.
+A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered it. An input of a controller can be one too, as a controller hotkey. Not a control, which the player binds in the game.
 _Avoid_: shortcut, key binding
 
+**Controller**:
+A wheel, pad, joystick or set of pedals that the game reads, by DirectInput or through one of its input plugins. Its axes, sliders, buttons, hats and dials are its inputs.
+_Avoid_: gamepad, joystick (for all of them), device
+
 **Hold**:
-What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up.
+What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up. A server holds things in a player's game too, but gives way there to the player's own scripts and has it again after their release.
 _Avoid_: lock, override, claim
 
 **World object**:
@@ -95,12 +103,23 @@ A model, a simple shape or a solid box that a script has put into the world. It 
 _Avoid_: prop, entity
 
 **Mount**:
-A place on a kart that a world object can be attached to, such as the helmet. The object then moves with it.
+A place on a kart that a world object, a source or a trail can be attached to, such as the helmet. What is attached then moves with it.
 _Avoid_: slot, socket, bone
 
 **Lamp**:
 A light that a script has put into the world, without a body.
 _Avoid_: light (that is the sun and sky of the track)
+
+**Source**:
+What gives off the particles of a script, at a place, on a kart or on a world object. It has a look of its own and goes with all its particles.
+_Avoid_: emitter, particle system
+
+**Trail**:
+A coloured band that a script lays through the world and that fades after a while. Not the game's own skid marks.
+_Avoid_: ribbon, strip (that is the engine's)
+
+**Effect**:
+One of the six kinds of particles that the game itself makes, such as tyre smoke. A script can change how it looks, but not where it comes from.
 
 **Spawned kart**:
 A kart that a script has made and drives, with physics of its own. Its number is negative.

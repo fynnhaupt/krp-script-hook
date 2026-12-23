@@ -1,20 +1,25 @@
 //! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
 //! say, which a test puts into its folder: misbehaving too. Those of `opened.txt` it does when an event
 //! opens. Words in quotes stay together.
-//! A message with the name `do` is such a line.
+//! A message with the name `do` is such a line. Those of `load.txt` it does while it starts, and with a
+//! file `hear.txt` it logs which other scripts start and stop.
 
 mod dash;
+mod garage;
+mod pads;
 mod stream;
 
 use krp_script_hook_sdk::{
-    Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Lamp,
-    LampLight, Light, Mount, Playback, PlayingSound, Pose, Result, Script, SessionKind,
-    SessionPlan, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3,
+    Aid, Align, Camera, Color, Conditions, Context, Control, ControllerInput, EffectLook, Event,
+    Focus, Font, GameEffect, GameSound, Ghost, GhostPose, Hotkey, HudPart, Image, KartControls,
+    KartLook, KartPart, KartValue, Key, Lamp, LampLight, Light, Mount, ParticleImage, ParticleLook,
+    Particles, Playback, PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange,
+    SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Trail, TrailLook, Vec3,
     ViewValue, Weather, WorldObject, WorldValue, script,
 };
 
 use dash::Dash;
+use pads::Pads;
 use stream::{Check, Stream};
 
 struct TestScript {
@@ -28,6 +33,7 @@ struct TestScript {
     stream: Option<Stream>,
     check: Check,
     dash: Dash,
+    pads: Pads,
 }
 
 /// What the test has put into the world.
@@ -35,6 +41,8 @@ struct TestScript {
 struct World {
     objects: Vec<WorldObject>,
     lamps: Vec<Lamp>,
+    particles: Vec<Particles>,
+    trails: Vec<Trail>,
     karts: Vec<SpawnedKart>,
     ghosts: Vec<Ghost>,
     /// Where to draw every kind of shape
@@ -528,6 +536,7 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
             Ok(())
         }
         "object" => return change_object(world, context, &arguments[1..]),
+        "effect" => return change_effect(world, context, &arguments[1..]),
         "free" => {
             *world = World::default();
             Ok(())
@@ -630,6 +639,169 @@ fn lamp(numbers: &[f32]) -> Option<LampLight> {
             number(7).unwrap_or_default(),
         ),
         angle: number(8).unwrap_or_default(),
+    })
+}
+
+/// Particles, trails and the game's own effects: a word for the function, then names and numbers.
+fn change_effect(world: &mut World, context: &mut Context, arguments: &[String]) -> Option<String> {
+    let [function, rest @ ..] = arguments else {
+        return None;
+    };
+    let name = rest.first().map(String::as_str).unwrap_or_default();
+    let numbers: Vec<f32> = rest.iter().filter_map(|text| text.parse().ok()).collect();
+    let number = |index: usize| numbers.get(index).copied();
+    let vector = |first: usize| {
+        Some(Vec3::new(
+            number(first)?,
+            number(first + 1)?,
+            number(first + 2)?,
+        ))
+    };
+    // `0` is the player's
+    let player = context.player_kart().map(|kart| kart.number);
+    let kart = |index: usize| match number(index)? as i32 {
+        0 => player,
+        number => Some(number),
+    };
+    let color = |first: usize| {
+        let color = Color::rgb(number(first)?, number(first + 1)?, number(first + 2)?);
+        Some(color.alpha(number(first + 3)?))
+    };
+    let ready = |name: &str| {
+        Some(match name {
+            "smoke" => (ParticleImage::SMOKE, ParticleLook::SMOKE),
+            "exhaust" => (ParticleImage::EXHAUST, ParticleLook::SMOKE),
+            "dust" => (ParticleImage::DUST, ParticleLook::DUST),
+            "sparks" => (ParticleImage::GLOWING, ParticleLook::SPARKS),
+            "confetti" => (ParticleImage::PLAIN, ParticleLook::CONFETTI),
+            _ => return None,
+        })
+    };
+    let result = match function.as_str() {
+        // new <kind> x y z [red green blue alpha]
+        "new" => {
+            let (image, mut look) = ready(name)?;
+            if let Some(color) = color(3) {
+                look.start_color = color;
+                look.end_color = color.alpha(look.end_color.alpha);
+            }
+            context
+                .create_particles(image, &look, &Pose::upright(vector(0)?, 0.0))
+                .map(|new| world.particles.push(new))
+        }
+        // file <path> x y z frames
+        "file" => {
+            let image = ParticleImage {
+                path: name,
+                frames: number(3)? as u32,
+                glows: false,
+            };
+            context
+                .create_particles(image, &ParticleLook::DUST, &Pose::upright(vector(0)?, 0.0))
+                .map(|new| world.particles.push(new))
+        }
+        // full count size x y z distance: sources with as many particles as there is room for
+        "full" => {
+            let size = number(1)?;
+            let most = (2_000.0 / (size * size)).min(1_000.0).floor();
+            let look = ParticleLook {
+                rate: most / 4.0,
+                life: 4.0,
+                start_size: size,
+                end_size: size,
+                area: Vec3::new(4.0, 2.0, 4.0),
+                ..ParticleLook::SMOKE
+            };
+            for index in 0..number(0)? as u32 {
+                let at = vector(2)? + Vec3::new(index as f32 * number(5)?, 0.0, 0.0);
+                match context.create_particles(ParticleImage::SMOKE, &look, &Pose::upright(at, 0.0))
+                {
+                    Ok(new) => world.particles.push(new),
+                    Err(error) => return Some(format!("ERROR {error}")),
+                }
+            }
+            Ok(())
+        }
+        // look <kind> number rate size gravity
+        "look" => {
+            let (_, look) = ready(name)?;
+            let look = ParticleLook {
+                rate: number(1)?,
+                end_size: number(2)?,
+                gravity: number(3)?,
+                ..look
+            };
+            world.particles.get_mut(number(0)? as usize)?.set(&look)
+        }
+        "burst" => {
+            let count = number(1)? as u32;
+            world.particles.get_mut(number(0)? as usize)?.burst(count);
+            Ok(())
+        }
+        "place" => {
+            let pose = Pose::upright(vector(1)?, 0.0);
+            world.particles.get_mut(number(0)? as usize)?.place(&pose);
+            Ok(())
+        }
+        // attach number kart mount x y z
+        "attach" => world.particles.get_mut(number(0)? as usize)?.attach(
+            kart(1)?,
+            Mount(number(2)? as i32),
+            &Pose::upright(vector(3)?, 0.0),
+        ),
+        // on number object x y z
+        "on" => {
+            let object = world.objects.get(number(1)? as usize)?;
+            let pose = Pose::upright(vector(2)?, 0.0);
+            let source = world.particles.get_mut(number(0)? as usize)?;
+            source.attach_to(object, &pose)
+        }
+        "drop" => {
+            let _ = world.particles.remove(number(0)? as usize);
+            Ok(())
+        }
+        // trail width life red green blue alpha
+        "trail" => context
+            .create_trail(&TrailLook {
+                width: number(0)?,
+                life: number(1)?,
+                color: color(2)?,
+            })
+            .map(|new| world.trails.push(new)),
+        // follow number kart mount x y z
+        "follow" => world.trails.get_mut(number(0)? as usize)?.attach(
+            kart(1)?,
+            Mount(number(2)? as i32),
+            &Pose::upright(vector(3)?, 0.0),
+        ),
+        "extend" => {
+            let trail = world.trails.get_mut(number(0)? as usize)?;
+            trail.extend(vector(1)?, Vec3::new(0.0, 1.0, 0.0));
+            Ok(())
+        }
+        "end" => {
+            world.trails.get_mut(number(0)? as usize)?.end();
+            Ok(())
+        }
+        // hold effect amount size life red green blue alpha
+        "hold" => context.hold_effect(
+            GameEffect(number(0)? as i32),
+            &EffectLook {
+                amount: number(1)?,
+                size: number(2)?,
+                life: number(3)?,
+                color: color(4)?,
+            },
+        ),
+        "release" => {
+            context.release_effect(GameEffect(number(0)? as i32));
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
     })
 }
 
@@ -881,6 +1053,35 @@ impl TestScript {
                 let result = context.send_message(name, text.as_bytes());
                 log.info(format!("send {name}: {result:?}"));
             }
+            // To another script, or to `all`
+            "talk" => {
+                let [to, name, text] = arguments else {
+                    return log.error("wrong arguments");
+                };
+                let result = match to.as_str() {
+                    "all" => context.send_script_message(name, text.as_bytes()),
+                    script => context.send_script_message_to(script, name, text.as_bytes()),
+                };
+                log.info(format!("talk to {to}: {result:?}"));
+            }
+            // As many messages of a size as go, to all other scripts
+            "burst" => {
+                let number = |place: usize| arguments.get(place)?.parse().ok();
+                let data = vec![7; number(0).unwrap_or(0)];
+                let mut sent = 0;
+                let error = loop {
+                    match context.send_script_message("burst", &data) {
+                        Ok(()) => sent += 1,
+                        Err(error) => break error,
+                    }
+                };
+                log.info(format!("sent {sent}: {error}"));
+            }
+            "runs" => {
+                for script in arguments {
+                    log.info(format!("{script} runs: {}", context.runs_script(script)));
+                }
+            }
             "stream" => {
                 let number = |place: usize| arguments.get(place)?.parse().ok();
                 let (count, size) = (number(0).unwrap_or(100), number(1).unwrap_or(800));
@@ -985,6 +1186,18 @@ impl TestScript {
                 }
                 None => log.error("wrong arguments"),
             },
+            "pads" => match self.pads.answer(context, arguments) {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "garage" => match garage::answer(context, arguments) {
+                Some(lines) => {
+                    for line in lines {
+                        log.info(format!("{}: {line}", arguments.join(" ")));
+                    }
+                }
+                None => log.error("wrong arguments"),
+            },
             "view" => match change_view(context, arguments) {
                 Some(result) => log.info(format!("{}: {result}", arguments.join(" "))),
                 None => log.error("wrong arguments"),
@@ -1007,8 +1220,8 @@ impl TestScript {
 }
 
 impl Script for TestScript {
-    fn load(_context: &mut Context) -> Result<Self> {
-        Ok(Self {
+    fn load(context: &mut Context) -> Result<Self> {
+        let mut script = Self {
             frames: 0,
             picture: None,
             has_input: false,
@@ -1017,12 +1230,16 @@ impl Script for TestScript {
             stream: None,
             check: Check::default(),
             dash: Dash::default(),
-        })
+            pads: Pads::default(),
+        };
+        script.run_commands(context, "load.txt");
+        Ok(script)
     }
 
     fn frame(&mut self, context: &mut Context) {
         self.run_commands(context, "commands.txt");
         self.dash.frame(context);
+        self.pads.frame(context);
         let log = context.log();
         self.stream
             .take_if(|stream| stream.send(log, |name, data| context.send_message(name, data)));
@@ -1058,7 +1275,19 @@ impl Script for TestScript {
             .info(format!("{hotkey} in frame {}", self.frames));
     }
 
+    fn controller_hotkey(&mut self, context: &mut Context, input: &ControllerInput) {
+        let frames = self.frames;
+        context.log().info(format!("{input} in frame {frames}"));
+    }
+
     fn event(&mut self, context: &mut Context, event: &Event) {
+        if matches!(
+            event,
+            Event::ScriptStarted { .. } | Event::ScriptStopped { .. }
+        ) && !context.folder().join("hear.txt").exists()
+        {
+            return;
+        }
         context.log().info(format!("{event:?}"));
         if matches!(event, Event::Opened(_)) {
             self.run_commands(context, "opened.txt");
@@ -1080,6 +1309,21 @@ impl Script for TestScript {
         }
         let text = String::from_utf8_lossy(data);
         log.info(format!("{name}: {text}"));
+        if name == "do" {
+            self.run_line(context, &text);
+        }
+    }
+
+    fn script_message(&mut self, context: &mut Context, script: &str, name: &str, data: &[u8]) {
+        let text = match name {
+            "burst" => format!("{} bytes", data.len()),
+            _ => String::from_utf8_lossy(data).into_owned(),
+        };
+        let line = format!(
+            "{name} from the script {script} in frame {}: {text}",
+            self.frames
+        );
+        context.log().info(line);
         if name == "do" {
             self.run_line(context, &text);
         }

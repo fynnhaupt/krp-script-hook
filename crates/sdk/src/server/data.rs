@@ -470,6 +470,22 @@ pub enum Event {
     /// to one player, and takes what starts with `!` as a command of its own. With `!` it
     /// ignores what it doesn't know, so let a line that is only for scripts start with that.
     OperatorLine(Text<300>),
+    /// A server script can [act on this player's game](super#acting-on-a-players-game) from now on:
+    /// it has a krp-script-hook that knows how. Comes a moment after
+    /// [`PlayerJoined`](Self::PlayerJoined), or never.
+    HookReady(Player),
+    /// Another script on this server has started, whichever of the two was first. Messages
+    /// can go to it, and all of its own come after this.
+    ScriptStarted {
+        /// Its name.
+        name: Text<768>,
+    },
+    /// Another script on this server has crashed, and is switched off. Its last messages came
+    /// before this. Doesn't come when all scripts stop together, as the server ends.
+    ScriptStopped {
+        /// Its name.
+        name: Text<768>,
+    },
     /// The [poll](super#polls) of this script has ended: its time is up, or
     /// [`Context::end_poll`](super::Context::end_poll) ended it. Comes only to this script. A poll
     /// that was [cancelled](super::Context::cancel_poll) has none, but if its time ran out just before, this
@@ -508,7 +524,7 @@ pub enum Event {
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 21;
+    pub(crate) const COUNT: u32 = 24;
 }
 
 #[cfg(test)]

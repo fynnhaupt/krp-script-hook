@@ -472,6 +472,25 @@ Six runs of a dedicated server with `--private`: three with the new hook in the 
 
 Not covered: a second real driver, ruts in soft ground, rain on a track with occluders.
 
+### Acting on a player's game (2026-12-23, `release14`)
+
+Five runs of a dedicated server with `--private`, one of them with `--no-player-scripts`, and one guest on the same PC: with the new hook, without a hook, and with the hook of the version before. What the guest had was read in his game: the engine's torque curve, the ballast, engine call 208 for the names, OpenAL's sources for the tones, and pictures.
+
+| Check | Result |
+| ----- | ------ |
+| Held for all before anybody was there, scripts of players forbidden | the guest had it when he was in the pit: the text, half the torque, 20 kg, no names |
+| Release, and a crash of the script | the old torque, ballast and names |
+| Tones of 880 and 220 Hz | two looped sources with pitch `2.0` and `0.5`, gone after their time |
+| The guest's own script holds the power, or shows the names | it kept them through a change on the server, and after its release the guest had the server's newest |
+| The guest leaves, the server ends normally, the event starts again | all over within a second. After the restart he had what was held for all when he was back in the pit |
+| **The server is killed** | the guest's game stays in state `7` and [notices nothing](network.md#client-states), so all of it stayed too, for 116 s until he left. Then it was over |
+| 29 wrong packets and 3,000 of random bytes | changed nothing. The one valid value among the 29 was taken |
+| 6,000 changes of the ballast, 500 tones and 5,000 texts in one frame | the last ballast, 16 texts, and the game ran on |
+| Power and grip times 20, lift ±100, walls off, 500 kg, final drive 50, stiffness 5, engine off, frozen, 2 s each at full throttle | no crash. 399 kg in the hostile packets, and one of these values, tore bumpers off, which stay off after the release |
+| Guest without a hook, or with the older one | an error for the script, and nothing in his game |
+
+The test profile had the master volume at 0, so nobody has heard the tones. Not covered: a second real driver, and so ghost mode between two karts; the dash hidden on the HUD, as the view was the cockpit.
+
 ## Unknowns
 
 - In which encoding the game's own text field gives letters like ä.

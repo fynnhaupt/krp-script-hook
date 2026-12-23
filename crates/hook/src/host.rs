@@ -7,23 +7,29 @@ use krp_script_hook_host::scripts::{
     self, Kind, Script, answer, api_folder, api_last_error, api_log, api_name, ask, attempt, copy,
     give, give_list, taken, with,
 };
+use krp_script_hook_host::talk::{
+    Presence, api_runs_script, api_send_script_message, api_send_script_message_to,
+};
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, BodyworkPart, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control, Driver,
-    Event, EventRules, Flags, Focus, Font, GameSound, GhostPose, Ground, Hotkey, HudPart,
-    ImageInfo, InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
-    Kart, KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap,
-    Light, Mount, Mouse, ObjectShape, PitLight, Playback, Player, Pose, RayHit, Replay, Segment,
-    Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup,
-    Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo, TrackPosition, Vec3,
-    ViewValue, Weather, WorldShape, WorldValue, server,
+    Aid, BodyworkPart, BoundInput, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control,
+    Controller, ControllerInput, Driver, EffectLook, Event, EventRules, Flags, Focus, Font,
+    ForceFeedback, GameEffect, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo,
+    InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack, Kart,
+    KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light,
+    Mount, Mouse, ObjectShape, ParticleFile, ParticleLook, PitLight, Playback, Player, Pose,
+    RayHit, Replay, SavedSetup, Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices,
+    SetupItem, Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint,
+    TrackInfo, TrackPosition, TrailLook, TyreSet, Vec3, ViewValue, Weather, WorldShape, WorldValue,
+    server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, contacts, flags, forces, hidden, input, installed, karts, lamps, log, looks,
-    messages, models, objects, parts, pit, places, race, replay, scene, screen, screenshot,
-    settings, setup, sounds, state, time, view, watch, weather,
+    bindings, camera, chat, contacts, controllers, effects, flags, force_feedback, forces, garage,
+    hidden, input, installed, karts, lamps, log, looks, messages, models, objects, particles,
+    parts, pit, places, race, replay, scene, screen, screenshot, settings, setup, sounds, state,
+    time, trails, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -192,6 +198,38 @@ static API: Api = Api {
     checkpoints: api_checkpoints,
     drive_out: api_drive_out,
     go_to_pit: api_go_to_pit,
+    controllers: api_controllers,
+    controller_value: api_controller_value,
+    controller_button: api_controller_button,
+    pressed_inputs: api_pressed_inputs,
+    input_name: api_input_name,
+    control_inputs: api_control_inputs,
+    register_controller_hotkey: api_register_controller_hotkey,
+    release_controller_hotkey: api_release_controller_hotkey,
+    add_force_feedback: api_add_force_feedback,
+    force_feedback: api_force_feedback,
+    create_particles: api_create_particles,
+    set_particles: api_set_particles,
+    burst_particles: api_burst_particles,
+    place_particles: api_place_particles,
+    attach_particles: api_attach_particles,
+    attach_particles_to: api_attach_particles_to,
+    create_trail: api_create_trail,
+    set_trail: api_set_trail,
+    extend_trail: api_extend_trail,
+    attach_trail: api_attach_trail,
+    end_trail: api_end_trail,
+    hold_effect: api_hold_effect,
+    release_effect: api_release_effect,
+    saved_setups: api_saved_setups,
+    load_setup: api_load_setup,
+    save_setup: api_save_setup,
+    tyre_sets: api_tyre_sets,
+    fit_tyre_set: api_fit_tyre_set,
+    renew_tyre_set: api_renew_tyre_set,
+    runs_script: api_runs_script,
+    send_script_message: api_send_script_message,
+    send_script_message_to: api_send_script_message_to,
 };
 
 static KIND: Kind = Kind {
@@ -204,6 +242,7 @@ static KIND: Kind = Kind {
         "a script for a dedicated server: put it into the scripts folder of that server",
     ),
     forget,
+    tell_presence,
 };
 
 /// Sets where the scripts are.
@@ -214,12 +253,17 @@ pub fn init(scripts_folder: &Path) {
 /// Frees what a script owned.
 fn forget(id: ScriptId) {
     input::remove(id);
+    controllers::remove(id);
+    force_feedback::remove(id);
     screen::remove(id);
     scene::remove(id);
     camera::release(id);
     karts::remove(id);
     objects::remove(id);
     lamps::remove(id);
+    particles::remove(id);
+    trails::remove(id);
+    effects::remove(id);
     sounds::remove(id);
     vehicle::remove(id);
     forces::remove(id);
@@ -233,6 +277,16 @@ fn forget(id: ScriptId) {
     watch::release(id);
 }
 
+/// Tells a script that another one has started or stopped.
+fn tell_presence(id: ScriptId, script: &str, presence: Presence) {
+    let name = script.into();
+    let event = match presence {
+        Presence::Started => Event::ScriptStarted { name },
+        Presence::Stopped => Event::ScriptStopped { name },
+    };
+    scripts::call(id, Call::Event, &event);
+}
+
 /// Tells every script what happened.
 pub fn event(event: Event) {
     scripts::event(event);
@@ -241,6 +295,11 @@ pub fn event(event: Event) {
 /// A hotkey of a script was pressed.
 pub fn hotkey(script: ScriptId, hotkey: Hotkey) {
     scripts::call(script, Call::Hotkey, &hotkey);
+}
+
+/// An input of a controller that is a hotkey of a script was pressed.
+pub fn controller_hotkey(script: ScriptId, input: &ControllerInput) {
+    scripts::call(script, Call::ControllerHotkey, input);
 }
 
 pub fn telemetry(telemetry: &Telemetry) {
@@ -308,6 +367,87 @@ unsafe extern "C" fn api_mouse(id: ScriptId, out: *mut Mouse) -> Status {
 unsafe extern "C" fn api_typed_text(id: ScriptId, buffer: *mut c_char, size: usize) -> usize {
     // SAFETY: as for the texts above.
     unsafe { copy(id, buffer, size, |_| input::typed(id)) }
+}
+
+unsafe extern "C" fn api_controllers(_id: ScriptId, out: *mut Controller, room: usize) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, controllers::list) }
+}
+
+unsafe extern "C" fn api_controller_value(id: ScriptId, input: *const ControllerInput) -> f32 {
+    // SAFETY: the script passes an input.
+    ask(0.0, || controllers::value(id, unsafe { &*input }))
+}
+
+unsafe extern "C" fn api_controller_button(id: ScriptId, input: *const ControllerInput) -> Button {
+    ask(Button::default(), || {
+        // SAFETY: as above.
+        controllers::button(id, unsafe { &*input })
+    })
+}
+
+unsafe extern "C" fn api_pressed_inputs(
+    id: ScriptId,
+    out: *mut ControllerInput,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, || controllers::pressed(id)) }
+}
+
+unsafe extern "C" fn api_input_name(
+    id: ScriptId,
+    input: *const ControllerInput,
+    buffer: *mut c_char,
+    size: usize,
+) -> usize {
+    // SAFETY: the script passes an input.
+    let name = ask(String::new(), || controllers::name(unsafe { &*input }));
+    // SAFETY: as for the texts above.
+    unsafe { copy(id, buffer, size, |_| name) }
+}
+
+unsafe extern "C" fn api_control_inputs(
+    _id: ScriptId,
+    control: Control,
+    out: *mut BoundInput,
+    room: usize,
+) -> usize {
+    // SAFETY: the script passes room for this many.
+    unsafe { give_list(out, room, || bindings::inputs(control)) }
+}
+
+unsafe extern "C" fn api_register_controller_hotkey(
+    id: ScriptId,
+    input: *const ControllerInput,
+) -> Status {
+    // SAFETY: the script passes an input.
+    let input = unsafe { *input };
+    let status = attempt(id, || {
+        controllers::register_hotkey(id, input).map_err(Refusal::Taken)
+    });
+    if status == abi::OK
+        && let Some(name) = ask(None, || bindings::user(BoundInput::Controller(input)))
+    {
+        let input = ask(String::new(), || controllers::name(&input));
+        let text = format!("{input} is also used for the control {name}");
+        log::write_as(id, Level::Warning, &text);
+    }
+    status
+}
+
+unsafe extern "C" fn api_release_controller_hotkey(id: ScriptId, input: *const ControllerInput) {
+    // SAFETY: the script passes an input.
+    ask((), || controllers::release_hotkey(id, unsafe { *input }));
+}
+
+unsafe extern "C" fn api_add_force_feedback(id: ScriptId, force: f32) -> Status {
+    attempt(id, || force_feedback::add(id, force))
+}
+
+unsafe extern "C" fn api_force_feedback(_id: ScriptId, out: *mut ForceFeedback) -> Status {
+    // SAFETY: the script passes a place for the answer.
+    unsafe { give(out, force_feedback::read) }
 }
 
 unsafe extern "C" fn api_draw(id: ScriptId, shape: *const Shape) {
@@ -513,6 +653,24 @@ unsafe extern "C" fn api_change_setup(
         let changes = unsafe { std::slice::from_raw_parts(changes, count) };
         setup::change(kart, changes)
     })
+}
+
+unsafe extern "C" fn api_load_setup(id: ScriptId, name: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || garage::load(&unsafe { name.read() }))
+}
+
+unsafe extern "C" fn api_save_setup(id: ScriptId, name: Str, overwrites: bool) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || garage::save(&unsafe { name.read() }, overwrites))
+}
+
+unsafe extern "C" fn api_fit_tyre_set(id: ScriptId, set: i32) -> Status {
+    attempt(id, || garage::fit(set))
+}
+
+unsafe extern "C" fn api_renew_tyre_set(id: ScriptId, set: i32) -> Status {
+    attempt(id, || garage::renew(set))
 }
 
 unsafe extern "C" fn api_hold_camera(id: ScriptId, camera: *const Camera) -> Status {
@@ -1002,6 +1160,118 @@ unsafe extern "C" fn api_set_lamp(id: ScriptId, lamp: u32, light: *const LampLig
     ask((), || lamps::set(id, lamp, unsafe { &*light }));
 }
 
+unsafe extern "C" fn api_create_particles(
+    id: ScriptId,
+    file: *const ParticleFile,
+    look: *const ParticleLook,
+    pose: *const Pose,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a file with a valid text, a look, a pose and a place for the answer.
+    unsafe {
+        create(id, out, || {
+            let ParticleFile {
+                path,
+                frames,
+                glows,
+            } = *file;
+            let image = (&*path.read(), frames, glows);
+            particles::create(id, image, &folder(id), &*look, &*pose)
+        })
+    }
+}
+
+unsafe extern "C" fn api_set_particles(
+    id: ScriptId,
+    source: u32,
+    look: *const ParticleLook,
+) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || particles::set(id, source, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_burst_particles(id: ScriptId, source: u32, count: u32) {
+    ask((), || particles::burst(id, source, count));
+}
+
+unsafe extern "C" fn api_place_particles(id: ScriptId, source: u32, pose: *const Pose) {
+    // SAFETY: the script passes a pose.
+    ask((), || particles::place(id, source, unsafe { &*pose }));
+}
+
+unsafe extern "C" fn api_attach_particles(
+    id: ScriptId,
+    source: u32,
+    kart: i32,
+    mount: Mount,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        particles::attach(id, source, kart, mount, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_attach_particles_to(
+    id: ScriptId,
+    source: u32,
+    object: u32,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        particles::attach_to(id, source, object, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_create_trail(
+    id: ScriptId,
+    look: *const TrailLook,
+    out: *mut u32,
+) -> Status {
+    // SAFETY: the script passes a look and a place for the answer.
+    unsafe { create(id, out, || trails::create(id, &*look)) }
+}
+
+unsafe extern "C" fn api_set_trail(id: ScriptId, trail: u32, look: *const TrailLook) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || trails::set(id, trail, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_extend_trail(id: ScriptId, trail: u32, point: Vec3, up: Vec3) {
+    ask((), || trails::extend(id, trail, point, up));
+}
+
+unsafe extern "C" fn api_attach_trail(
+    id: ScriptId,
+    trail: u32,
+    kart: i32,
+    mount: Mount,
+    pose: *const Pose,
+) -> Status {
+    attempt(id, || {
+        // SAFETY: the script passes a pose.
+        trails::attach(id, trail, kart, mount, unsafe { &*pose })
+    })
+}
+
+unsafe extern "C" fn api_end_trail(id: ScriptId, trail: u32) {
+    ask((), || trails::end(id, trail));
+}
+
+unsafe extern "C" fn api_hold_effect(
+    id: ScriptId,
+    effect: GameEffect,
+    look: *const EffectLook,
+) -> Status {
+    // SAFETY: the script passes a look.
+    attempt(id, || effects::hold(id, effect, unsafe { &*look }))
+}
+
+unsafe extern "C" fn api_release_effect(id: ScriptId, effect: GameEffect) {
+    ask((), || effects::release(id, effect));
+}
+
 unsafe extern "C" fn api_update_image(
     id: ScriptId,
     image: u32,
@@ -1027,6 +1297,8 @@ unsafe extern "C" fn api_free_object(id: ScriptId, object: u32) {
     ask((), || {
         objects::free(id, object);
         lamps::free(id, object);
+        particles::free(id, object);
+        trails::free(id, object);
         karts::free(id, object);
         sounds::free(id, object);
     });
@@ -1145,4 +1417,6 @@ lists! {
     api_pit_stalls() -> Pose = places::pit_stalls;
     api_grid() -> Pose = places::grid;
     api_checkpoints() -> Checkpoint = places::checkpoints;
+    api_saved_setups() -> SavedSetup = garage::saved;
+    api_tyre_sets() -> TyreSet = garage::tyre_sets;
 }
