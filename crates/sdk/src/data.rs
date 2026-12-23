@@ -252,7 +252,9 @@ pub struct Kart {
     pub suit_paint: Text<96>,
 }
 
-/// One wheel of a kart.
+/// One wheel of a kart. What is said here about the player's kart and the karts of others holds for
+/// a script in a player's game; for one on a server see
+/// [`server::Context::kart_state`](crate::server::Context::kart_state).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wheel {
@@ -286,7 +288,8 @@ pub struct Wheel {
 /// The state of a kart on the track.
 ///
 /// The game knows less about other players' karts and karts in a replay: fields marked "only for
-/// the player's kart" are `0` for them.
+/// the player's kart" are `0` for them. What a server knows is told at
+/// [`server::Context::kart_state`](crate::server::Context::kart_state).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KartState {
