@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 use crate::Context;
 use crate::abi::{self, Api, ScriptId, Str};
+use crate::context::check;
 use crate::data::codes;
 
 /// How high the screen is in the units of [`Draw`], whatever its resolution.
@@ -162,6 +163,18 @@ impl Image {
     /// In pixels.
     pub fn height(&self) -> u32 {
         self.info.height
+    }
+
+    /// Replaces its pixels, as many as it has, row by row from the top. What draws it shows the new
+    /// ones from this frame on, also if it was drawn before.
+    ///
+    /// The pixels go to the graphics card anew, so a large picture in every frame costs frame rate.
+    pub fn update(&mut self, pixels: &[[u8; 4]]) -> crate::Result<()> {
+        // SAFETY: on the main thread, and the pixels are as many as it says.
+        let status = unsafe {
+            (self.api.update_image)(self.script, self.info.image, pixels.as_ptr(), pixels.len())
+        };
+        check(self.script, self.api.last_error, status)
     }
 }
 

@@ -91,6 +91,7 @@ mod draw;
 mod error;
 mod input;
 mod log;
+mod object;
 mod panel;
 mod replay;
 #[doc(hidden)]
@@ -107,6 +108,7 @@ pub use draw::*;
 pub use error::{Error, Result};
 pub use input::*;
 pub use log::Log;
+pub use object::*;
 pub use panel::{Panel, Ui};
 pub use replay::*;
 pub use session::*;

@@ -262,9 +262,9 @@ pub enum ObjectShape {
 
 /// The way back to something that the hook keeps for the script. Dropping it frees the thing.
 pub(crate) struct Handle {
-    number: u32,
-    script: ScriptId,
-    api: &'static Api,
+    pub(crate) number: u32,
+    pub(crate) script: ScriptId,
+    pub(crate) api: &'static Api,
     /// It is freed on the game's main thread
     main_thread: PhantomData<*const ()>,
 }
@@ -295,10 +295,10 @@ impl std::fmt::Debug for Handle {
 /// [solid box](Context::create_solid_box) is the other way round: karts run into it, nobody sees
 /// it, and it is gone for good when the track closes.
 #[derive(Debug)]
-pub struct WorldObject(Handle);
+pub struct WorldObject(pub(crate) Handle);
 
 impl WorldObject {
-    /// Moves and turns it.
+    /// Moves and turns it. One that is [on a kart](Self::attach) comes off it.
     pub fn place(&mut self, pose: &Pose) {
         // SAFETY: on the main thread, and the pose lives until the call returns.
         unsafe { (self.0.api.place_object)(self.0.script, self.0.number, pose) };

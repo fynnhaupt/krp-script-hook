@@ -25,7 +25,7 @@ const TRACK_LAYOUT: usize = 0x67B920;
 const AMBIENT: c_int = 71;
 const FOG: c_int = 72;
 /// Works out the light on things that don't move.
-const BAKE: c_int = 73;
+pub const BAKE: c_int = 73;
 const SUN_DIRECTION: c_int = 180;
 const SUN_COLOR: c_int = 181;
 const SUN: usize = 0x8F15A8;
@@ -400,9 +400,13 @@ fn send(light: &Light) {
     }
 }
 
-fn bake() {
-    // SAFETY: the call takes nothing.
-    unsafe { game::engine()(BAKE) };
+/// Works out the light on walls, trees and the like again. They would keep that of a lamp after it
+/// has moved, so they never get any.
+pub fn bake() {
+    lamps::darken(|| {
+        // SAFETY: the call takes nothing.
+        unsafe { game::engine()(BAKE) };
+    });
 }
 
 /// The sky's handle and model.
