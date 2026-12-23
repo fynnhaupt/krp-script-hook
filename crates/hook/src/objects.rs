@@ -11,7 +11,7 @@ use std::path::Path;
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Color, HitKind, Mount, ObjectShape, Pose, RayHit, Vec3};
 
-use crate::vehicle::{self, COLLISION_SPACE, FAR, Refusal};
+use crate::vehicle::{self, CATEGORY_BITS, COLLISION_SPACE, FAR, Refusal};
 use crate::{ansi, game, karts, mounts, state};
 
 const LOAD: c_int = 81;
@@ -666,6 +666,31 @@ fn sort(hits: &mut Vec<RayHit>) {
     });
 }
 
+/// A kart that touches neither walls nor other karts may have no category left, and then a ray
+/// doesn't find it either. This gives such karts one that nothing in the game uses, and returns
+/// what they had: it must be written back before the next step of the physics.
+///
+/// # Safety
+/// Only on the main thread, in an open event.
+unsafe fn show_to_rays() -> Vec<(*mut u32, u32)> {
+    const ONLY_FOR_RAYS: u32 = 0x8000_0000;
+    let simulated = state::player_vehicle().into_iter().chain(karts::handles());
+    simulated
+        .filter_map(|(number, _)| {
+            let space: usize = vehicle::find(number).ok()?.read(COLLISION_SPACE);
+            let place = (space + CATEGORY_BITS) as *mut u32;
+            // SAFETY: a space has its bits there.
+            unsafe {
+                let bits = (space != 0).then(|| place.read())?;
+                (bits == 0).then(|| {
+                    place.write(ONLY_FOR_RAYS);
+                    (place, bits)
+                })
+            }
+        })
+        .collect()
+}
+
 pub fn cast_ray(from: Vec3, direction: Vec3, length: f32) -> Vec<RayHit> {
     /// Of a mesh only the closest triangle
     const CLOSEST: u32 = 0x40000;
@@ -713,13 +738,18 @@ pub fn cast_ray(from: Vec3, direction: Vec3, length: f32) -> Vec<RayHit> {
         set_position(ray, from.x, from.y, from.z);
         let collide: unsafe extern "C" fn(usize, usize, c_int, *mut Contact, c_int) -> c_int =
             transmute(game::base() + COLLIDE);
-        collide(
+        let hidden = show_to_rays();
+        let count = collide(
             ray,
             target,
             ROOM as c_int,
             contacts.as_mut_ptr(),
             size_of::<Contact>() as c_int,
-        )
+        );
+        for (place, bits) in hidden {
+            place.write(bits);
+        }
+        count
     };
     let spaces = Spaces::new();
     let vector = |[x, y, z, _]: [f32; 4]| Vec3::new(x, y, z);

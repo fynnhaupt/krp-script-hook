@@ -9,4 +9,4 @@ Server scripts read what a driver does with `kart_state`: steering, pedals, engi
 
 `centre_line`, `ground`, `track_position` and `track_pose` work as for scripts of players. `checkpoints` gives the lines that a lap needs and what missing one costs, `pit_stalls` and `grid` give the places in the pit and at the start.
 
-Server scripts built with an older version of the SDK have to be built again. Scripts for players stay as they are.
+Server scripts built with an older version of the SDK have to be built again.

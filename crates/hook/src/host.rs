@@ -9,20 +9,21 @@ use krp_script_hook_host::scripts::{
 };
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, NOTHING, OK, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
-    Aid, BodyworkPart, Button, Camera, ChatLine, Color, Contact, Control, Driver, Event, Focus,
-    Font, GameSound, GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartInfo,
-    KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light, Mount, Mouse,
-    ObjectShape, Playback, Player, Pose, RayHit, Replay, Segment, Session, SessionPlan,
-    SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry, Text, TimeSpan,
-    TorquePoint, TrackInfo, TrackPosition, Vec3, ViewValue, Weather, WorldShape, WorldValue,
-    server,
+    Aid, BodyworkPart, Button, Camera, ChatLine, Checkpoint, Color, Contact, Control, Driver,
+    Event, EventRules, Flags, Focus, Font, GameSound, GhostPose, Ground, Hotkey, HudPart,
+    ImageInfo, InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
+    Kart, KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap,
+    Light, Mount, Mouse, ObjectShape, PitLight, Playback, Player, Pose, RayHit, Replay, Segment,
+    Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup,
+    Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo, TrackPosition, Vec3,
+    ViewValue, Weather, WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, contacts, forces, hidden, input, karts, lamps, log, looks, messages, models,
-    objects, parts, race, replay, scene, screen, screenshot, setup, sounds, state, time, view,
-    watch, weather,
+    camera, chat, contacts, flags, forces, hidden, input, installed, karts, lamps, log, looks,
+    messages, models, objects, parts, pit, places, race, replay, scene, screen, screenshot,
+    settings, setup, sounds, state, time, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -174,6 +175,23 @@ static API: Api = Api {
     create_lamp: api_create_lamp,
     set_lamp: api_set_lamp,
     update_image: api_update_image,
+    flags: api_flags,
+    start_lights: api_start_lights,
+    pit_light: api_pit_light,
+    lap_time: api_lap_time,
+    has_finished: api_has_finished,
+    rules: api_rules,
+    settings: api_settings,
+    installed_karts: api_installed_karts,
+    installed_tracks: api_installed_tracks,
+    installed_bodyworks: api_installed_bodyworks,
+    installed_helmets: api_installed_helmets,
+    installed_paints: api_installed_paints,
+    racing_line: api_racing_line,
+    pit_stalls: api_pit_stalls,
+    checkpoints: api_checkpoints,
+    drive_out: api_drive_out,
+    go_to_pit: api_go_to_pit,
 };
 
 static KIND: Kind = Kind {
@@ -684,13 +702,20 @@ unsafe extern "C" fn api_end_session(id: ScriptId) {
     ask((), || race::end(id));
 }
 
-unsafe extern "C" fn api_grid(_id: ScriptId, out: *mut Pose, room: usize) -> usize {
-    // SAFETY: the script passes room for this many.
-    unsafe { give_list(out, room, race::grid) }
+unsafe extern "C" fn api_drive_out(id: ScriptId) -> Status {
+    attempt(id, pit::drive_out)
+}
+
+unsafe extern "C" fn api_go_to_pit(id: ScriptId) -> Status {
+    attempt(id, pit::go_to_pit)
+}
+
+unsafe extern "C" fn api_has_finished(_id: ScriptId, number: i32) -> bool {
+    ask(false, || flags::has_finished(number))
 }
 
 unsafe extern "C" fn api_chat(_id: ScriptId, out: *mut ChatLine, room: usize) -> usize {
-    // SAFETY: as above.
+    // SAFETY: the script passes room for this many.
     unsafe { give_list(out, room, chat::lines) }
 }
 
@@ -1091,6 +1116,12 @@ questions! {
     api_recording() -> TimeSpan = replay::recording;
     api_replay() -> Replay = replay::replay;
     api_kart_info(number: i32) -> KartInfo = setup::kart_info;
+    api_flags(number: i32) -> Flags = flags::flags;
+    api_start_lights() -> StartLights = flags::start_lights;
+    api_pit_light() -> PitLight = flags::pit_light;
+    api_lap_time(number: i32) -> i32 = flags::lap_time;
+    api_rules() -> EventRules = settings::rules;
+    api_settings() -> Settings = settings::settings;
 }
 
 lists! {
@@ -1105,4 +1136,13 @@ lists! {
     api_contacts(number: i32) -> Contact = contacts::contacts;
     api_bodywork_parts(number: i32) -> BodyworkPart = parts::parts;
     api_torque_curve(number: i32) -> TorquePoint = setup::torque_curve;
+    api_installed_karts() -> InstalledKart = installed::karts;
+    api_installed_tracks() -> InstalledTrack = installed::tracks;
+    api_installed_bodyworks() -> InstalledBodywork = installed::bodyworks;
+    api_installed_helmets() -> InstalledHelmet = installed::helmets;
+    api_installed_paints() -> InstalledPaint = installed::paints;
+    api_racing_line() -> TrackPosition = places::racing_line;
+    api_pit_stalls() -> Pose = places::pit_stalls;
+    api_grid() -> Pose = places::grid;
+    api_checkpoints() -> Checkpoint = places::checkpoints;
 }

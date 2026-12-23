@@ -197,7 +197,7 @@ An incident is a kart slower than 10 m/s on track area `0`, the track itself (no
 | `32` | chequered | the time of a timed session is over |
 | `64` | chequered | the kart is about to finish its last lap, or the race is over (observed) |
 
-`16`, `32` and `64` show only from 200 m before the finish line to 100 m after it (observed). The HUD also knows `8`, black; nothing sets it.
+`16`, `32` and `64` show only from 200 m before the finish line to 100 m after it (observed). Yellow and green for an incident were observed in a test session with a [simulated driver](two-clients.md#simulating-other-drivers): a standing kart ahead gives yellow, one behind green, and one that moves at 15 m/s neither. The HUD also knows `8`, black; nothing sets it.
 
 `0x1409e0(out int)`, the start lights:
 
@@ -207,7 +207,7 @@ An incident is a kart slower than 10 m/s on track area `0`, the track itself (no
 | `5` | green: first 20 s of a race with a standing start (observed) |
 | `4` | also in `256` before a warm-up lap or rolling start and in a challenge, and in `2048` after 20 s (observed for the rolling start) |
 
-`0x140d90(out int)`, the pit exit light: `2` green while a session runs, `1` red in `256`, `128` and `32`, and when a timed session is over (observed).
+`0x140d90(out int)`, the pit exit light: `2` green while a session runs (also in a test session), nothing after the end of a race, `1` red in `256`, `128` and `32`, and when a timed session is over (observed).
 
 The lamps on the track are set from these by `0x19940` and `0x19b10`; the flags are drawn by `0x1ad80`.
 

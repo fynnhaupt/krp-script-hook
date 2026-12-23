@@ -105,7 +105,7 @@ const GRIPS: usize = 0x234;
 const SURFACES: usize = 14;
 
 /// In a collision space: what it is, and what it touches.
-const CATEGORY_BITS: usize = 0x78;
+pub const CATEGORY_BITS: usize = 0x78;
 const COLLIDE_BITS: usize = 0x7C;
 const GROUND_AND_WALLS: u32 = 0x3;
 /// The karts that are simulated here, and those of other players.

@@ -6,13 +6,11 @@
 
 use std::ffi::{c_char, c_void};
 
-use super::data::{
-    Checkpoint, Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track,
-};
+use super::data::{Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track};
 use super::programme::{EventSettings, KartSetup, Penalty, Rules, StartKind};
 use crate::{
-    Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing, Text,
-    TrackInfo, TrackPosition, Vec3, Weather,
+    Checkpoint, Ground, KartState, Lap, Offence, Pose, Segment, Session, SessionKind, Standing,
+    Text, TrackInfo, TrackPosition, Vec3, Weather,
 };
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};

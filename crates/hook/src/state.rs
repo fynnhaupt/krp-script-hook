@@ -522,7 +522,7 @@ pub fn description(race_number: i32) -> Option<i32> {
 }
 
 /// The current session, if the event has filled a record of it.
-fn current() -> Option<Current> {
+pub fn current() -> Option<Current> {
     if !has_sessions() {
         return None;
     }

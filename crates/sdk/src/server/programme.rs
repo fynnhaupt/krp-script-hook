@@ -3,6 +3,8 @@
 use crate::data::codes;
 use crate::{EventKind, Offence, SetupItem, Text};
 
+pub use crate::Rules;
+
 codes! {
     /// How the races of an event start.
     StartKind {
@@ -13,20 +15,6 @@ codes! {
         /// Behind the leader, from the last lap before the race.
         ROLLING = 2,
     }
-}
-
-/// What players may not do on the server. The players' own games keep to it.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rules {
-    /// Only the view from the seat, `force_cockpit` in the server's settings.
-    pub cockpit_only: bool,
-    /// No driving aids, `no_aids`.
-    pub no_aids: bool,
-    /// No tucking in on the straight, `no_tucking`.
-    pub no_tucking: bool,
-    /// Worn tyres can't be exchanged for fresh ones, `limited_tyre_sets`.
-    pub limited_tyre_sets: bool,
 }
 
 /// What the event consists of; see [`Context::event_settings`](super::Context::event_settings). A

@@ -429,6 +429,8 @@ For rubber, marbles and wetness call the function `0x1e54f0(world pointer, x, z,
 
 The engine holds up to 100 lines. The game keeps two: the handle at `0x8F1690` is the best line, the one at `0x8F168C` the centre line. Without a `bestline.tl` both are the centre line (observed).
 
+The points can be read without a call: the pointer at `0x96C4E0 + 8 * (handle - 1)` leads to the number of points (`int`, `+0`), a pointer to them (`+8`), each `long` and `lat`, and the length (`float`, `+0x10`). On `essay` all 303 points were those of the file (observed). When the track is freed the pointer is `0`, but the game's handle stays (read).
+
 | Id | Arguments | Result |
 | -- | --------- | ------ |
 | 360 | `(world, out handle, .tl file, make if missing, int)` | Makes a line. If the file is missing and the fourth argument is `1`, it follows the centre line. The last argument must be `0`, or 363 and 364 have no pieces. With `0` as fourth argument and a missing file it returns `1` and handle `0`, but keeps one of the 100 places, which then points to freed memory (observed, `0x24fff0`). So pass `1`, or check the file first; see [lifetimes.md](lifetimes.md#how-handles-work) |
@@ -456,7 +458,7 @@ The content of the `.rdf` lies in two structs with the same layout. The one at `
 | `0x128C`, `0x1290` | Starting grid, the same way |
 | `0x20A0`, `0x20A4` | Number of checkpoints; 40 bytes each: a line as above, then the penalty |
 
-- The client's copy has world points only for the finish line, and no checkpoints (observed).
+- The client's copy has world points for the finish line and the pit stalls, also on somebody else's server, but not for the other lines, and no checkpoints (observed).
 - The game times a kart when it crosses the line between the two world points, going forward (`0x14bf20`). So the points at `+0x0C` and `+0x18` of a line in the server's copy count, not its `long`: after writing them for split 1, `RunSplit` came at the new place (observed).
 - The kart starts from the client's copy. After writing `long`, `lat` and `angle` of its stall, the next start was there, with that angle (observed).
 - Up to 50 stalls, grid places and checkpoints fit.

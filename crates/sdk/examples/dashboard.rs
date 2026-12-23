@@ -1,16 +1,35 @@
-//! An overlay while driving: speed, engine speed, gear and the controls, and a logo if there is a
-//! `logo.png` in the script's folder.
+//! An overlay while driving: speed in the player's units, engine speed, gear and the controls, the
+//! time of the current lap, the flags and the start lights, and a logo if there is a `logo.png` in
+//! the script's folder.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example dashboard`, and copy
 //! `target\release\examples\dashboard.dll` to `scripts\dashboard\dashboard.dll` in the game's
 //! folder.
 
 use krp_script_hook_sdk::{
-    Align, Color, Context, Control, Font, Image, Result, SCREEN_HEIGHT, Script, script,
+    Align, Color, Context, Control, Flags, Font, Image, Result, SCREEN_HEIGHT, Script, StartLights,
+    Units, script,
 };
 
 const WIDTH: f32 = 360.0;
 const HEIGHT: f32 = 150.0;
+
+/// The colour of the strip over the dashboard, and its text.
+fn signal(flags: Flags, lights: StartLights) -> Option<(Color, &'static str)> {
+    if flags.yellow {
+        return Some((Color::YELLOW, "KART AHEAD"));
+    }
+    if flags.chequered {
+        return Some((Color::WHITE, "FINISH"));
+    }
+    if lights.is_green || flags.green {
+        return Some((Color::GREEN, "GO"));
+    }
+    if flags.white {
+        return Some((Color::WHITE, "LAST LAP"));
+    }
+    None
+}
 
 struct Dashboard {
     logo: Option<Image>,
@@ -45,7 +64,11 @@ impl Script for Dashboard {
         let y = SCREEN_HEIGHT - HEIGHT - 30.0;
         draw.rectangle((x, y), WIDTH, HEIGHT, Color::BLACK.alpha(0.6));
 
-        let speed = format!("{:.0}", state.speed * 3.6);
+        let (factor, unit) = match context.settings().units {
+            Units::METRIC => (3.6, "km/h"),
+            _ => (2.237, "mph"),
+        };
+        let speed = format!("{:.0}", state.speed * factor);
         let right = x + 170.0;
         draw.text_with(
             (right, y + 10.0),
@@ -55,7 +78,27 @@ impl Script for Dashboard {
             Align::RIGHT,
             &speed,
         );
-        draw.text((right + 10.0, y + 52.0), 30.0, Color::WHITE, "km/h");
+        draw.text((right + 10.0, y + 52.0), 30.0, Color::WHITE, unit);
+        if let Some(time) = context.lap_time(kart.number) {
+            let (minutes, seconds) = (time / 60_000, time % 60_000);
+            let time = format!("{minutes}:{:04.1}", f64::from(seconds / 100) / 10.0);
+            draw.text((right + 10.0, y + 16.0), 30.0, Color::WHITE, &time);
+        }
+        let lights = context.start_lights();
+        for light in 0..lights.red {
+            draw.circle((x + 25.0 + 40.0 * light as f32, y - 23.0), 17.0, Color::RED);
+        }
+        if let Some((color, text)) = signal(context.flags(kart.number), lights) {
+            draw.rectangle((x, y - 40.0), WIDTH, 34.0, color);
+            draw.text_with(
+                (x + WIDTH / 2.0, y - 38.0),
+                28.0,
+                Color::BLACK,
+                Font::BOLD,
+                Align::CENTER,
+                text,
+            );
+        }
         let gear = match state.gear {
             0 => "–".to_owned(),
             gear => gear.to_string(),

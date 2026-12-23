@@ -6,10 +6,10 @@ use std::ffi::c_int;
 
 use krp_script_hook_host::results;
 use krp_script_hook_sdk::abi::ScriptId;
-use krp_script_hook_sdk::{Pose, SessionKind, SessionPlan, SessionState, Vec3};
+use krp_script_hook_sdk::{SessionKind, SessionPlan, SessionState};
 
 use crate::vehicle::{self, Refusal};
-use crate::{game, state, time, weather};
+use crate::{game, places, state, time, weather};
 
 /// The event as the server and the client each have it.
 const SERVER: usize = results::SERVER.event;
@@ -19,10 +19,6 @@ const KIND: usize = 0x0;
 const RULES: usize = 0x68;
 const RULE_COUNT: usize = 18;
 const FORCE_START: usize = (0x9C - RULES) / 4;
-const STALL_COUNT: usize = 0x128C;
-const STALLS: usize = 0x1290;
-const STALL_SIZE: usize = 72;
-const MOST_STALLS: i32 = 50;
 const ENTRY_COUNT: usize = 0x2874;
 const ENTRIES: usize = 0x2878;
 const ENTRY_SIZE: usize = 576;
@@ -39,6 +35,9 @@ const TESTING: i32 = 1;
 const RACE: i32 = 2;
 /// The game would start the same session again after 5 seconds.
 const LAST_LOOK: f32 = 4.0;
+
+/// Why something is refused elsewhere.
+pub const ONLY_IN_TEST: &str = "works only in a test session alone";
 
 type Rules = [i32; RULE_COUNT];
 
@@ -91,26 +90,10 @@ fn write(kind: i32, rules: &Rules) {
     }
 }
 
-pub fn grid() -> Vec<Pose> {
-    if !state::is_alone() {
-        return vec![];
-    }
-    // SAFETY: static data.
-    let count = unsafe { game::read::<i32>(SERVER + STALL_COUNT) }.clamp(0, MOST_STALLS);
-    (0..count as usize)
-        .map(|index| {
-            // SAFETY: as above. Three numbers for the place along the track, four corners and a
-            // direction
-            let stall: [f32; 18] = unsafe { game::read(SERVER + STALLS + STALL_SIZE * index) };
-            let vector = |first: usize| Vec3::new(stall[first], stall[first + 1], stall[first + 2]);
-            let middle = (vector(3) + vector(6) + vector(9) + vector(12)) * 0.25;
-            let direction = vector(15);
-            let heading = direction.x.atan2(direction.z).to_degrees();
-            let above = middle + Vec3::new(0.0, 1.0, 0.0);
-            let height = state::ground(above).map_or(middle.y, |ground| ground.position.y);
-            Pose::upright(Vec3::new(middle.x, height, middle.z), heading)
-        })
-        .collect()
+/// Whether the player tests alone, and no script has turned that into another session.
+pub fn is_test() -> bool {
+    // SAFETY: static data, looked at only in an open event.
+    state::is_alone() && unsafe { game::read::<i32>(SERVER + KIND) } == TESTING
 }
 
 pub fn start(script: ScriptId, plan: &SessionPlan) -> Result<(), Refusal> {
@@ -127,15 +110,13 @@ pub fn start(script: ScriptId, plan: &SessionPlan) -> Result<(), Refusal> {
     if let Some(other) = started.filter(|started| started.script != script) {
         return Err(Refusal::Taken(other.script));
     }
-    // SAFETY: static data, looked at only in an open event.
-    let is_test = || unsafe { game::read::<i32>(SERVER + KIND) } == TESTING;
     if !state::is_alone() || (started.is_none() && !is_test()) {
-        return Err("works only in a test session alone".into());
+        return Err(ONLY_IN_TEST.into());
     }
     let kart = state::player_vehicle().map_or(0, |(number, _)| number);
     vehicle::on_track(kart)?;
     if plan.kind.is_race() {
-        let Some(stall) = grid().first().copied() else {
+        let Some(stall) = places::grid().first().copied() else {
             return Err("the track has no grid".into());
         };
         vehicle::place(kart, stall.position, stall.heading(), true)?;
@@ -149,7 +130,7 @@ pub fn start(script: ScriptId, plan: &SessionPlan) -> Result<(), Refusal> {
     let failed = unsafe {
         weather::copy_to(&WEATHER);
         // Whoever has been outside the grid for 5 seconds is out
-        let count = game::read::<i32>(SERVER + ENTRY_COUNT).clamp(0, MOST_STALLS);
+        let count = game::read::<i32>(SERVER + ENTRY_COUNT).clamp(0, results::MOST_KARTS);
         for index in 0..count as usize {
             game::write(SERVER + ENTRIES + ENTRY_SIZE * index + TIME_ON_TRACK, 0_i32);
         }

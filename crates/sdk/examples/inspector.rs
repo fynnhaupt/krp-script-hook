@@ -20,10 +20,13 @@ enum Question {
     Standings,
     Players,
     Track,
+    Event,
+    Player,
+    Installed,
     Telemetry,
 }
 
-const BUTTONS: [(&str, Question); 9] = [
+const BUTTONS: [(&str, Question); 12] = [
     ("Karts", Question::Karts),
     ("The player's kart", Question::Kart),
     ("What the kart is built for, and its parts", Question::Build),
@@ -32,6 +35,9 @@ const BUTTONS: [(&str, Question); 9] = [
     ("Standings and laps", Question::Standings),
     ("Players and drivers", Question::Players),
     ("Track, and where the kart is", Question::Track),
+    ("Rules, flags and lights", Question::Event),
+    ("What the player has chosen", Question::Player),
+    ("What is installed", Question::Installed),
     ("Telemetry so far", Question::Telemetry),
 ];
 
@@ -126,6 +132,12 @@ impl Inspector {
         let mut lines = vec![
             format!("{track:?}"),
             format!("{} segments, together {length:.2} m", line.len()),
+            format!(
+                "{} points of the racing line, {} stalls in the pit, {} checkpoints",
+                context.racing_line().len(),
+                context.pit_stalls().len(),
+                context.checkpoints().len()
+            ),
         ];
         let state = context
             .player_kart()
@@ -142,6 +154,56 @@ impl Inspector {
             ));
         }
         Some(lines)
+    }
+
+    fn event(context: &Context) -> Vec<String> {
+        let mut lines: Vec<_> = context
+            .rules()
+            .iter()
+            .map(|rules| format!("{rules:?}"))
+            .collect();
+        lines.push(format!(
+            "{:?}, pit light {:?}",
+            context.start_lights(),
+            context.pit_light()
+        ));
+        lines.extend(context.drivers().iter().map(|driver| {
+            let number = driver.number;
+            format!(
+                "{number}: {:?}, in the lap for {}, finished: {}",
+                context.flags(number),
+                context.lap_time(number).map_or("-".into(), time),
+                context.has_finished(number)
+            )
+        }));
+        lines
+    }
+
+    fn installed(context: &Context) -> Vec<String> {
+        let mut lines = vec![];
+        for kart in context.installed_karts() {
+            let categories = kart.categories.iter().filter(|name| !name.is_empty());
+            let categories: Vec<_> = categories.map(|name| &**name).collect();
+            lines.push(format!("kart {}: {} {categories:?}", kart.id, kart.name));
+        }
+        for track in context.installed_tracks() {
+            let (id, layout, name) = (track.id, track.layout, track.name);
+            lines.push(format!(
+                "track {id} {layout}: {name}, {:.0} m",
+                track.length
+            ));
+        }
+        for bodywork in context.installed_bodyworks() {
+            lines.push(format!("bodywork {}: {}", bodywork.id, bodywork.name));
+        }
+        for helmet in context.installed_helmets() {
+            lines.push(format!("helmet {}: {}", helmet.id, helmet.name));
+        }
+        for paint in context.installed_paints() {
+            let (kind, owner) = (paint.kind, paint.owner);
+            lines.push(format!("paint {} of {kind:?} {owner}", paint.id));
+        }
+        lines
     }
 
     fn answer(&self, context: &Context, question: Question) {
@@ -190,6 +252,9 @@ impl Inspector {
                     .collect()
             }
             Question::Track => Self::track(context).unwrap_or_default(),
+            Question::Event => Self::event(context),
+            Question::Player => vec![format!("{:?}", context.settings())],
+            Question::Installed => Self::installed(context),
             Question::Telemetry => vec![format!(
                 "{} times in {:.2} s, {:.1} % of the lap done, top speed {:.2} m/s",
                 self.telemetry.count,

@@ -9,4 +9,4 @@ Server scripts give a driver in a race a time penalty with `give_penalty`, or th
 
 The new events `DroveOut`, `WentToPit` and `BecameDriver` tell when a driver leaves the pit or is back in it, and when a spectator becomes a driver.
 
-Server scripts built with an older version of the SDK have to be built again. Scripts for players stay as they are.
+Server scripts built with an older version of the SDK have to be built again.
