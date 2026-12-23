@@ -296,6 +296,8 @@ A stall: position along the centre line, lateral, angle, four corners (x, y, z e
 | `0x10`, `0x14` | number of entries; race numbers, `int[50]` |
 | `0xE0` | [results](#result-184-bytes), 184 bytes each, in the order of the race numbers above |
 | `0x24D0` | starting grid: race number per position, `int[50]` |
+| `0x2598`, `0x259C` | server: how many of them are there, those behind had left; `1` once the grid is made (read) |
+| `0x25A8`, `0x2670`, `0x2738` | the grid of the admin's preview, and by how many places he moved each one, in two lists; `int[50]` each (read) |
 | `0x2800`, `0x2804` | most laps done by a kart, laps of the race |
 | `0x2808`, `0x280C` | the leader has finished, ms since then |
 | `0x2810` | random part of the start sequence, ms |
@@ -371,7 +373,7 @@ The same works for a timed session (its minutes in step 1, its number in step 4)
 
 With `0xA0` set to `1` in both structs, the race starts in state `4096`. `0x13ea00(7, 0, -1, t, 0, 0, 0)` keeps the grid as it is and moves on to `8192`, then `256` follows (observed).
 
-**Back to the test session**, also from the middle of a race: in both structs, write `1` to the type, the test session's own numbers to `0x68`–`0xAC`, and `0` to the session. The server starts testing on its next step; until then the client reports session `0` for one frame (observed). After state `1024` there are 5 s of game time for it before the same session starts again.
+**Back to the test session**, also from the middle of a race: in both structs, write `1` to the type, the test session's own numbers to `0x68`–`0xAC`, and `0` to the session. The server starts testing on its next step; until then the client reports session `0` for one frame (observed). Also write `1` to the lap timing (`0x224`) of every [entry](#entry-576-bytes) of the server: the start of a test session (`0x1317d0`) doesn't, unlike that of other sessions (`0x1330e0`) (read). A lap that runs would go on while the session's time begins at 0 again, so its splits and its time come out negative (observed). After state `1024` there are 5 s of game time for it before the same session starts again.
 
 A kart placed exactly in the middle of its stall when the race starts let state `256` end after 11 s in one run (observed; expected were 6 s of standing).
 

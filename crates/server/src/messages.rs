@@ -424,7 +424,9 @@ pub fn tell_later(script: String, player: Player, name: String, data: Vec<u8>) {
 }
 
 fn tell(script: String, event: Event) {
-    scripts::tell_later(script, move |id| scripts::call(id, Call::Event, &event));
+    scripts::tell_later(script, move |id| {
+        scripts::call(id, Call::Event, &event);
+    });
 }
 
 /// Sends a packet to a player's hook. Returns whether the game took it.

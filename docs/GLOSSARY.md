@@ -51,6 +51,14 @@ _Avoid_: partner, peer, client script
 A name and some bytes that a script sends to its counterpart. Not a chat message, which players read.
 _Avoid_: event, packet, net event
 
+**Command**:
+A line that a player writes into the chat with `/` in front and that only the server script gets that registered its name. Not the game's own, which start with `!`.
+_Avoid_: slash command, chat command (when the chat is clear)
+
+**Mute**:
+What a server script does to a player whom nobody should be able to read in the chat. It goes by the licence and holds until the script ends it or stops.
+_Avoid_: silence, gag
+
 **Shared state**:
 The values that a server script sets under keys and its counterparts can read, for all players or for one. Only the newest value of a key counts, unlike with messages, which all arrive.
 _Avoid_: synced data, variables, state bag

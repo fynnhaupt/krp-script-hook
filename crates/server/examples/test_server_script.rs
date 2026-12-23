@@ -1,7 +1,10 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
 //! in a file of that name, and `welcome.txt` goes to the next player who runs the counterpart. It logs
-//! every event and message; one with the name `do` is a command.
+//! every event, message and applicant; a message with the name `do` is a command.
+//!
+//! `refuse.txt` has lines such as `11 Zoe`: the code of a refusal, and the name, GUID or address of
+//! whoever gets it, or `spectator`. A line with one word misbehaves.
 
 #[path = "../../hook/examples/stream/mod.rs"]
 mod stream;
@@ -9,8 +12,8 @@ mod stream;
 use std::fs;
 
 use krp_script_hook_sdk::server::{
-    Context, Event, EventPlan, EventWeather, Player, PlayerId, Rules, ScreenText, Script,
-    StartKind, Tone,
+    Applicant, Argument, Command, CommandCall, Context, Event, EventPlan, EventWeather, Player,
+    PlayerId, Refusal, Rules, ScreenText, Script, StartKind, Tone,
 };
 use krp_script_hook_sdk::{
     Conditions, Error, HudPart, KartValue, Offence, Result, SessionKind, Vec3, Weather,
@@ -156,6 +159,25 @@ fn planned(plan: EventPlan, part: &str) -> EventPlan {
     }
 }
 
+/// A command from its name and arguments such as `driver:number`, `why:text` and `note:word?`.
+fn described(description: &str) -> Command {
+    let mut parts = description.split_whitespace();
+    let command = Command::new(parts.next().unwrap_or_default(), "Tests commands");
+    parts.fold(command, |command, part| {
+        let (name, kind) = part.split_once(':').unwrap_or((part, "word"));
+        let argument = match kind.trim_end_matches('?') {
+            "number" => Argument::number(name),
+            "text" => Argument::text(name),
+            _ => Argument::word(name),
+        };
+        command.with(if kind.ends_with('?') {
+            argument.optional()
+        } else {
+            argument
+        })
+    })
+}
+
 /// Acts on the game of a player, or of `all`.
 fn act_on(context: &mut Context, command: &str, rest: &str) -> Option<Result<()>> {
     let (to, rest) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -227,12 +249,19 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             }
             Ok(())
         }
+        "register" => context.register_command(&described(rest)),
+        "mute" => context.mute(PlayerId(number(rest))),
+        "unmute" => context.unmute(PlayerId(number(rest))),
         "kick" => context.kick(PlayerId(number(rest))),
         "ban" => context.ban(PlayerId(number(rest))),
         "close" => context.close_server(),
         "penalty" => {
             let (driver, seconds) = rest.split_once(' ').unwrap_or((rest, ""));
             context.give_penalty(number(driver), Offence::CUTTING, number(seconds) as u32)
+        }
+        "grid" => {
+            let numbers: Vec<i32> = rest.split_whitespace().map(number).collect();
+            context.set_grid(&numbers)
         }
         "last" => context.drop_to_last(number(rest), Offence::TOO_SLOW),
         "disqualify" => context.disqualify(number(rest)),
@@ -311,6 +340,11 @@ impl Script for TestScript {
                 log.info(format!("{command}: {}", context.is_away(player)));
                 continue;
             }
+            if let Some(player) = command.strip_prefix("muted ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {}", context.is_muted(player)));
+                continue;
+            }
             if let Some(player) = command.strip_prefix("hook ") {
                 let player = PlayerId(player.parse().unwrap_or(0));
                 log.info(format!("{command}: {:?}", context.hook_version(player)));
@@ -377,6 +411,44 @@ impl Script for TestScript {
         if act(context, &command).is_none() {
             misbehave(&command);
         }
+    }
+
+    /// Does what the text argument `do` says, and lets an error go to the player.
+    fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+        context.log().info(format!("{call:?}"));
+        let Ok(command) = call.text("do") else {
+            return Ok(());
+        };
+        act(context, command).unwrap_or_else(|| {
+            misbehave(command);
+            Err(Error::new(format!("I can't do {command}")))
+        })
+    }
+
+    fn refuses(&mut self, context: &Context, applicant: &Applicant) -> Option<Refusal> {
+        let log = context.log();
+        log.info(format!("{applicant:?}"));
+        let rules = fs::read_to_string(context.folder().join("refuse.txt")).unwrap_or_default();
+        for rule in rules.lines() {
+            let Some((code, word)) = rule.split_once(' ') else {
+                misbehave(rule);
+                continue;
+            };
+            let fields = [
+                &*applicant.name,
+                &*applicant.guid,
+                &*applicant.address,
+                if applicant.is_spectator {
+                    "spectator"
+                } else {
+                    ""
+                },
+            ];
+            if fields.contains(&word) {
+                return Some(Refusal(code.parse().unwrap_or(0)));
+            }
+        }
+        None
     }
 
     fn unload(&mut self, context: &mut Context) {
