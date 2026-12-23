@@ -32,7 +32,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 10,
+    minor: 11,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -495,6 +495,15 @@ pub struct Api {
     pub release_paints: unsafe extern "C" fn(ScriptId, kart: i32),
     /// Sends a message to the server script of the same name.
     pub send_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
+    /// Copies a value of the server script's shared state, at most `room` bytes, and writes its
+    /// size; or returns [`NOTHING`].
+    pub state: unsafe extern "C" fn(
+        ScriptId,
+        key: Str,
+        buffer: *mut u8,
+        room: usize,
+        size: *mut usize,
+    ) -> Status,
 }
 
 impl std::fmt::Debug for Api {

@@ -24,6 +24,7 @@ mod players;
 mod server;
 mod sessions;
 pub mod start;
+mod state;
 
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};

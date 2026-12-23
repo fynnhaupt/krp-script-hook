@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::data::codes;
 use crate::{
     Conditions, Disqualification, DriverState, Lap, Offence, Pose, SessionKind, SessionState, Text,
@@ -204,6 +206,24 @@ codes! {
         /// The event starts again. The player is still connected and joins once more, with the
         /// same [`PlayerId`], after pressing "Start".
         RESTART = 100,
+    }
+}
+
+/// The version of a player's krp-script-hook. Later ones are greater.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HookVersion {
+    /// The first number.
+    pub major: u32,
+    /// The second number.
+    pub minor: u32,
+    /// The third number.
+    pub patch: u32,
+}
+
+impl fmt::Display for HookVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
     }
 }
 

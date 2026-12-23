@@ -6,13 +6,13 @@
 
 use std::ffi::{c_char, c_void};
 
-use super::data::{Driver, EventWeather, Kart, Player, PlayerId, ServerInfo, Track};
+use super::data::{Driver, EventWeather, HookVersion, Kart, Player, PlayerId, ServerInfo, Track};
 use crate::{Lap, Offence, Session, SessionKind, Standing, TrackInfo};
 
 pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 4 };
+pub const VERSION: Version = Version { major: 0, minor: 5 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -108,6 +108,17 @@ pub struct Api {
     pub server: Ask<ServerInfo>,
     /// See [`Context::close_server`](super::Context::close_server).
     pub close_server: unsafe extern "C" fn(ScriptId) -> Status,
+    /// See [`Context::set_state`](super::Context::set_state).
+    pub set_state: unsafe extern "C" fn(ScriptId, key: Str, value: Bytes) -> Status,
+    /// See [`Context::clear_state`](super::Context::clear_state).
+    pub clear_state: unsafe extern "C" fn(ScriptId, key: Str),
+    /// See [`Context::set_player_state`](super::Context::set_player_state).
+    pub set_player_state:
+        unsafe extern "C" fn(ScriptId, PlayerId, key: Str, value: Bytes) -> Status,
+    /// See [`Context::clear_player_state`](super::Context::clear_player_state).
+    pub clear_player_state: unsafe extern "C" fn(ScriptId, PlayerId, key: Str),
+    /// See [`Context::hook_version`](super::Context::hook_version).
+    pub hook_version: unsafe extern "C" fn(ScriptId, PlayerId, out: *mut HookVersion) -> Status,
 }
 
 impl std::fmt::Debug for Api {
