@@ -1,5 +1,8 @@
 //! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
 //! say, which a test puts into its folder: misbehaving too. Words in quotes stay together.
+//! A message with the name `do` is such a line.
+
+mod stream;
 
 use krp_script_hook_sdk::{
     Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
@@ -7,6 +10,8 @@ use krp_script_hook_sdk::{
     PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange, SetupItem, Sound,
     SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3, Weather, WorldObject, WorldValue, script,
 };
+
+use stream::{Check, Stream};
 
 struct TestScript {
     frames: u32,
@@ -16,6 +21,8 @@ struct TestScript {
     has_input: bool,
     world: World,
     sounds: Sounds,
+    stream: Option<Stream>,
+    check: Check,
 }
 
 /// What the test has put into the world.
@@ -664,16 +671,31 @@ impl TestScript {
             return;
         }
         for line in lines.lines() {
-            let mut words = words(line).into_iter();
-            if let Some(name) = words.next() {
-                self.command(context, &name, &words.collect::<Vec<_>>());
-            }
+            self.run_line(context, line);
+        }
+    }
+
+    fn run_line(&mut self, context: &mut Context, line: &str) {
+        let mut words = words(line).into_iter();
+        if let Some(name) = words.next() {
+            self.command(context, &name, &words.collect::<Vec<_>>());
         }
     }
 
     fn command(&mut self, context: &mut Context, name: &str, arguments: &[String]) {
         let log = context.log();
         match name {
+            "send" => {
+                let [name, text] = arguments else {
+                    return log.error("wrong arguments");
+                };
+                let result = context.send_message(name, text.as_bytes());
+                log.info(format!("send {name}: {result:?}"));
+            }
+            "stream" => {
+                let count = arguments.first().and_then(|count| count.parse().ok());
+                self.stream = Some(Stream::new(count.unwrap_or(100)));
+            }
             "say" => log.info(arguments.join("|")),
             "name" => log.info(context.name()),
             "frames" => log.info(format!("{} frames", self.frames)),
@@ -765,11 +787,16 @@ impl Script for TestScript {
             has_input: false,
             world: World::default(),
             sounds: Sounds::default(),
+            stream: None,
+            check: Check::default(),
         })
     }
 
     fn frame(&mut self, context: &mut Context) {
         self.run_commands(context);
+        let log = context.log();
+        self.stream
+            .take_if(|stream| stream.send(log, |name, data| context.send_message(name, data)));
         self.frames += 1;
         if let Some(picture) = &self.picture {
             draw(context, picture);
@@ -808,6 +835,18 @@ impl Script for TestScript {
 
     fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {
         context.log().info(format!("{:.2} s", telemetry.time));
+    }
+
+    fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) {
+        let log = context.log();
+        if self.check.takes(log, name, data) {
+            return;
+        }
+        let text = String::from_utf8_lossy(data);
+        log.info(format!("{name}: {text}"));
+        if name == "do" {
+            self.run_line(context, &text);
+        }
     }
 
     fn unload(&mut self, context: &mut Context) {

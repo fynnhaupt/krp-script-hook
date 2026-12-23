@@ -1,15 +1,25 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
-//! in a file of that name. It logs every event.
+//! in a file of that name. It logs every event and message; one with the name `do` is a command.
+
+#[path = "../../hook/examples/stream/mod.rs"]
+mod stream;
 
 use std::fs;
 
-use krp_script_hook_sdk::server::{Context, Event, EventPlan, EventWeather, PlayerId, Script};
+use krp_script_hook_sdk::server::{
+    Context, Event, EventPlan, EventWeather, Player, PlayerId, Script,
+};
 use krp_script_hook_sdk::{Conditions, Error, Result, SessionKind, server_script};
+
+use stream::{Check, Stream};
 
 struct TestScript {
     frames: u32,
     time: f32,
+    /// Goes to this player
+    stream: Option<(PlayerId, Stream)>,
+    check: Check,
 }
 
 #[expect(unconditional_recursion, reason = "the test wants the overflow")]
@@ -64,6 +74,14 @@ fn act(context: &mut Context, command: &str) -> Option<Result<()>> {
             let (player, text) = rest.split_once(' ').unwrap_or((rest, ""));
             context.send_chat_to(PlayerId(number(player)), text)
         }
+        "send" => {
+            let mut words = rest.splitn(3, ' ');
+            let [to, name, text] = [0; 3].map(|_| words.next().unwrap_or_default());
+            match to {
+                "all" => context.send_message(name, text.as_bytes()),
+                player => context.send_message_to(PlayerId(number(player)), name, text.as_bytes()),
+            }
+        }
         "kick" => context.kick(PlayerId(number(rest))),
         "disqualify" => context.disqualify(number(rest)),
         "start" => {
@@ -108,6 +126,8 @@ impl Script for TestScript {
         Ok(Self {
             frames: 0,
             time: 0.0,
+            stream: None,
+            check: Check::default(),
         })
     }
 
@@ -116,6 +136,18 @@ impl Script for TestScript {
         self.time += context.elapsed();
         for command in take(context, "commands.txt").lines() {
             let log = context.log();
+            if let Some(arguments) = command.strip_prefix("stream ") {
+                let numbers: Vec<_> = arguments.split(' ').flat_map(str::parse).collect();
+                if let [player, count] = numbers[..] {
+                    self.stream = Some((PlayerId(player), Stream::new(count as u32)));
+                }
+                continue;
+            }
+            if let Some(player) = command.strip_prefix("runs ") {
+                let player = PlayerId(player.parse().unwrap_or(0));
+                log.info(format!("{command}: {}", context.runs_counterpart(player)));
+                continue;
+            }
             match command {
                 "frames" => log.info(format!("{} frames, {:.1} s", self.frames, self.time)),
                 "name" => log.warning(context.name()),
@@ -125,6 +157,24 @@ impl Script for TestScript {
                     None => misbehave(command),
                 },
             }
+        }
+        let log = context.log();
+        self.stream.take_if(|(player, stream)| {
+            stream.send(log, |name, data| {
+                context.send_message_to(*player, name, data)
+            })
+        });
+    }
+
+    fn message(&mut self, context: &mut Context, player: &Player, name: &str, data: &[u8]) {
+        let log = context.log();
+        if self.check.takes(log, name, data) {
+            return;
+        }
+        let text = String::from_utf8_lossy(data);
+        log.info(format!("{name} from {}: {text}", player.name));
+        if name == "do" && act(context, &text).is_none() {
+            misbehave(&text);
         }
     }
 

@@ -196,6 +196,11 @@ pub fn leave_all() -> Vec<Player> {
     ids.into_iter().filter_map(leave).collect()
 }
 
+/// Whether the scripts know a player with this number.
+pub fn is_joined(id: PlayerId) -> bool {
+    JOINED.with_borrow(|joined| joined.contains_key(&id))
+}
+
 /// The player with this number, if the scripts know one.
 pub fn joined(id: PlayerId) -> Option<Player> {
     all().into_iter().find(|player| player.id == id)

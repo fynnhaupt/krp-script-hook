@@ -6,11 +6,11 @@ use krp_script_hook_host::scripts::{
     self, Kind, answer, api_folder, api_last_error, api_log, api_name, ask, give, give_list,
 };
 use krp_script_hook_sdk::abi::{ENTRY as PLAYER_ENTRY, FAILED};
-use krp_script_hook_sdk::server::abi::{self, Api, ScriptId, Status, Str};
+use krp_script_hook_sdk::server::abi::{self, Api, Bytes, ScriptId, Status, Str};
 use krp_script_hook_sdk::server::{Driver, EventWeather, Kart, Player, PlayerId, Track};
 use krp_script_hook_sdk::{Lap, Session, SessionKind, Standing, TrackInfo};
 
-use crate::{chat, event, players, sessions};
+use crate::{chat, event, messages, players, sessions};
 
 pub use krp_script_hook_host::scripts::{event_later, frame, running, start_all, stop_all};
 
@@ -34,6 +34,9 @@ static API: Api = Api {
     disqualify: api_disqualify,
     start_session: api_start_session,
     restart_event: api_restart_event,
+    send_message: api_send_message,
+    send_message_to: api_send_message_to,
+    runs_counterpart: api_runs_counterpart,
 };
 
 static KIND: Kind = Kind {
@@ -109,6 +112,29 @@ unsafe extern "C" fn api_send_chat(id: ScriptId, text: Str) -> Status {
 unsafe extern "C" fn api_send_chat_to(id: ScriptId, player: PlayerId, text: Str) -> Status {
     // SAFETY: as above.
     attempt(id, || chat::send(Some(player), &unsafe { text.read() }))
+}
+
+unsafe extern "C" fn api_send_message(id: ScriptId, name: Str, data: Bytes) -> Status {
+    // SAFETY: the script passes a valid text and valid bytes.
+    attempt(id, || unsafe {
+        messages::send(id, None, name.read(), data.read())
+    })
+}
+
+unsafe extern "C" fn api_send_message_to(
+    id: ScriptId,
+    player: PlayerId,
+    name: Str,
+    data: Bytes,
+) -> Status {
+    // SAFETY: as above.
+    attempt(id, || unsafe {
+        messages::send(id, Some(player), name.read(), data.read())
+    })
+}
+
+unsafe extern "C" fn api_runs_counterpart(id: ScriptId, player: PlayerId) -> bool {
+    ask(false, || messages::runs_counterpart(id, player))
 }
 
 unsafe extern "C" fn api_kick(id: ScriptId, player: PlayerId) -> Status {

@@ -161,6 +161,20 @@ pub fn stay_loaded() {
 /// Must run on the main thread. The bytes must be at least 14, be whole instructions and work at
 /// any address, and `to` must fit the function.
 pub unsafe fn detour(function: usize, start: &[u8], to: usize) -> Result<usize, String> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { detour_moved(function, start, start, to) }
+}
+
+/// As [`detour`], for a start that works only where it is: `moved` does the same at any address.
+///
+/// # Safety
+/// As for [`detour`], but it is `moved` that must work at any address.
+pub unsafe fn detour_moved(
+    function: usize,
+    start: &[u8],
+    moved: &[u8],
+    to: usize,
+) -> Result<usize, String> {
     /// `jmp [rip]`, followed by the address
     const JUMP: [u8; 6] = [0xFF, 0x25, 0, 0, 0, 0];
     const NOP: u8 = 0x90;
@@ -174,7 +188,7 @@ pub unsafe fn detour(function: usize, start: &[u8], to: usize) -> Result<usize, 
             "the function at {function:#x} starts with {found:02x?}"
         ));
     }
-    let original = [start, &jump(function + start.len())].concat();
+    let original = [moved, &jump(function + start.len())].concat();
     let mut patch = jump(to);
     patch.resize(start.len(), NOP);
     let mut protection = 0;
@@ -430,6 +444,17 @@ mod tests {
         let original = unsafe { detour(function, &start, own as *const () as usize) }.unwrap();
         assert_eq!(call(function, 3), 300);
         assert_eq!(call(original, 3), 10);
+    }
+
+    #[test]
+    fn a_detour_can_replace_a_start_that_only_works_in_its_place() {
+        let (function, start) = add_seven();
+        // `lea eax, [rcx + 9]`, as something that can be told from the start
+        let moved = [0x8D, 0x41, 9];
+        // SAFETY: as above, and the other start works anywhere.
+        let original =
+            unsafe { detour_moved(function, &start, &moved, own as *const () as usize) }.unwrap();
+        assert_eq!((call(function, 3), call(original, 3)), (300, 12));
     }
 
     #[test]

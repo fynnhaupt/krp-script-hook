@@ -9,10 +9,10 @@ use std::ffi::{c_char, c_void};
 use super::data::{Driver, EventWeather, Kart, Player, PlayerId, Track};
 use crate::{Lap, Session, SessionKind, Standing, TrackInfo};
 
-pub use crate::abi::{Ask, Call, Frame, List, ScriptId, Status, Str, Version};
+pub use crate::abi::{Ask, Bytes, Call, Frame, List, ScriptId, Status, Str, Version};
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 2 };
+pub const VERSION: Version = Version { major: 0, minor: 3 };
 
 /// The name of the function that a server script exports; see [`Entry`].
 pub const ENTRY: &std::ffi::CStr = c"krp_script_hook_server_script";
@@ -31,8 +31,21 @@ pub struct Descriptor {
     pub load:
         unsafe extern "C" fn(api: *const Api, script: ScriptId, state: *mut *mut c_void) -> Status,
     /// Calls the script. `data` depends on the kind. Of the kinds, a server script gets
-    /// [`Call::Unload`], [`Call::Frame`], and [`Call::Event`] with an [`Event`](super::Event).
+    /// [`Call::Unload`], [`Call::Frame`], [`Call::Event`] with an [`Event`](super::Event), and
+    /// [`Call::Message`] with a [`Message`].
     pub call: unsafe extern "C" fn(state: *mut c_void, kind: u32, data: *const c_void) -> Status,
+}
+
+/// The data of [`Call::Message`] for a server script.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Message {
+    /// Whose script has sent it.
+    pub player: Player,
+    /// The message's name.
+    pub name: Str,
+    /// What was sent with it.
+    pub data: Bytes,
 }
 
 /// What the hook offers. All functions but `log` may only be called on the server's main thread,
@@ -77,6 +90,12 @@ pub struct Api {
     pub start_session: unsafe extern "C" fn(ScriptId, SessionKind) -> Status,
     /// See [`Context::restart_event`](super::Context::restart_event). What is null stays.
     pub restart_event: unsafe extern "C" fn(ScriptId, *const Track, *const EventWeather) -> Status,
+    /// See [`Context::send_message`](super::Context::send_message).
+    pub send_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
+    /// See [`Context::send_message_to`](super::Context::send_message_to).
+    pub send_message_to: unsafe extern "C" fn(ScriptId, PlayerId, name: Str, data: Bytes) -> Status,
+    /// See [`Context::runs_counterpart`](super::Context::runs_counterpart).
+    pub runs_counterpart: unsafe extern "C" fn(ScriptId, PlayerId) -> bool,
 }
 
 impl std::fmt::Debug for Api {

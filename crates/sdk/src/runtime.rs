@@ -105,6 +105,13 @@ unsafe extern "C" fn call<S: Script>(state: *mut c_void, kind: u32, data: *const
         } else if kind == Call::Telemetry as u32 {
             // SAFETY: this kind comes with telemetry.
             script.telemetry(&mut context, unsafe { &*data.cast::<Telemetry>() });
+        } else if kind == Call::Message as u32 {
+            // SAFETY: this kind comes with a message, whose parts are valid during the call.
+            let (name, data) = unsafe {
+                let message = &*data.cast::<abi::Message>();
+                (message.name.read(), message.data.read())
+            };
+            script.message(&mut context, &name, &data);
         }
         abi::OK
     })

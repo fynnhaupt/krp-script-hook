@@ -30,7 +30,10 @@ pub struct Version {
 }
 
 /// The version of the interface in this crate.
-pub const VERSION: Version = Version { major: 0, minor: 9 };
+pub const VERSION: Version = Version {
+    major: 0,
+    minor: 10,
+};
 
 /// In place of a kart's number: no kart in particular.
 pub const NO_KART: i32 = i32::MIN;
@@ -76,6 +79,38 @@ impl Str {
         // SAFETY: guaranteed by the caller.
         let bytes = unsafe { std::slice::from_raw_parts(self.data, self.size) };
         String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// Bytes, borrowed for the length of a call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Bytes {
+    /// The first byte.
+    pub data: *const u8,
+    /// The number of bytes.
+    pub size: usize,
+}
+
+impl Bytes {
+    /// Borrows bytes. The result must not outlive them.
+    pub fn new(bytes: &[u8]) -> Self {
+        Self {
+            data: bytes.as_ptr(),
+            size: bytes.len(),
+        }
+    }
+
+    /// A copy of the bytes.
+    ///
+    /// # Safety
+    /// `data` must be null or lead to `size` bytes.
+    pub unsafe fn read(self) -> Vec<u8> {
+        if self.data.is_null() {
+            return vec![];
+        }
+        // SAFETY: guaranteed by the caller.
+        unsafe { std::slice::from_raw_parts(self.data, self.size) }.to_vec()
     }
 }
 
@@ -129,6 +164,19 @@ pub enum Call {
     Telemetry = 3,
     /// A hotkey of the script was pressed, with a [`Hotkey`].
     Hotkey = 4,
+    /// The script's counterpart has sent a message, with a [`Message`], or on a server with a
+    /// [`server::abi::Message`](crate::server::abi::Message).
+    Message = 5,
+}
+
+/// The data of [`Call::Message`] for a script of a player.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Message {
+    /// The message's name.
+    pub name: Str,
+    /// What was sent with it.
+    pub data: Bytes,
 }
 
 /// The data of [`Call::Frame`].
@@ -445,6 +493,8 @@ pub struct Api {
         unsafe extern "C" fn(ScriptId, kart: i32, files: *const Str, count: usize) -> Status,
     /// Takes the paint files off a kart.
     pub release_paints: unsafe extern "C" fn(ScriptId, kart: i32),
+    /// Sends a message to the server script of the same name.
+    pub send_message: unsafe extern "C" fn(ScriptId, name: Str, data: Bytes) -> Status,
 }
 
 impl std::fmt::Debug for Api {

@@ -267,11 +267,18 @@ pub enum Event {
     /// server. So let commands for a script start with something else, such as `/`. All others see
     /// them too.
     Chat(ChatMessage),
+    /// A player runs the [counterpart](super#messages) of this script from now on, so messages
+    /// reach it. Comes after [`PlayerJoined`](Self::PlayerJoined), and only to this script.
+    CounterpartStarted(Player),
+    /// The player's counterpart doesn't run any more: it crashed, or the player isn't there any
+    /// more, and then [`PlayerLeft`](Self::PlayerLeft) follows. Comes exactly once after each
+    /// [`CounterpartStarted`](Self::CounterpartStarted).
+    CounterpartStopped(Player),
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 10;
+    pub(crate) const COUNT: u32 = 12;
 }
 
 #[cfg(test)]

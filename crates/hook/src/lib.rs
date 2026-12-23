@@ -8,6 +8,7 @@ pub mod host;
 mod input;
 mod karts;
 mod looks;
+pub mod messages;
 mod objects;
 mod overlay;
 mod paint;
@@ -16,6 +17,7 @@ mod race;
 mod replay;
 mod scene;
 mod screen;
+mod session_message;
 mod setup;
 mod sounds;
 mod state;
@@ -48,6 +50,7 @@ const FRAME: u32 = 868;
 const WORLD: u32 = 66;
 /// Reads a session message, once for each that comes.
 const READ_MESSAGE: u32 = 853;
+
 const NOTICE_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -75,7 +78,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     }
     match call.id() {
         FRAME => protect("the frame", frame),
-        READ_MESSAGE => protect("a session message", permission::receive),
+        READ_MESSAGE => protect("a session message", session_message::receive),
         WORLD => {
             protect("the karts", karts::pose);
             IS_WORLD_DRAWN.set(true);
@@ -115,7 +118,8 @@ fn frame() {
     // Nothing was shown since the last frame if the window is minimized
     screen::clear();
     scene::clear();
-    decide_about_scripts();
+    let are_running = decide_about_scripts();
+    messages::frame(are_running);
     for (script, hotkey) in input::frame() {
         host::hotkey(script, hotkey);
     }
@@ -133,14 +137,15 @@ fn frame() {
 }
 
 /// Before anything else of a frame, so that scripts are gone before the game has a kart for the
-/// player.
-fn decide_about_scripts() {
+/// player. Returns whether they run.
+fn decide_about_scripts() -> bool {
     let (are_running, reason) = permission::frame();
     if let Some(reason) = reason {
         notify(reason.to_owned());
     } else if are_running {
         NOTICE.set(None);
     }
+    are_running
 }
 
 fn notify(text: String) {

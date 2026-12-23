@@ -52,6 +52,15 @@
 //! A script that starts during an event gets [`Event::Opened`] first, then the session and the
 //! drivers, as if it had been there from the beginning.
 //!
+//! # Messages to and from the server
+//!
+//! If the server runs a script of the same name, the two are counterparts and can send each other
+//! messages: [`Context::send_message`] sends one, and [`Script::message`] gets one. What they are and
+//! how much goes through is described [for the server](server#messages).
+//!
+//! The server script goes first, as it is told when this one runs. Until the server has answered that,
+//! which takes a moment after the player has joined, sending gives an error.
+//!
 //! # Threads
 //!
 //! The hook calls a script on the game's main thread, and only there can the game be called. That
@@ -131,6 +140,12 @@ pub trait Script: Sized + 'static {
     /// track, several times in a frame if the frame is long, and not at all during a pause.
     fn telemetry(&mut self, context: &mut Context, telemetry: &Telemetry) {
         let _ = (context, telemetry);
+    }
+
+    /// The [server script of the same name](crate#messages-to-and-from-the-server) has sent a
+    /// message. Runs before the next [`frame`](Self::frame).
+    fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) {
+        let _ = (context, name, data);
     }
 
     /// The script ends, as the game closes or the player joins [a server](crate#on-a-server). Isn't

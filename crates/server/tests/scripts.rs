@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use krp_script_hook_host::log;
 use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
-use krp_server_hook::host;
+use krp_server_hook::{host, messages};
 
 /// A server's folder of its own for each test. The state of the scripts is per thread, so tests
 /// don't meet there either; the log is shared, so they use their own script names.
@@ -76,6 +76,11 @@ fn logged(source: &str) -> Vec<String> {
 
 fn hook_logged(text: &str) -> bool {
     logged(log::HOOK).iter().any(|line| line.contains(text))
+}
+
+/// A player's script sends a message to a script.
+fn message_later(script: &str, name: &str, data: &[u8]) {
+    messages::tell_later(script.to_owned(), player(), name.to_owned(), data.to_vec());
 }
 
 #[test]
@@ -206,6 +211,8 @@ fn every_event_reaches_every_script_in_the_next_frame() {
             player: player(),
             text: "/best".into(),
         }),
+        Event::CounterpartStarted(player()),
+        Event::CounterpartStopped(player()),
     ];
     for event in events {
         host::event_later(event);
@@ -237,6 +244,44 @@ fn a_crash_in_an_event_switches_off_only_that_script() {
 }
 
 #[test]
+fn a_message_reaches_only_its_script_in_the_next_frame() {
+    let server = Server::new("messages");
+    server.install("radio", "test_server_script");
+    server.install("horn", "test_server_script");
+    host::start_all();
+    message_later("radio", "seen", b"one");
+    // It answers while it gets the message
+    message_later("radio", "do", b"send 11 show it");
+    message_later("radio", "seen", b"two");
+    assert!(logged("radio").is_empty());
+    host::frame(0.5);
+    assert_eq!(
+        logged("radio"),
+        [
+            "seen from Zo\u{eb}: one",
+            "do from Zo\u{eb}: send 11 show it",
+            "seen from Zo\u{eb}: two"
+        ]
+    );
+    assert!(logged("horn").is_empty());
+}
+
+#[test]
+fn a_crash_in_a_message_switches_off_only_that_script() {
+    let server = Server::new("message-crash");
+    for name in ["message-panic", "message-fault", "message-calm"] {
+        server.install(name, "test_server_script");
+    }
+    host::start_all();
+    message_later("message-panic", "do", b"panic");
+    message_later("message-fault", "do", b"fault");
+    message_later("message-calm", "seen", b"fine");
+    host::frame(0.5);
+    assert_eq!(host::running(), ["message-calm"]);
+    assert_eq!(logged("message-calm"), ["seen from Zo\u{eb}: fine"]);
+}
+
+#[test]
 fn without_a_server_there_is_nothing_and_every_action_says_why() {
     let server = Server::new("nowhere");
     server.install("lost", "test_server_script");
@@ -248,6 +293,8 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
         ("tell 11 hello", "no server"),
         ("say ", "nothing to send"),
         ("say two\tparts", "line breaks"),
+        ("send all show hello", "no player runs lost"),
+        ("send 11 show hello", "no player with the number 11"),
         ("kick 11", "no player with the number 11"),
         ("disqualify 7", "no server"),
         ("start FINAL", "no server"),
@@ -262,4 +309,9 @@ fn without_a_server_there_is_nothing_and_every_action_says_why() {
     server.command("lost", &format!("say {}", "x".repeat(100)));
     let answer = logged("lost").pop().unwrap();
     assert!(answer.contains("takes more than 99 bytes"), "{answer}");
+    server.command("lost", &format!("send all show {}", "x".repeat(801)));
+    let answer = logged("lost").pop().unwrap();
+    assert!(answer.contains("has 801 bytes, more than 800"), "{answer}");
+    server.command("lost", "runs 11");
+    assert_eq!(logged("lost").pop().unwrap(), "runs 11: false");
 }

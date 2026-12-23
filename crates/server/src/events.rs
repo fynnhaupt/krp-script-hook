@@ -10,10 +10,10 @@ use std::ffi::c_int;
 use krp_script_hook_host::bytes::{float, int};
 use krp_script_hook_host::results::{Current, is_valid, milliseconds};
 use krp_script_hook_host::scripts;
-use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, PlayerId};
+use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, Player, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
 
-use crate::{chat, players, sessions};
+use crate::{chat, messages, players, sessions};
 
 /// Game events; the first argument is mostly the client
 const EVENT_START: c_int = 5;
@@ -63,14 +63,12 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
         PLAYER_GONE => {
             // The game clears what it knows about the player
             if let Some(player) = players::leave(PlayerId(a)) {
-                let reason = LeaveReason(b);
-                scripts::event_later(Event::PlayerLeft { player, reason });
+                tell_left(player, LeaveReason(b));
             }
         }
         EVENT_END if a == ANOTHER => {
             for player in players::leave_all() {
-                let reason = LeaveReason::RESTART;
-                scripts::event_later(Event::PlayerLeft { player, reason });
+                tell_left(player, LeaveReason::RESTART);
             }
         }
         CHAT => {
@@ -82,6 +80,11 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
         }
         _ => {}
     }
+}
+
+fn tell_left(player: Player, reason: LeaveReason) {
+    messages::leave(&player);
+    scripts::event_later(Event::PlayerLeft { player, reason });
 }
 
 /// The game has handled an event, with this result.

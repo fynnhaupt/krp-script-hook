@@ -43,6 +43,14 @@ _Avoid_: mod, plugin (that is what the game loads itself), resource
 **Server script**:
 A script of a kind of its own that runs on a dedicated server, with its own part of the SDK. The server hook loads it from the `scripts` folder in the server folder; neither hook takes the other's scripts.
 
+**Counterpart**:
+The script of the same name on the other side of the connection: for a server script the script in a player's game, and the other way round.
+_Avoid_: partner, peer, client script
+
+**Message**:
+A name and some bytes that a script sends to its counterpart. Not a chat message, which players read.
+_Avoid_: event, packet, net event
+
 **Server folder**:
 The folder of one dedicated server, with its `server.ini`, its server scripts and its log. Lies outside the game's folder.
 
