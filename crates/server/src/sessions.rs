@@ -85,6 +85,7 @@ pub fn standings_of(kind: SessionKind, group: i32) -> Vec<Standing> {
 
 pub fn laps_of(kind: SessionKind, group: i32, number: i32) -> Vec<Lap> {
     session_of(kind, group)
+        .filter(|_| is_driver(number))
         .map(|session| session.laps(number))
         .unwrap_or_default()
 }
@@ -161,9 +162,14 @@ pub fn stall(number: i32) -> Option<Stall> {
     track::pit().nth(index)
 }
 
+/// Whether the event has a driver with this number. The game's functions don't check that everywhere.
+pub fn is_driver(number: i32) -> bool {
+    drivers().iter().any(|driver| driver.number == number)
+}
+
 pub fn laps(number: i32) -> Vec<Lap> {
     with_karts()
-        .filter(|_| drivers().iter().any(|driver| driver.number == number))
+        .filter(|_| is_driver(number))
         .map(|now| now.laps(number))
         .unwrap_or_default()
 }

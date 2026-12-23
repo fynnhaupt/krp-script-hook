@@ -592,6 +592,8 @@ The client gets only a part, 336 bytes in another order (packed by `0x97f10`, ca
 | `0x67BA2C`, `0x67BA30` | dynamic surface off, realistic weather | `0x67BA48` | no tucking |
 | `0x67BA34`, `0x67BA38` | cockpit only, no aids | `0x67BA4C` | session mode |
 
+A script that changes what the player sees or does should respect `0x67BA34`, `0x67BA38` and `0x67BA48`.
+
 ### What the game makes of the settings
 
 Event 5 (`0xa8de0`) turns them into the [event struct](sessions.md#event-struct), and checks next to nothing: 772 (`0x309e90`) copies any 536 bytes (read).
@@ -610,8 +612,6 @@ Event 5 (`0xa8de0`) turns them into the [event struct](sessions.md#event-struct)
 | heats, second chance | always `0` |
 
 An event whose sessions all have the length `0` has nothing to start (read).
-
-A script that changes what the player sees or does should respect `0x67BA34`, `0x67BA38` and `0x67BA48`.
 
 ## What the server checks
 
