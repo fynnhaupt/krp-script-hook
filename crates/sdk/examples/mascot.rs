@@ -1,5 +1,5 @@
-//! F4 puts a cone on the driver's helmet and a blinking lamp behind the seat, and takes them off
-//! again. F5 puts a marshal who waves his flag where the kart stands.
+//! F8 puts a cone on the driver's helmet and a blinking lamp behind the seat, and takes them off
+//! again. Ctrl+F8 puts a marshal who waves his flag where the kart stands.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example mascot`, and copy
 //! `target\release\examples\mascot.dll` to `scripts\mascot\mascot.dll` in the game's folder.
@@ -60,9 +60,11 @@ fn call_marshal(context: &mut Context, kart: i32) -> Result<Option<WorldObject>>
 
 impl Script for Mascot {
     fn load(context: &mut Context) -> Result<Self> {
-        for key in [Key::F4, Key::F5] {
-            context.register_hotkey(key)?;
-        }
+        context.register_hotkey(Key::F8)?;
+        context.register_hotkey(Hotkey {
+            ctrl: true,
+            ..Hotkey::new(Key::F8)
+        })?;
         Ok(Self::default())
     }
 
@@ -70,7 +72,7 @@ impl Script for Mascot {
         let Some(kart) = context.player_kart().map(|kart| kart.number) else {
             return;
         };
-        let result = if hotkey.key == Key::F5 {
+        let result = if hotkey.ctrl {
             call_marshal(context, kart).map(|marshal| self.marshals.extend(marshal))
         } else if self.load.take().is_some() {
             Ok(())
