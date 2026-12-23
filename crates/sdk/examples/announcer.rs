@@ -1,6 +1,5 @@
 //! Shows what the server announces and the best lap that it shares, and tells the server that the
-//! player has seen the text. It is the
-//! counterpart of the server script in `server_announcer.rs`.
+//! player has seen the text. It is the counterpart of the server script in `server_announcer.rs`.
 //!
 //! Build both with `cargo build --release -p krp-script-hook-sdk --example announcer --example
 //! server_announcer`. Copy `target\release\examples\announcer.dll` to

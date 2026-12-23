@@ -92,14 +92,29 @@ context.send_message_to(player.id, "show", b"Welcome!")?;
 fn message(&mut self, context: &mut Context, name: &str, data: &[u8]) { /* ... */ }
 ```
 
-A message has a name of up to 64 bytes and up to 800 bytes of data. Messages arrive once each and in order while the player stays connected, and what can't be sent gives an error. What a player's game sends can be forged, so a server script has to check it.
+A message has a name of up to 64 bytes and up to 256 KiB of data. Large ones are sent bit by bit, 16 KiB per second. Messages arrive once each and in order while the player stays connected, and what can't be sent gives an error. What a player's game sends can be forged, so a server script has to check it.
+
+For what holds until it changes, such as a score, a server script shares a value. Who joins later gets it too:
+
+```rust
+// In the server script
+context.set_state("score", b"3:1")?;
+
+// In the players' script
+fn event(&mut self, context: &mut Context, event: &Event) {
+    if let Event::StateChanged { key } = event {
+        let value = context.state(key);
+        /* ... */
+    }
+}
+```
 
 Examples:
 
 - [`server_hello`](crates/sdk/examples/server_hello.rs): the smallest one
 - [`server_greeter`](crates/sdk/examples/server_greeter.rs): greets players and answers `/best` with their best lap
 - [`server_track_rotation`](crates/sdk/examples/server_track_rotation.rs): goes on to the next track after each final, once nobody drives or watches
-- [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts on the players' screens and tell the server who has seen them
+- [`server_announcer`](crates/sdk/examples/server_announcer.rs) and [`announcer`](crates/sdk/examples/announcer.rs): show the server's texts and the best lap on the players' screens and tell the server who has seen them
 
 ## Crates
 

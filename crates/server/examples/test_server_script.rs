@@ -1,6 +1,7 @@
 //! The server script that the tests load. It does what the lines of the file `commands.txt` say,
 //! which a test puts into its folder: misbehaving too. A line for `load`, `event` or `unload` waits
-//! in a file of that name. It logs every event and message; one with the name `do` is a command.
+//! in a file of that name, and `welcome.txt` goes to the next player who runs the counterpart. It logs
+//! every event and message; one with the name `do` is a command.
 
 #[path = "../../hook/examples/stream/mod.rs"]
 mod stream;
@@ -203,6 +204,14 @@ impl Script for TestScript {
 
     fn event(&mut self, context: &mut Context, event: &Event) {
         context.log().info(format!("{event:?}"));
+        // As early as a script can: the text is a message for the player
+        if let Event::CounterpartStarted(player) = event {
+            let text = take(context, "welcome.txt");
+            if !text.is_empty() {
+                let result = context.send_message_to(player.id, "welcome", text.as_bytes());
+                context.log().info(format!("welcome: {result:?}"));
+            }
+        }
         let command = take(context, "event.txt");
         if act(context, &command).is_none() {
             misbehave(&command);
