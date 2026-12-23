@@ -428,7 +428,19 @@ Runtime check (2026-12-22, `release14`), offline testing on the test track, with
 | `0x5678F8` set to `1`, then the garage opened with the KF1 | The general page has a section "Wings" with "Rear: 0". The fuel row reads "9 L" |
 | Garage | opens; a poked fuel index reaches the preview vehicle and not the driven one; "Done" calls 487, writes `made.stt` and `testing=*made`; `RunInit` then carries `*made`, and the kart leaves with the new fuel |
 
-Not covered: online play (sharing, server rules), 515, saving through the garage's buttons, tracks with layouts, writing the working values other than `0x24690`, and how any of it looks on the screen.
+Saved setups and tyre sets (2026-12-23, `release14`) through the hook, with a test profile, the KF1 and `b_kz1`, in a test session and as the only guest of a private dedicated server:
+
+| Check | Observed |
+| ----- | -------- |
+| 486 with a name in the profile's folder, then `0x84c20` | the saved values come back, in the kart (489) and in `0x66C8A0`; after leaving the pit the kart has the setup's 4 l. 210 bytes for the KF1, 234 for the KZ |
+| Name written to `0x66CB64`, then the garage opened | shows it as "Current"; "Done" writes it to `default.ini` |
+| Wear set with 493 on another set, then that set put on with 488 in the pit | the set keeps its wear; 492 clears it |
+| Wet set on a KF1 with other pressures, with the default indexes of 490 | type `2`, set `9`, all pressures on index `4` |
+| Server with `fixed=1`, `allow_fuel_change=1`, `limited_tyre_sets=1` and no setup file | `0x67BA3C`–`44` are `1`, `1`, `1`. `0x84c20` takes only the fuel from the player's setup, and the kart has the defaults else |
+| 492 there | returns `1` for the set on the kart and for another |
+| A worn set of the same type there, then driving out | the server gets the setup, and the wear stays |
+
+Not covered: online play (sharing, the server's setup file), 515, saving through the garage's buttons, tracks with layouts, writing the working values other than `0x24690`, and how any of it looks on the screen.
 
 ## Unknowns
 

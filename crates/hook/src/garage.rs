@@ -181,8 +181,12 @@ pub fn load(name: &str) -> Result<(), Refusal> {
     }
     let player = player()?;
     in_pit()?;
+    let mut name = name.to_owned();
     if !name.is_empty() {
-        let file = player.folder().file(name);
+        let folder = player.folder();
+        // The garage knows a setup only by its exact name
+        name = folder.spelling(&name).unwrap_or(name);
+        let file = folder.file(&name);
         game_path(&file)?;
         let description = Description::new(player.vehicle, &setup::record(player.vehicle));
         player
@@ -190,7 +194,7 @@ pub fn load(name: &str) -> Result<(), Refusal> {
             .and_then(|record| check(player.vehicle, &record))
             .map_err(|reason| format!("can't load {name:?}: {reason}"))?;
     }
-    let text = ansi::encode(name);
+    let text = ansi::encode(&name);
     // SAFETY: the function has this signature, the player has a kart, and the game's buffer has
     // room for the path.
     unsafe {
@@ -198,7 +202,7 @@ pub fn load(name: &str) -> Result<(), Refusal> {
             std::mem::transmute(game::base() + LOAD);
         load(text.as_ptr());
     }
-    if loaded().to_lowercase() != name.to_lowercase() {
+    if loaded() != name {
         return Err(Refusal::Failed(format!("the game didn't load {name:?}")));
     }
     Ok(())

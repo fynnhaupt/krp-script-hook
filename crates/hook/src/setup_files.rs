@@ -103,6 +103,12 @@ impl Folder {
         names
     }
 
+    /// The name of a setup as its file has it: Windows finds it in capital and small letters.
+    pub fn spelling(&self, name: &str) -> Option<String> {
+        let mut names = self.names().into_iter();
+        names.find(|other| other.to_lowercase() == name.to_lowercase())
+    }
+
     /// Saves a setup with a function that writes it to a path. What was there stays until the new
     /// one is complete.
     pub fn save(
@@ -281,6 +287,8 @@ mod tests {
             fs::write(folder.0.join(file), "").unwrap();
         }
         assert_eq!(folder.names(), ["v1.2", "x"]);
+        assert_eq!(folder.spelling("X").as_deref(), Some("x"));
+        assert_eq!(folder.spelling("y"), None);
         fs::remove_dir_all(folder.0.parent().unwrap().parent().unwrap()).unwrap();
     }
 
