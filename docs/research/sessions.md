@@ -296,6 +296,8 @@ A stall: position along the centre line, lateral, angle, four corners (x, y, z e
 | `0x10`, `0x14` | number of entries; race numbers, `int[50]` |
 | `0xE0` | [results](#result-184-bytes), 184 bytes each, in the order of the race numbers above |
 | `0x24D0` | starting grid: race number per position, `int[50]` |
+| `0x2598`, `0x259C` | server: how many of them are there, those behind had left; `1` once the grid is made (read) |
+| `0x25A8`, `0x2670`, `0x2738` | the grid of the admin's preview, and by how many places he moved each one, in two lists; `int[50]` each (read) |
 | `0x2800`, `0x2804` | most laps done by a kart, laps of the race |
 | `0x2808`, `0x280C` | the leader has finished, ms since then |
 | `0x2810` | random part of the start sequence, ms |
