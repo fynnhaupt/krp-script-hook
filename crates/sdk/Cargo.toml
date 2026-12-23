@@ -43,6 +43,10 @@ name = "free_camera"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "garage"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "ghost"
 crate-type = ["cdylib"]
 

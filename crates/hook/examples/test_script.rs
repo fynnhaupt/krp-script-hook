@@ -4,6 +4,7 @@
 //! A message with the name `do` is such a line.
 
 mod dash;
+mod garage;
 mod pads;
 mod stream;
 
@@ -1157,6 +1158,14 @@ impl TestScript {
             },
             "pads" => match self.pads.answer(context, arguments) {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            "garage" => match garage::answer(context, arguments) {
+                Some(lines) => {
+                    for line in lines {
+                        log.info(format!("{}: {line}", arguments.join(" ")));
+                    }
+                }
                 None => log.error("wrong arguments"),
             },
             "view" => match change_view(context, arguments) {

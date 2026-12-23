@@ -15,17 +15,18 @@ use krp_script_hook_sdk::{
     InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack, Kart,
     KartControls, KartInfo, KartLook, KartPart, KartState, KartValue, Key, LampLight, Lap, Light,
     Mount, Mouse, ObjectShape, ParticleFile, ParticleLook, PitLight, Playback, Player, Pose,
-    RayHit, Replay, Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices, SetupItem,
-    Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint, TrackInfo,
-    TrackPosition, TrailLook, Vec3, ViewValue, Weather, WorldShape, WorldValue, server,
+    RayHit, Replay, SavedSetup, Segment, Session, SessionPlan, Settings, SetupChange, SetupChoices,
+    SetupItem, Shape, SoundGroup, Standing, StartLights, Telemetry, Text, TimeSpan, TorquePoint,
+    TrackInfo, TrackPosition, TrailLook, TyreSet, Vec3, ViewValue, Weather, WorldShape, WorldValue,
+    server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    bindings, camera, chat, contacts, controllers, effects, flags, force_feedback, forces, hidden,
-    input, installed, karts, lamps, log, looks, messages, models, objects, particles, parts, pit,
-    places, race, replay, scene, screen, screenshot, settings, setup, sounds, state, time, trails,
-    view, watch, weather,
+    bindings, camera, chat, contacts, controllers, effects, flags, force_feedback, forces, garage,
+    hidden, input, installed, karts, lamps, log, looks, messages, models, objects, particles,
+    parts, pit, places, race, replay, scene, screen, screenshot, settings, setup, sounds, state,
+    time, trails, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -217,6 +218,12 @@ static API: Api = Api {
     end_trail: api_end_trail,
     hold_effect: api_hold_effect,
     release_effect: api_release_effect,
+    saved_setups: api_saved_setups,
+    load_setup: api_load_setup,
+    save_setup: api_save_setup,
+    tyre_sets: api_tyre_sets,
+    fit_tyre_set: api_fit_tyre_set,
+    renew_tyre_set: api_renew_tyre_set,
 };
 
 static KIND: Kind = Kind {
@@ -629,6 +636,24 @@ unsafe extern "C" fn api_change_setup(
         let changes = unsafe { std::slice::from_raw_parts(changes, count) };
         setup::change(kart, changes)
     })
+}
+
+unsafe extern "C" fn api_load_setup(id: ScriptId, name: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || garage::load(&unsafe { name.read() }))
+}
+
+unsafe extern "C" fn api_save_setup(id: ScriptId, name: Str, overwrites: bool) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || garage::save(&unsafe { name.read() }, overwrites))
+}
+
+unsafe extern "C" fn api_fit_tyre_set(id: ScriptId, set: i32) -> Status {
+    attempt(id, || garage::fit(set))
+}
+
+unsafe extern "C" fn api_renew_tyre_set(id: ScriptId, set: i32) -> Status {
+    attempt(id, || garage::renew(set))
 }
 
 unsafe extern "C" fn api_hold_camera(id: ScriptId, camera: *const Camera) -> Status {
@@ -1375,4 +1400,6 @@ lists! {
     api_pit_stalls() -> Pose = places::pit_stalls;
     api_grid() -> Pose = places::grid;
     api_checkpoints() -> Checkpoint = places::checkpoints;
+    api_saved_setups() -> SavedSetup = garage::saved;
+    api_tyre_sets() -> TyreSet = garage::tyre_sets;
 }

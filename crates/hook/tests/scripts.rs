@@ -437,3 +437,29 @@ fn without_the_game_a_dashboard_is_empty() {
         assert!(answer.contains("works only in a test session"), "{answer}");
     }
 }
+
+#[test]
+fn without_the_game_the_garage_is_empty() {
+    let game = Game::new("no-garage");
+    game.install("mechanic", &built("test_script"));
+    host::start_all();
+    for (line, answer) in [
+        ("garage setups", "setups: "),
+        ("garage tyres", "tyre sets: 0"),
+    ] {
+        game.command("mechanic", line);
+        assert!(logged("mechanic").last().unwrap().ends_with(answer));
+    }
+    for line in [
+        "garage load x",
+        "garage default",
+        "garage save x",
+        "garage overwrite ../x",
+        "garage fit 0",
+        "garage renew 0",
+    ] {
+        game.command("mechanic", line);
+        let answer = logged("mechanic").pop().unwrap();
+        assert!(answer.contains("ERROR"), "{answer}");
+    }
+}
