@@ -121,6 +121,11 @@ fn check(settings: &Settings, plan: &EventPlan) -> Result<(), String> {
         ("prefinal", plan.prefinal, MOST_LAPS, "laps"),
         ("race", plan.race, MOST_LAPS, "laps"),
     ];
+    let not_in_a_quick_race = [
+        ("practice", plan.practice),
+        ("warmup", plan.warmup),
+        ("prefinal", plan.prefinal),
+    ];
     for (session, length, most, unit) in lengths {
         if let Some(length) = length
             && !(0..=most).contains(&length)
@@ -144,9 +149,8 @@ fn check(settings: &Settings, plan: &EventPlan) -> Result<(), String> {
     }
     let is_quick = int(settings, QUICK_RACE) != 0;
     if is_quick {
-        for (session, length, ..) in lengths {
-            if length.is_some_and(|length| length > 0) && !["qualifying", "race"].contains(&session)
-            {
+        for (session, length) in not_in_a_quick_race {
+            if length.is_some_and(|length| length > 0) {
                 return Err(format!(
                     "a quick race has only a qualifying and a final, no {session}: that is \
                      quick_race in server.ini"

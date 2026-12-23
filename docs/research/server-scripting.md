@@ -80,7 +80,7 @@ Compared with the guest's own struct while he drove, with `c_kf1` and `b_kz1` (o
 
 A client sends the [setup record](setup.md#setup-record) with engine call 860 when the player leaves the garage with "Done" (`0xccba0`) and when a session begins (`0x84c20`). The server keeps it, raises event 18 with the entity id, and its handler (`0xb2950`) copies the 708 bytes to `+0x1864` of the entry (read).
 
-All 51 numbers were the same as the guest's own at `0x66C8A0`: after joining, and after a change of the sixth one there and back (observed). The game doesn't compare a new setup with the one before (read); the hook does, and tells scripts only of another one.
+All 51 numbers were the same as the guest's own at `0x66C8A0`: after joining, and after a change of the sixth one there and back (observed). The game doesn't compare a new setup with the one before (read); the server hook does, and tells scripts only of another one.
 
 **The record holds the player's notes** behind the 51 numbers. They are his own: don't pass them on. What the numbers mean depends on the kart's file, which the server doesn't read, so it can't tell more than the indexes.
 
@@ -358,7 +358,7 @@ Not covered: two real drivers, karts that are damaged, and a driver who tucks.
 
 Seven starts of a dedicated server with `--private`, a script with test commands, and one guest, with simulated drivers and laps of `0x12f220`. The settings are in [network.md](network.md#runtime-check-event-settings-2026-12-23-release14).
 
-- **Restarts** with another name, programme or rules on the same track: five with the guest in the pit or in the choice of the kart, whose game went on each time, and six with nobody there. One more changed the track and the programme together. With him on the track the hook refused one that changed only the name and a rule, and the session went on.
+- **Restarts** with another name, programme or rules on the same track: five with the guest in the pit or in the choice of the kart, whose game went on each time, and six with nobody there. One more changed the track and the programme together. With him on the track the server hook refused one that changed only the name and a rule, and the session went on.
 - **Refused**, with the event going on: lengths and laps outside the range, an unknown start, a name of 100 bytes, no session at all, a practice or prefinal in a quick race, lengths on a testing day, a prefinal alone when the race is a share of the distance.
 - **Results** of earlier sessions as [above](#sessions-that-are-over). Sessions that the event doesn't have, and groups `1`, `2` and `7` where there is none, gave nothing.
 - **Starting grid**: in the order of the qualifying, 10 drivers with two groups too.

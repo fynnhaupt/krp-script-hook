@@ -62,14 +62,15 @@ fn penalty([offence, lap, kind, value]: [i32; 4]) -> Penalty {
 
 /// The penalties of a driver in the race that runs.
 pub fn all(number: i32) -> Vec<Penalty> {
-    let Some(now) = sessions::race() else {
+    let Some(now) = sessions::race().filter(|_| sessions::is_driver(number)) else {
         return vec![];
     };
     (0..count(now, number))
         .map_while(|index| {
             let mut values = [0; 4];
             let [offence, lap, kind, value] = &mut values;
-            // SAFETY: the function has this signature and checks the index. The race has karts.
+            // SAFETY: the function has this signature and checks the index. The race has karts, and
+            // the event has the driver.
             let failed = unsafe {
                 let read: unsafe extern "C" fn(
                     c_int,

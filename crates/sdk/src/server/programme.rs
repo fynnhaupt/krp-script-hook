@@ -84,7 +84,7 @@ impl KartSetup {
     /// How many items a setup has.
     pub const ITEMS: usize = 51;
 
-    /// For the hook: the choices, each at the place that is the number of its item.
+    /// For the server hook: the choices, each at the place that is the number of its item.
     #[doc(hidden)]
     pub fn new(choices: [i32; Self::ITEMS]) -> Self {
         Self { choices }
