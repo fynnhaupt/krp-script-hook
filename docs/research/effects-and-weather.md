@@ -363,6 +363,7 @@ light0
 - Karts and models take the light at once, the track's static objects (walls, fences, boards) only after the next call 73.
 - **The ground of stock tracks takes no light from lamps.** On `essay`, `genk`, `lonato` and `zuera` road and grass stayed black under a lamp that lit the kart, on `essay` even with a colour of 60 (observed). So lamps don't make a stock track drivable at night: leave enough ambient light or sun. Only the project's own test track had a lit road; its ground is probably built differently (inferred).
 - **To move a lamp, write its record**; there is no call for the place of one (read). 60 bytes: `+0` in use, `+4` type, `+8` position, `+20` 1 / *a*, `+24` direction *towards* the lamp, `+36` colour, `+48` and `+52` cosine of half the inner and outer angle, `+56` falloff. 182 takes the first record that is not in use, and 183 clears it.
+- **Record 0 must stay free for the sun.** The renderer takes the direction of all shadows from it at a fixed address (`0x2b4f40`, `0x2a2d80`, `0x2a7bb0`; read), whatever light it holds. When the plugin callback `RaceEvent` comes, the sun doesn't exist yet, so 182 gives out number 0. Create a second light then and free the first; the loader (`0x176b0`) leaves the others alone (observed).
 - 73 leaves the light of a lamp on the static objects until the next 73. So the hook switches the lamps of scripts off (`+0`) while 73 runs: they light karts and models only.
 - A strip is lit as a whole by the lamps near it.
 - **185 frees the list but not the lights** (`0x2a7600`). After 185 and 73 all still shone; after 183 and 73 they were gone (both observed). Remove each light with 183 first, or its place among the 100 is lost. The set's record is at `0x96F440` + 24 · n: count at `+4`, pointer to the list at `+8`.
@@ -534,6 +535,7 @@ Runtime check (2026-12-23, `release14`) of lamps from the hook, on `essay` with 
 | Its record rewritten as a spot of 30° from above | The cone and the bale lit, the kart and a helmet 1 m beside them dark |
 | Lamp near a wall, then 73 with the lamp switched off meanwhile | The wall stayed dark, the kart was lit |
 | 218 and 219 for a cone, a hay bale and a marshal in the sun; 222 | Coloured shadows, see [above](#labels-reflections-shadows-glows-204232); gone |
+| Lamps created in `RaceEvent`, in a test session and twice in a replay file | The sun got record 0 and the lamps 1 and 2. The lamps lit the kart and a cone. The kart's shadow lay as without lamps, also after they were freed |
 | The script stopped with two lamps and a kart | The numbers of lights and models went back |
 
 Not covered:

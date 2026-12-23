@@ -1,5 +1,6 @@
 //! The script that the tests of the hook load. It does what the lines of the file `commands.txt`
-//! say, which a test puts into its folder: misbehaving too. Words in quotes stay together.
+//! say, which a test puts into its folder: misbehaving too. Those of `opened.txt` it does when an event
+//! opens. Words in quotes stay together.
 //! A message with the name `do` is such a line.
 
 mod stream;
@@ -845,10 +846,10 @@ fn words(line: &str) -> Vec<String> {
 }
 
 impl TestScript {
-    /// Runs the lines of `commands.txt` in the script's folder, and removes the file first: a
+    /// Runs the lines of a file in the script's folder, and removes the file first: a
     /// crash must not come again.
-    fn run_commands(&mut self, context: &mut Context) {
-        let file = context.folder().join("commands.txt");
+    fn run_commands(&mut self, context: &mut Context, file: &str) {
+        let file = context.folder().join(file);
         let Ok(lines) = std::fs::read_to_string(&file) else {
             return;
         };
@@ -1008,7 +1009,7 @@ impl Script for TestScript {
     }
 
     fn frame(&mut self, context: &mut Context) {
-        self.run_commands(context);
+        self.run_commands(context, "commands.txt");
         let log = context.log();
         self.stream
             .take_if(|stream| stream.send(log, |name, data| context.send_message(name, data)));
@@ -1046,6 +1047,9 @@ impl Script for TestScript {
 
     fn event(&mut self, context: &mut Context, event: &Event) {
         context.log().info(format!("{event:?}"));
+        if matches!(event, Event::Opened(_)) {
+            self.run_commands(context, "opened.txt");
+        }
         if let Event::StateChanged { key } = event {
             let size = context.state(key).map(|value| value.len());
             context.log().info(format!("{key} has {size:?} bytes"));
