@@ -79,17 +79,20 @@ fn applicant(id: PlayerId, login: &[u8], address: Option<IpAddr>) -> Applicant {
     }
 }
 
+/// What stands in a question before a script answers. `Refusal::default()` can be an answer.
+const NO_ANSWER: Refusal = Refusal(i32::MIN);
+
 /// Asks the scripts, one after the other, until one refuses.
 pub fn ask(applicant: Applicant) -> Option<Refusal> {
     scripts::find_answer(|id| {
-        let mut refusal = Refusal::default();
+        let mut refusal = NO_ANSWER;
         let question = Question {
             applicant,
             refusal: &raw mut refusal,
         };
         scripts::call(id, Call::Applicant, &question);
         // Nothing is there if the script lets him in, or has crashed
-        if refusal == Refusal::default() {
+        if refusal == NO_ANSWER {
             return None;
         }
         let name = scripts::name(id);
