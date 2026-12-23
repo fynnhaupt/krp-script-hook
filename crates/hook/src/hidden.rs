@@ -7,7 +7,7 @@ use krp_script_hook_sdk::KartPart;
 use krp_script_hook_sdk::abi::ScriptId;
 
 use crate::game;
-use crate::vehicle::Refusal;
+use crate::vehicle::{self, Refusal};
 use crate::{looks, state};
 
 /// Hides a model until the game shows it again, which it does in every frame.
@@ -16,8 +16,11 @@ const HIDE: i32 = 93;
 const DRIVER: usize = 0x870;
 const HELMET: usize = 0x874;
 
+/// A part of the kart with this number, and the script that hides it.
+type Hidden = (ScriptId, (i32, KartPart), ());
+
 thread_local! {
-    static HIDDEN: RefCell<Vec<(ScriptId, i32, KartPart)>> = const { RefCell::new(vec![]) };
+    static HIDDEN: RefCell<Vec<Hidden>> = const { RefCell::new(vec![]) };
 }
 
 fn place(part: KartPart) -> Option<usize> {
@@ -32,24 +35,18 @@ pub fn hold(script: ScriptId, kart: i32, part: KartPart) -> Result<(), Refusal> 
     if place(part).is_none() {
         return Err(Refusal::Failed(format!("there is no {part:?}")));
     }
-    if !state::slot(kart).is_some_and(|slot| !state::has_left(slot)) {
+    if !is_there(kart) {
         return Err(Refusal::Failed(format!("there is no kart {kart}")));
     }
-    HIDDEN.with_borrow_mut(|hidden| {
-        let owner = hidden
-            .iter()
-            .find(|(_, other, held)| (*other, *held) == (kart, part));
-        match owner {
-            Some((owner, ..)) if *owner != script => return Err(Refusal::Taken(*owner)),
-            Some(_) => {}
-            None => hidden.push((script, kart, part)),
-        }
-        Ok(())
-    })
+    HIDDEN.with_borrow_mut(|hidden| vehicle::hold(hidden, script, (kart, part), ()))
+}
+
+fn is_there(kart: i32) -> bool {
+    state::slot(kart).is_some_and(|slot| !state::has_left(slot))
 }
 
 pub fn release(script: ScriptId, kart: i32, part: KartPart) {
-    HIDDEN.with_borrow_mut(|hidden| hidden.retain(|held| *held != (script, kart, part)));
+    HIDDEN.with_borrow_mut(|hidden| hidden.retain(|held| *held != (script, (kart, part), ())));
 }
 
 pub fn remove(script: ScriptId) {
@@ -64,14 +61,14 @@ pub fn close() {
 /// Forgets the karts whose driver has left: another driver can get the number.
 pub fn frame() {
     HIDDEN.with_borrow_mut(|hidden| {
-        hidden.retain(|(_, kart, _)| state::slot(*kart).is_some_and(|slot| !state::has_left(slot)));
+        hidden.retain(|(_, (kart, _), ())| is_there(*kart));
     });
 }
 
 /// After the game has posed its karts and before the engine draws them.
 pub fn hide() {
     HIDDEN.with_borrow(|hidden| {
-        for (_, kart, part) in hidden {
+        for (_, (kart, part), ()) in hidden {
             for model in place(*part)
                 .into_iter()
                 .flat_map(|place| looks::part(*kart, place))

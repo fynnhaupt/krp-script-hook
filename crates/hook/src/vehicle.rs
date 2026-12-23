@@ -282,7 +282,7 @@ fn aid_call(aid: Aid) -> Option<u32> {
 }
 
 /// Sets what a script holds, unless another one holds it.
-fn hold<K: PartialEq, V>(
+pub fn hold<K: PartialEq, V>(
     list: &mut Vec<(ScriptId, K, V)>,
     script: ScriptId,
     what: K,

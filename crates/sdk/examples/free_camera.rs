@@ -88,7 +88,8 @@ impl FreeCamera {
         context.take_input(Focus::EVERYTHING)?;
         self.flight = Some(Flight::from(camera));
         for part in HIDDEN {
-            context.hold_hud(part, false)?;
+            // It flies as well while another script has them
+            let _ = context.hold_hud(part, false);
         }
         Ok(())
     }

@@ -58,12 +58,7 @@ impl<Key: Copy + PartialEq, Value: Copy> Held<Key, Value> {
     }
 
     fn hold(&mut self, script: ScriptId, key: Key, value: Value) -> Result<(), Refusal> {
-        match self.0.iter_mut().find(|(_, other, _)| *other == key) {
-            Some((owner, ..)) if *owner != script => return Err(Refusal::Taken(*owner)),
-            Some((_, _, held)) => *held = value,
-            None => self.0.push((script, key, value)),
-        }
-        Ok(())
+        vehicle::hold(&mut self.0, script, key, value)
     }
 
     fn release(&mut self, script: ScriptId, key: Key) {
@@ -223,8 +218,8 @@ fn begin_drawing() {
     let changed = next.into_iter().map(|(place, value)| {
         // SAFETY: static data that the game itself changes on this thread.
         let before = unsafe { game::read(place) };
-        // SAFETY: as above, and the value is one that the player can choose too, or a view that
-        // the camera can be asked for.
+        // SAFETY: as above, and the game copes with the value: the player can choose it too, or it
+        // is a number of pages, which only the dash's own drawing reads.
         unsafe { game::write(place, value) };
         Changed {
             place,
@@ -256,10 +251,11 @@ fn keep_view() {
 
 fn is_flag(picture: i32) -> bool {
     (0..MOST_FLAGS)
+        .map(|index| FLAG_PICTURES + 16 * index)
         // SAFETY: static data, up to the null that ends it.
-        .map(|index| unsafe { game::read::<(usize, i32)>(FLAG_PICTURES + 16 * index) })
-        .take_while(|(name, _)| *name != 0)
-        .any(|(_, flag)| flag == picture)
+        .take_while(|row| unsafe { game::read::<usize>(*row) } != 0)
+        // SAFETY: as above.
+        .any(|row| unsafe { game::read::<i32>(row + 8) } == picture)
 }
 
 #[cfg(test)]

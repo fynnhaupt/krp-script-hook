@@ -41,7 +41,7 @@ codes! {
         /// Where the player looks in corners in the cockpit: `0` straight ahead, `1` along the
         /// track, `2` where the kart steers.
         CORNER_LOOK = 3,
-        /// `0` hides the driver's body in the cockpit.
+        /// `0` hides the driver's body in the cockpit. `1` shows it, but only with the steering wheel.
         DRIVER = 4,
         /// `0` hides the steering wheel in the cockpit, and with it the driver.
         STEERING_WHEEL = 5,
@@ -115,9 +115,9 @@ impl Context {
     /// `screen000.jpg` and on; a player can set it to `.tga`.
     ///
     /// The game's HUD is in the picture, and so is what scripts draw into the world, but not what
-    /// they draw over it. It is black while the window is minimised.
+    /// they draw over it. It is black while the window is minimized.
     ///
-    /// Fails if the game was started minimised, as it has no picture then, if a picture is already
+    /// Fails if the game was started minimized, as it has no picture then, if a picture is already
     /// saved in this frame, and if the folder has 1000 of them.
     pub fn take_screenshot(&mut self, folder: impl AsRef<Path>) -> Result<()> {
         let folder = folder.as_ref().to_string_lossy();

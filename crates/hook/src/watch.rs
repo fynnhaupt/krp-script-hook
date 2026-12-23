@@ -12,7 +12,7 @@ use crate::vehicle::{self, Refusal};
 
 /// Carries the watched kart, the camera's place and direction, and whether the player is away.
 const WATCH: u32 = 837;
-const NO_KART: i32 = 0;
+const NOBODY: i32 = 0;
 
 thread_local! {
     static HELD: Cell<Option<(ScriptId, Vec3)>> = const { Cell::new(None) };
@@ -59,7 +59,7 @@ pub fn change(call: &mut EngineCall) {
         return;
     }
     POINT.set(point);
-    call.set_int(0, NO_KART);
+    call.set_int(0, NOBODY);
     call.set_pointer(1, POINT.with(Cell::as_ptr) as usize);
 }
 

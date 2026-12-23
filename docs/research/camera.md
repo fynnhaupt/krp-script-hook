@@ -426,6 +426,8 @@ Not covered: how any of it looks, because the window was minimized (for a replac
 | The four `…mul` settings at 0, 1 and 3, slowly driving a curve with `long` at about -0.06 | Nod of 0, 0.07° and 0.24°, in proportion to factor times `long` |
 | `corner_anticipation` 1 on a lap, 2 with steering 0.5 | Look 7° to the inside in the curves and 0 on the straights; 10° |
 | The player's key while a script held the view | No effect, also not after the release. Without a script it changed the view |
+| A script's own camera and a held cockpit view, in either order | The camera's picture showed the driver with head; after its release the held view was back, then the player's |
+| Engine call 93 with the driver model or the helmet of the own kart, before 66 | Gone in both views; back in the next picture without the call |
 | `0x408864` at `1` from a server with `force_cockpit` | The cockpit stayed; field of view and hidden driver worked there |
 
 ## Unknowns
