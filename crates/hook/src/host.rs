@@ -19,8 +19,8 @@ use krp_script_hook_sdk::{
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, hidden, input, karts, log, looks, messages, objects, race, replay, scene, screen,
-    screenshot, setup, sounds, state, time, view, watch, weather,
+    camera, chat, forces, hidden, input, karts, log, looks, messages, objects, race, replay, scene,
+    screen, screenshot, setup, sounds, state, time, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -149,6 +149,12 @@ static API: Api = Api {
     take_screenshot: api_take_screenshot,
     hold_watch_point: api_hold_watch_point,
     release_watch_point: api_release_watch_point,
+    hold_force: api_hold_force,
+    release_force: api_release_force,
+    hold_torque: api_hold_torque,
+    release_torque: api_release_torque,
+    set_control: api_set_control,
+    set_aid: api_set_aid,
 };
 
 static KIND: Kind = Kind {
@@ -178,6 +184,7 @@ fn forget(id: ScriptId) {
     objects::remove(id);
     sounds::remove(id);
     vehicle::remove(id);
+    forces::remove(id);
     time::remove(id);
     race::end(id);
     looks::remove(id);
@@ -398,6 +405,22 @@ unsafe extern "C" fn api_set_velocity(id: ScriptId, kart: i32, velocity: Vec3) -
 
 unsafe extern "C" fn api_set_angular_velocity(id: ScriptId, kart: i32, velocity: Vec3) -> Status {
     attempt(id, || vehicle::set_angular_velocity(kart, velocity))
+}
+
+unsafe extern "C" fn api_hold_force(id: ScriptId, kart: i32, force: Vec3) -> Status {
+    attempt(id, || forces::hold_force(id, kart, force))
+}
+
+unsafe extern "C" fn api_release_force(id: ScriptId, kart: i32) {
+    ask((), || forces::release_force(id, kart));
+}
+
+unsafe extern "C" fn api_hold_torque(id: ScriptId, kart: i32, torque: Vec3) -> Status {
+    attempt(id, || forces::hold_torque(id, kart, torque))
+}
+
+unsafe extern "C" fn api_release_torque(id: ScriptId, kart: i32) {
+    ask((), || forces::release_torque(id, kart));
 }
 
 unsafe extern "C" fn api_kart_value(
@@ -874,6 +897,19 @@ unsafe extern "C" fn api_spawn_kart(
 
 unsafe extern "C" fn api_drive_kart(id: ScriptId, kart: i32, controls: KartControls) {
     ask((), || karts::drive(id, kart, controls));
+}
+
+unsafe extern "C" fn api_set_control(
+    id: ScriptId,
+    kart: i32,
+    control: Control,
+    value: f32,
+) -> Status {
+    attempt(id, || karts::set_control(id, kart, control, value))
+}
+
+unsafe extern "C" fn api_set_aid(id: ScriptId, kart: i32, aid: Aid, is_on: bool) -> Status {
+    attempt(id, || karts::set_aid(id, kart, aid, is_on))
 }
 
 unsafe extern "C" fn api_create_ghost(

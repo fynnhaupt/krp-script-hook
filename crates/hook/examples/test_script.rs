@@ -212,6 +212,7 @@ fn change_session(context: &mut Context, arguments: &[String]) -> Option<String>
             let mut weather = Weather::new(Conditions(number(0)? as i32));
             weather.wetness = number(1).unwrap_or(weather.wetness);
             weather.wind_speed = number(2).unwrap_or(0.0);
+            weather.air_temperature = number(3).unwrap_or(weather.air_temperature);
             context.hold_weather(&weather)
         }
         "unsky" => {
@@ -558,6 +559,14 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
             world.karts.get_mut(number(0)? as usize)?.drive(controls);
             Ok(())
         }
+        "control" => {
+            let own = world.karts.get_mut(number(0)? as usize)?;
+            own.set_control(Control(number(1)? as i32), number(2)?)
+        }
+        "aid" => {
+            let own = world.karts.get_mut(number(0)? as usize)?;
+            own.set_aid(Aid(number(1)? as i32), number(2)? != 0.0)
+        }
         "ghost" => context
             .create_ghost(&look?)
             .map(|new| world.ghosts.push(new)),
@@ -632,6 +641,25 @@ fn change(context: &mut Context, kart: i32, arguments: &[String]) -> Option<Stri
         "free" => {
             context.release_kart_value(kart, KartValue(code(0)?));
             Ok(())
+        }
+        "force" => context.hold_force(kart, vector()?),
+        "unforce" => {
+            context.release_force(kart);
+            Ok(())
+        }
+        "torque" => context.hold_torque(kart, vector()?),
+        "untorque" => {
+            context.release_torque(kart);
+            Ok(())
+        }
+        "air" => context.hold_world_value(WorldValue::AIR_DENSITY, number(0)?),
+        "unair" => {
+            context.release_world_value(WorldValue::AIR_DENSITY);
+            Ok(())
+        }
+        "worldvalue" => {
+            let value = WorldValue(code(0)?);
+            return Some(format!("{:?}", context.world_value(value)));
         }
         "gravity" => context.hold_world_value(WorldValue::GRAVITY, number(0)?),
         "ungravity" => {
@@ -801,6 +829,14 @@ impl TestScript {
             "kart" => match context
                 .player_kart()
                 .and_then(|kart| change(context, kart.number, arguments))
+            {
+                Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
+                None => log.error("wrong arguments"),
+            },
+            // Another kart, by its number
+            "of" => match arguments
+                .split_first()
+                .and_then(|(kart, rest)| change(context, kart.parse().ok()?, rest))
             {
                 Some(answer) => log.info(format!("{}: {answer}", arguments.join(" "))),
                 None => log.error("wrong arguments"),

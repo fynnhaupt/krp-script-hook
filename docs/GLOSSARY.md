@@ -67,7 +67,7 @@ A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered 
 _Avoid_: shortcut, key binding
 
 **Hold**:
-What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops.
+What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up.
 _Avoid_: lock, override, claim
 
 **World object**:
@@ -81,6 +81,10 @@ _Avoid_: bot, AI kart, NPC
 **Ghost**:
 A kart that is only a picture: nothing touches it and it makes no sound.
 _Avoid_: trainer (that is the game's own)
+
+**Ghost mode**:
+A simulated kart that drives through all other karts, in the game of the script's player only. Not a ghost: it can be driven and heard.
+_Avoid_: no-clip
 
 **Panel**:
 A window with buttons and other widgets that the SDK draws for a script. Not a window of the game's own interface.

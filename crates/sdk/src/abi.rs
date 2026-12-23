@@ -33,7 +33,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 12,
+    minor: 13,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -523,6 +523,18 @@ pub struct Api {
     pub hold_watch_point: unsafe extern "C" fn(ScriptId, point: Vec3) -> Status,
     /// Asks the server for the karts around the game's own camera again.
     pub release_watch_point: unsafe extern "C" fn(ScriptId),
+    /// Pushes a kart in every step of the simulation, in newtons along the axes of the world.
+    pub hold_force: SetKart<Vec3>,
+    /// Stops pushing a kart.
+    pub release_force: unsafe extern "C" fn(ScriptId, kart: i32),
+    /// Turns a kart in every step of the simulation, in newton metres about its axes.
+    pub hold_torque: SetKart<Vec3>,
+    /// Stops turning a kart.
+    pub release_torque: unsafe extern "C" fn(ScriptId, kart: i32),
+    /// Sets a control of a spawned kart.
+    pub set_control: unsafe extern "C" fn(ScriptId, kart: i32, Control, value: f32) -> Status,
+    /// Switches a driving aid of a spawned kart on or off.
+    pub set_aid: unsafe extern "C" fn(ScriptId, kart: i32, Aid, is_on: bool) -> Status,
 }
 
 impl std::fmt::Debug for Api {

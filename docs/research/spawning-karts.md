@@ -14,6 +14,9 @@ A script can put more simulated karts on the track next to the player's: create,
 | Place it | 482 `(handle, x, z, yaw, y)`; later 481 works too. **481 on a kart that was never placed crashes the game** | observed |
 | Drive it | 494–498 once per change; they stay until the next call | observed |
 | Shift | 499, 500, 501, or the aid 516 | observed on `b_kz1` |
+| Shift by script | 516 `(handle, 0)`, then 499 and 500. From neutral, 499 goes to second gear | observed on `b_kz1` |
+| Tuck in, start the engine, gestures | 508, 507 and [511](input.md#gestures) once per change | observed; 507 only with an engine that has a starter |
+| Switch its other aids | 517, 518, 520–522 `(handle, 0 or 1)` | observed on `b_kz1`, each with its [effect](engine-and-drivetrain.md#driving-aids) |
 | Read it | 512 `(handle, out, -1)` | observed |
 | Collide with it | Nothing to do | observed |
 | Show it | A graphics model of its own, posed every frame, see [Model](#model) | observed |
@@ -115,7 +118,7 @@ Observed with the player 3.2 to 3.3 m behind a spawned kart, both accelerating:
 | 11.1–11.4 m/s | `0` | 4.96–5.24 m | 1.226 |
 | 12.4 m/s | `1` | 6.18 m | 1.000 |
 
-The values fit the formula, density × (1 − 0.4 · (1 − distance / length)) straight behind. The leader's own density did not change, and the flag stayed `1` through 482 (observed). For a slipstream in both directions, set it on the player's vehicle as well (inferred).
+The values fit the formula, density × (1 − 0.4 · (1 − distance / length)) straight behind. The leader's own density did not change, and the flag stayed `1` through 482 (observed). For a slipstream in both directions, set it on the player's vehicle as well: a spawned kart 4.5 m behind the player at 24 m/s then had a density of 0.833 instead of 1.229 (observed, 2026-12-23).
 
 ### Telemetry
 
