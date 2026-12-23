@@ -336,7 +336,7 @@ What `0x1444d0` and `0x13c680` give depends on the session:
 
 **The time in the current lap** in seconds is that value / 1000 minus the result of `0x148710`, but only in a test session and in a race in state `16` (observed in a test session). In a timed session use `0x1468c0` instead of `0x1444d0` (read).
 
-Simpler for all of them: the time in the state at `+0x282C` of the session's [record](sessions.md#event-struct), in ms, minus the result of `0x148710`. It goes on when the time of a timed session is over (all observed: at the line it was 6 to 18 ms short of the completed lap, less than a frame, in a test session, a race and a qualifying whose time ran out in the middle of the lap). In a race `0x148710` gives `0` from the start, so the first lap counts from there (observed).
+Simpler for all of them: the time in the state at `+0x282C` of the session's [record](sessions.md#event-struct), in ms, minus the result of `0x148710`. It goes on when the time of a timed session is over (all observed: at the line it was within 18 ms of the completed lap in a test session, a race and a qualifying whose time ran out in the middle of the lap). In a race `0x148710` gives `0` from the start, so the first lap counts from there (observed).
 
 ### Lap record
 

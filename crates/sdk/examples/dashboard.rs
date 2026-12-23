@@ -22,11 +22,11 @@ fn signal(flags: Flags, lights: StartLights) -> Option<(Color, &'static str)> {
     if flags.chequered {
         return Some((Color::WHITE, "FINISH"));
     }
-    if flags.white {
-        return Some((Color::WHITE, "LAST LAP"));
-    }
     if lights.is_green || flags.green {
         return Some((Color::GREEN, "GO"));
+    }
+    if flags.white {
+        return Some((Color::WHITE, "LAST LAP"));
     }
     None
 }
