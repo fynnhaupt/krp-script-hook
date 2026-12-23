@@ -409,8 +409,8 @@ fn a_script_can_hold_things_for_all_before_anybody_is_there() {
     ] {
         is("host", command, text);
     }
-    is("guest", "hold all 102 1", "Taken(\"host\")");
-    is("guest", "hud all 1", "Taken(\"host\")");
+    is("guest", "hold all 102 1", "Taken { by: \"host\" }");
+    is("guest", "hud all 1", "Taken { by: \"host\" }");
     is("guest", "show all title - Hello", "Ok(())");
     is("host", "let all 102", "Ok(())");
     is("guest", "hold all 102 1", "Ok(())");
