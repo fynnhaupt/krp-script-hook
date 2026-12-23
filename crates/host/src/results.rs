@@ -8,12 +8,23 @@ use krp_script_hook_sdk::{
     Conditions, DriverState, EventKind, Lap, Session, SessionKind, SessionState, Standing,
 };
 
+use crate::bytes::int;
 use crate::game;
 
 /// Finds the record of a session in either event.
 const RECORD: usize = 0x149300;
 /// The most karts in an event
 pub const MOST_KARTS: i32 = 50;
+
+/// In a record: the time in its state.
+const TIME_IN_STATE: usize = 0x282C;
+/// In a record: how many karts it has, their race numbers, and their results in the same order.
+const KART_COUNT: usize = 0x10;
+const KART_NUMBERS: usize = 0x14;
+const RESULTS: usize = 0xE0;
+const RESULT_SIZE: usize = 184;
+/// In a result.
+const HAS_FINISHED: usize = 0x2C;
 
 /// One of the two events, with its getters.
 pub struct Side {
@@ -94,7 +105,7 @@ pub struct Current {
     pub group: i32,
     pub state: i32,
     /// Where the event has the record, as an RVA
-    pub record: usize,
+    record: usize,
     /// The event has begun to fill the record of this session
     pub is_in_use: bool,
 }
@@ -259,6 +270,24 @@ impl Current {
         (DriverState(state), reason)
     }
 
+    /// How long the session has been in its state, in milliseconds. Goes on when the time of a
+    /// timed session is over. The game takes the start of a lap from it.
+    pub fn time_in_state(self) -> i32 {
+        // SAFETY: the session exists.
+        unsafe { game::read(self.record + TIME_IN_STATE) }
+    }
+
+    /// Whether a driver has finished. The game's own getter looks the result up with another order
+    /// of the karts.
+    pub fn has_finished(self, number: i32) -> bool {
+        // SAFETY: the session exists, and has room for the most karts.
+        unsafe {
+            place(&game::read(self.record), number).is_some_and(|index| {
+                game::read::<i32>(self.record + RESULTS + RESULT_SIZE * index + HAS_FINISHED) != 0
+            })
+        }
+    }
+
     pub fn standings(self) -> Vec<Standing> {
         let side = self.side;
         let is_race = self.kind().is_race();
@@ -334,6 +363,12 @@ impl Current {
     }
 }
 
+/// Where the kart with a race number is among the results, by the start of the record.
+fn place(record: &[u8; RESULTS], number: i32) -> Option<usize> {
+    let count = int(record, KART_COUNT).clamp(0, MOST_KARTS) as usize;
+    (0..count).find(|index| int(record, KART_NUMBERS + 4 * index) == number)
+}
+
 /// An invalid lap has the flag in a race, and no time elsewhere.
 pub fn is_valid(flags: i32, time: f32) -> bool {
     flags & 1 == 0 && time > 0.0
@@ -359,5 +394,17 @@ mod tests {
         );
         assert_eq!(session_state(SessionKind::FINAL, 32), SessionState::LIGHTS);
         assert_eq!(session_state(SessionKind::FINAL, 16), SessionState::RUNNING);
+    }
+
+    #[test]
+    fn a_kart_is_found_by_its_race_number_only() {
+        let mut record = [0; RESULTS];
+        record[KART_COUNT] = 2;
+        for (index, number) in [7, 12, 99].into_iter().enumerate() {
+            record[KART_NUMBERS + 4 * index] = number;
+        }
+        assert_eq!(place(&record, 12), Some(1));
+        // Behind the last one
+        assert_eq!(place(&record, 99), None);
     }
 }

@@ -2,6 +2,7 @@
 //! `docs/research/server-scripting.md`.
 
 use krp_script_hook_host::bytes::{float, text};
+use krp_script_hook_host::lists::TRACKS;
 use krp_script_hook_host::results::SERVER;
 use krp_script_hook_host::{ansi, game, log};
 use krp_script_hook_sdk::server::{EventWeather, Track};
@@ -32,11 +33,6 @@ const WIND_SPEED: usize = 0x1AC;
 const SETTINGS_IN_USE: usize = 0x4101F0;
 /// A step of the wind's direction, in degrees
 const WIND_STEP: i32 = 45;
-
-/// The list of the installed tracks
-const TRACK_COUNT: usize = 0x8F1554;
-const TRACKS: usize = 0x950158;
-const RECORD_SIZE: usize = 1204;
 
 type Settings = [u8; SETTINGS_SIZE];
 type Name = [u8; NAME_SIZE];
@@ -89,21 +85,7 @@ fn has(track: &Installed, file: &str) -> bool {
 }
 
 fn installed() -> Vec<Installed> {
-    if !game::is_hooked() {
-        return vec![];
-    }
-    // SAFETY: static data. The list has as many records as the number says and stays as it is
-    // while the server runs.
-    unsafe {
-        let count = game::read::<i32>(TRACK_COUNT).max(0) as usize;
-        let first = game::read::<*const [u8; RECORD_SIZE]>(TRACKS);
-        if first.is_null() {
-            return vec![];
-        }
-        (0..count)
-            .map(|index| Installed::decode(&*first.add(index)))
-            .collect()
-    }
+    TRACKS.decode(|record| Installed::decode(record))
 }
 
 pub fn tracks() -> Vec<Track> {

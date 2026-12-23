@@ -9,6 +9,7 @@ pub mod guard;
 pub mod inbox;
 pub mod kart;
 pub mod limit;
+pub mod lists;
 pub mod log;
 pub mod outbox;
 pub mod places;

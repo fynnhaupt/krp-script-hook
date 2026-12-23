@@ -36,6 +36,9 @@ const RACE: i32 = 2;
 /// The game would start the same session again after 5 seconds.
 const LAST_LOOK: f32 = 4.0;
 
+/// Why something is refused elsewhere.
+pub const ONLY_IN_TEST: &str = "works only in a test session alone";
+
 type Rules = [i32; RULE_COUNT];
 
 #[derive(Clone, Copy)]
@@ -108,7 +111,7 @@ pub fn start(script: ScriptId, plan: &SessionPlan) -> Result<(), Refusal> {
         return Err(Refusal::Taken(other.script));
     }
     if !state::is_alone() || (started.is_none() && !is_test()) {
-        return Err("works only in a test session alone".into());
+        return Err(ONLY_IN_TEST.into());
     }
     let kart = state::player_vehicle().map_or(0, |(number, _)| number);
     vehicle::on_track(kart)?;

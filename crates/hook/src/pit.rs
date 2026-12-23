@@ -24,7 +24,7 @@ thread_local! {
 
 fn check(way: Way) -> Result<(), Refusal> {
     if !race::is_test() {
-        return Err("works only in a test session alone".into());
+        return Err(race::ONLY_IN_TEST.into());
     }
     if state::is_paused() {
         return Err("the game is paused".into());

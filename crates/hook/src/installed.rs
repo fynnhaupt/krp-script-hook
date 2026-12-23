@@ -2,18 +2,11 @@
 //! `docs/research/content-files.md`, "Lists in memory"; addresses are RVAs for `release14`.
 
 use krp_script_hook_host::bytes::{float, int, text};
+use krp_script_hook_host::lists::{List, TRACKS};
 use krp_script_hook_sdk::{
     InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack, PaintKind,
     Text,
 };
-
-use crate::game;
-
-/// A list of the game: where its pointer and its count are, and the size of an entry.
-struct List<const SIZE: usize> {
-    first: usize,
-    count: usize,
-}
 
 const KARTS: List<7508> = List {
     first: 0x6F7B98,
@@ -26,10 +19,6 @@ const BODYWORKS: List<756> = List {
 const HELMETS: List<612> = List {
     first: 0x8E8B90,
     count: 0x8E8B8C,
-};
-const TRACKS: List<1204> = List {
-    first: 0x950158,
-    count: 0x8F1554,
 };
 /// Those of karts and bodyworks together
 const KART_PAINTS: List<396> = List {
@@ -44,29 +33,6 @@ const SUIT_PAINTS: List<396> = List {
     first: 0x8E8BB8,
     count: 0x6F7B88,
 };
-
-impl<const SIZE: usize> List<SIZE> {
-    fn entries(&self) -> &'static [[u8; SIZE]] {
-        if !game::is_hooked() {
-            return &[];
-        }
-        // SAFETY: static data. The game builds the list before its first frame.
-        let (first, count) = unsafe {
-            let first = game::read::<*const [u8; SIZE]>(self.first);
-            (first, game::read::<i32>(self.count))
-        };
-        match usize::try_from(count) {
-            // SAFETY: the list has this many entries, and nothing changes them while a script
-            // asks.
-            Ok(count) if !first.is_null() => unsafe { std::slice::from_raw_parts(first, count) },
-            _ => &[],
-        }
-    }
-
-    fn decode<T>(&self, decode: impl Fn(&[u8; SIZE]) -> T) -> Vec<T> {
-        self.entries().iter().map(decode).collect()
-    }
-}
 
 /// The folder of a mod; empty for what comes with the game.
 fn is_mod(entry: &[u8], folder: usize) -> bool {

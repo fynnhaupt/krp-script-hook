@@ -1,11 +1,11 @@
 //! What the race control shows a driver, and how far the driver's lap and session are. The getters
-//! are from `docs/research/sessions.md`, "Flags and lights"; addresses are RVAs for `release14`.
+//! are from `docs/research/sessions.md`, "Flags and lights", and `result-exports.md`,
+//! "Getters"; addresses are RVAs for `release14`.
 
 use std::ffi::c_int;
 
-use krp_script_hook_host::bytes::int;
-use krp_script_hook_host::results::{Current, MOST_KARTS, milliseconds};
-use krp_script_hook_sdk::{Flags, PitLight, SessionState, StartLights};
+use krp_script_hook_host::results::milliseconds;
+use krp_script_hook_sdk::{Flags, PitLight, SessionKind, SessionState, StartLights};
 
 use crate::{game, state};
 
@@ -13,17 +13,6 @@ const FLAGS: usize = 0x13FF10;
 const START_LIGHTS: usize = 0x1409E0;
 const PIT_LIGHT: usize = 0x140D90;
 const LAP_START: usize = 0x148710;
-
-/// In the record of a session: the time in its state, in milliseconds.
-const TIME_IN_STATE: usize = 0x282C;
-/// Its karts: how many, their race numbers, and their results in the same order.
-const KART_COUNT: usize = 0x10;
-const KART_NUMBERS: usize = 0x14;
-const RESULTS: usize = 0xE0;
-const RESULT_SIZE: usize = 184;
-const RECORD_START: usize = RESULTS;
-/// In a result.
-const HAS_FINISHED: usize = 0x2C;
 
 /// The game's two numbers for the flags of a driver.
 fn decode_flags(incident: i32, at_the_line: i32) -> Flags {
@@ -77,14 +66,17 @@ pub fn pit_light() -> Option<PitLight> {
     light(PIT_LIGHT).map(PitLight)
 }
 
-/// Whether laps count right now.
-fn is_running(now: Current) -> bool {
-    let (_, _, state) = now.step();
-    state == SessionState::RUNNING
+/// Whether laps count right now. A test session has no states.
+fn are_laps_running(kind: SessionKind, state: SessionState) -> bool {
+    kind == SessionKind::TESTING || state == SessionState::RUNNING
 }
 
 pub fn lap_time(number: i32) -> Option<i32> {
-    let now = state::current().filter(|now| is_running(*now))?;
+    let now = state::current()?;
+    let (kind, _, state) = now.step();
+    if !are_laps_running(kind, state) {
+        return None;
+    }
     let mut start = 0.0;
     // SAFETY: as for the flags.
     let failed = unsafe {
@@ -92,29 +84,11 @@ pub fn lap_time(number: i32) -> Option<i32> {
             std::mem::transmute(game::base() + LAP_START);
         ask(number, &mut start)
     };
-    // SAFETY: the session exists. This time goes on when the session's length is over, and the game
-    // takes the start of a lap from it.
-    let time = unsafe { game::read::<i32>(now.record + TIME_IN_STATE) };
-    (failed == 0).then(|| (time - milliseconds(start)).max(0))
-}
-
-/// Where the kart with a race number is among the results, by the start of the record.
-fn place(record: &[u8; RECORD_START], number: i32) -> Option<usize> {
-    let count = int(record, KART_COUNT).clamp(0, MOST_KARTS) as usize;
-    (0..count).find(|index| int(record, KART_NUMBERS + 4 * index) == number)
+    (failed == 0).then(|| (now.time_in_state() - milliseconds(start)).max(0))
 }
 
 pub fn has_finished(number: i32) -> bool {
-    let Some(now) = state::current() else {
-        return false;
-    };
-    // SAFETY: the session exists, and has room for the most karts. The game's own getter mixes up
-    // two orders of the karts.
-    unsafe {
-        place(&game::read(now.record), number).is_some_and(|index| {
-            game::read::<i32>(now.record + RESULTS + RESULT_SIZE * index + HAS_FINISHED) != 0
-        })
-    }
+    state::current().is_some_and(|now| now.has_finished(number))
 }
 
 #[cfg(test)]
@@ -157,15 +131,12 @@ mod tests {
     }
 
     #[test]
-    fn a_kart_is_found_by_its_race_number_only() {
-        let mut record = [0; RECORD_START];
-        record[KART_COUNT] = 2;
-        for (index, number) in [7, 12, 99].into_iter().enumerate() {
-            record[KART_NUMBERS + 4 * index] = number;
-        }
-        assert_eq!(place(&record, 12), Some(1));
-        // Behind the last one
-        assert_eq!(place(&record, 99), None);
+    fn laps_run_in_a_test_session_and_after_the_start() {
+        let laps_run = are_laps_running;
+        assert!(laps_run(SessionKind::TESTING, SessionState::NONE));
+        assert!(laps_run(SessionKind::FINAL, SessionState::RUNNING));
+        assert!(!laps_run(SessionKind::FINAL, SessionState::LIGHTS));
+        assert!(!laps_run(SessionKind::QUALIFYING, SessionState::OVER));
     }
 
     #[test]

@@ -3,7 +3,8 @@
 use crate::data::{Checkpoint, Pose, Text, TrackPosition, codes};
 use crate::{Context, Result};
 
-/// The flags that a driver is shown; see [`Context::flags`].
+/// The flags that a driver is shown; see [`Context::flags`]. The blue flag
+/// isn't told.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags {
@@ -127,8 +128,8 @@ impl Context {
 /// # Places on the track
 impl Context {
     /// The fastest way around the track, as its maker has recorded it and the game shows with the
-    /// driving aid for it. In driving direction, with a point every 4 m on the tracks of the game. Empty if the track has
-    /// none.
+    /// driving aid for it. In driving direction, with a point every 4 m on the tracks of
+    /// the game. Empty if the track has none.
     pub fn racing_line(&self) -> Vec<TrackPosition> {
         self.list(self.api.racing_line)
     }
