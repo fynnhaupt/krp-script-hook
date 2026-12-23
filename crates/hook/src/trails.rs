@@ -29,7 +29,7 @@ const MOST_TRAILS: usize = 16;
 const MOST_POINTS: usize = 500;
 const MOST_SEGMENTS: usize = MOST_TRAILS * MOST_POINTS;
 /// How far apart the points are that a kart draws.
-const STEP: f32 = 0.5;
+const SPACING: f32 = 0.5;
 /// A kart that moves further between two pictures was put elsewhere.
 const JUMP: f32 = 10.0;
 
@@ -134,7 +134,7 @@ impl Trail {
         // The last point goes along until it is far enough from the one before
         let before = self.points.iter().rev().nth(1);
         let goes_along =
-            !last.is_first && before.is_none_or(|before| (last.at - before.at).length() < STEP);
+            !last.is_first && before.is_some_and(|before| (last.at - before.at).length() < SPACING);
         if goes_along {
             self.points.pop_back();
         }
@@ -246,7 +246,7 @@ fn make_set() -> Result<c_int, Refusal> {
 }
 
 fn free_set(set: c_int) {
-    // SAFETY: the engine gave this number and has not freed it.
+    // SAFETY: a set has this number: the engine gave it, or its place in the table is taken.
     unsafe { game::engine()(FREE, set) };
 }
 
@@ -464,6 +464,19 @@ mod tests {
             .map(|one| (one.start[2], one.end[2], one.is_joined))
             .collect();
         assert_eq!(ends, [(0.0, 1.0, 0), (2.0, 3.0, 0), (100.0, 101.0, 0)]);
+    }
+
+    #[test]
+    fn a_kart_that_stood_still_for_long_draws_on() {
+        let mut trail = Trail::new(1, LOOK);
+        for _ in 0..50 {
+            trail.follow(at(0.0));
+            trail.step(1.0);
+        }
+        for step in 1..=20 {
+            trail.follow(at(step as f32 * 0.1));
+        }
+        assert!((4..=6).contains(&trail.segments().count()));
     }
 
     #[test]

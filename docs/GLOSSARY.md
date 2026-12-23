@@ -75,12 +75,23 @@ A model, a simple shape or a solid box that a script has put into the world. It 
 _Avoid_: prop, entity
 
 **Mount**:
-A place on a kart that a world object can be attached to, such as the helmet. The object then moves with it.
+A place on a kart that a world object, a source or a trail can be attached to, such as the helmet. What is attached then moves with it.
 _Avoid_: slot, socket, bone
 
 **Lamp**:
 A light that a script has put into the world, without a body.
 _Avoid_: light (that is the sun and sky of the track)
+
+**Source**:
+What gives off the particles of a script, at a place, on a kart or on a world object. It has a look of its own and goes with all its particles.
+_Avoid_: emitter, particle system
+
+**Trail**:
+A coloured band that a script lays through the world and that fades after a while. Not the game's own skid marks.
+_Avoid_: ribbon, strip (that is the engine's)
+
+**Effect**:
+One of the six kinds of particles that the game itself makes, such as tyre smoke. A script can change how it looks, but not where it comes from.
 
 **Spawned kart**:
 A kart that a script has made and drives, with physics of its own. Its number is negative.

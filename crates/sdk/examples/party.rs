@@ -13,7 +13,7 @@ const PINK: Color = Color::rgb(1.0, 0.3, 0.7);
 /// Above the kart, seen from it
 const CLOUD: Vec3 = Vec3::new(0.0, 5.0, 3.0);
 /// Between the rear wheels, a bit above the ground
-const TAIL: Vec3 = Vec3::new(0.0, 0.03, -0.5);
+const TAIL: Vec3 = Vec3::new(0.0, 0.04, -0.5);
 
 struct Show {
     _confetti: Vec<Particles>,

@@ -161,7 +161,7 @@ fn frame() {
     karts::frame();
     objects::frame();
     lamps::frame();
-    let seconds = particles::world_time(elapsed);
+    let seconds = time::of_world(elapsed);
     particles::frame(seconds);
     trails::frame(seconds);
     effects::frame();

@@ -294,7 +294,7 @@ With a drawer alone, without a simulation: 191, 193 for a picture, then 192 with
 - Without a texture they are plain squares in their colour (observed).
 - 193 takes the game's textures, such as `effects\particles\smoke.tga`, and own files. A missing one gives `1`, and the drawer keeps the texture it had (observed).
 - 192, 193, 194 and 195 give `1` for a drawer that doesn't exist (observed). 192 doesn't check the count.
-- 194 makes a rectangle from the place back along the velocity, as long as speed × scale. One that stands still doesn't show. There is no way back to squares (read).
+- 194 makes a rectangle from the place back along the velocity, longer than its size by speed × scale. One that stands still, or flies straight at the camera, doesn't show. No call takes it back; bit 4 of the drawer's first `int` is the switch (read).
 - They are lit as a whole by the sun. `0x2a3da0(drawer)` switches that off, so they keep their colour in the dark; only the lamp glows use it, and no engine call leads there.
 - They are drawn in the order of the drawers and of the list, not by distance, and in every view.
 

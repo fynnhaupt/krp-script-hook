@@ -1,5 +1,5 @@
-//! The places on a kart that objects and particles of scripts can be fixed to. They are read from the kart's
-//! models after the game has posed them and before the engine draws them, so what is there never
+//! The places on a kart that objects and particles of scripts can be fixed to. They are read from
+//! the kart's models after the game has posed them and before the engine draws them, so what is there never
 //! lags behind. The models are from `docs/research/kart-models.md`.
 
 use std::ffi::c_int;

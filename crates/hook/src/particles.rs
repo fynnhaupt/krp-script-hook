@@ -13,7 +13,7 @@ use krp_script_hook_sdk::{Color, Mount, ParticleLook, Pose, Vec3};
 
 use crate::anchors::Anchor;
 use crate::vehicle::{self, Refusal, cross};
-use crate::{game, objects, replay, state, time};
+use crate::{game, objects, state};
 
 const CREATE: c_int = 191;
 const DRAW: c_int = 192;
@@ -263,9 +263,24 @@ fn free_drawer(drawer: c_int) {
     unsafe { game::engine()(FREE, drawer) };
 }
 
+/// Draws streaks, or without a length squares that face the camera.
 fn set_streak(drawer: c_int, seconds: f32) {
-    // SAFETY: as above, with a number.
-    unsafe { game::engine()(STREAKS, drawer, f64::from(seconds)) };
+    const DRAWERS: usize = 0x625288;
+    const FIND: usize = 0x1C0910;
+    /// In the flags, which a drawer begins with
+    const HAS_STREAKS: u32 = 4;
+    // SAFETY: the engine looks the number up. No call of it takes the flag off again.
+    unsafe {
+        if seconds > 0.0 {
+            game::engine()(STREAKS, drawer, f64::from(seconds));
+            return;
+        }
+        let find: unsafe extern "C" fn(usize, c_int) -> usize = transmute(game::base() + FIND);
+        let flags = find(game::read(DRAWERS), drawer) as *mut u32;
+        if !flags.is_null() {
+            flags.write(flags.read() & !HAS_STREAKS);
+        }
+    }
 }
 
 /// Makes what the engine draws a source with.
@@ -319,19 +334,11 @@ pub fn create(
         )));
     }
     let drawer = make_drawer(path, frames, glows, folder)?;
-    set_streak_if_any(drawer, 0.0, look.streak);
+    set_streak(drawer, look.streak);
     let source = Source::new(script, drawer, *look, Anchor::Place(pose));
     let number = objects::next_number();
     SOURCES.with_borrow_mut(|sources| sources.insert(number, source));
     Ok(number)
-}
-
-/// A drawer that never had streaks draws squares that face the camera; one that had them can't go
-/// back, but streaks without a length are nearly the same.
-fn set_streak_if_any(drawer: c_int, before: f32, streak: f32) {
-    if streak != before {
-        set_streak(drawer, streak);
-    }
 }
 
 fn change<R>(
@@ -349,11 +356,11 @@ fn change<R>(
 
 pub fn set(script: ScriptId, number: u32, look: &ParticleLook) -> Result<(), Refusal> {
     check(look)?;
-    let (drawer, before) = change(script, number, |source| {
-        let before = std::mem::replace(&mut source.look, *look);
-        (source.drawer, before.streak)
+    let drawer = change(script, number, |source| {
+        source.look = *look;
+        source.drawer
     })?;
-    set_streak_if_any(drawer, before, look.streak);
+    set_streak(drawer, look.streak);
     Ok(())
 }
 
@@ -387,19 +394,6 @@ pub fn attach(
 
 pub fn attach_to(script: ScriptId, number: u32, object: u32, pose: &Pose) -> Result<(), Refusal> {
     set_anchor(script, number, Anchor::on_object(script, object, pose)?)
-}
-
-/// How much further the world is after so many seconds.
-pub fn world_time(elapsed: f32) -> f32 {
-    let speed = if let Some(replay) = replay::replay() {
-        // Backwards they would have to unmake themselves
-        replay.speed.max(0.0)
-    } else if state::is_paused() {
-        0.0
-    } else {
-        time::speed()
-    };
-    elapsed * speed
 }
 
 /// Asking where one is calls the engine. That must not happen while the sources are borrowed: a

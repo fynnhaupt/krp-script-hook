@@ -180,7 +180,8 @@ impl Particles {
         check(script, api.last_error, status)
     }
 
-    /// Makes this many at once, as far as there is room for them.
+    /// Makes this many at once, as far as there is room for them. None come while what the source is
+    /// on doesn't show.
     pub fn burst(&mut self, count: u32) {
         // SAFETY: on the main thread.
         unsafe { (self.0.api.burst_particles)(self.0.script, self.0.number, count) };
@@ -204,7 +205,8 @@ impl Particles {
     }
 
     /// Fixes the source to an object of the script, which may be on a kart itself. The pose is seen
-    /// from the object. Once the object is dropped, no new particles come.
+    /// from the object. Once the object is dropped, no new particles come. A [solid
+    /// box](Context::create_solid_box) can't have one.
     pub fn attach_to(&mut self, object: &WorldObject, pose: &Pose) -> Result<()> {
         let Handle { script, api, .. } = self.0;
         // SAFETY: as above.
@@ -222,7 +224,8 @@ pub struct TrailLook {
     pub color: Color,
     /// In metres, up to 20.
     pub width: f32,
-    /// How many seconds a piece of it is there, from 0.05 to 600. It fades meanwhile.
+    /// How many seconds a piece of it is there, from 0.05 to 600. It fades meanwhile. There is room
+    /// for 500 points: a kart that has drawn 250 m takes the oldest away earlier.
     pub life: f32,
 }
 
@@ -243,7 +246,7 @@ impl Trail {
     }
 
     /// Lays it on to a point; the first one only begins it. `up` is the side that shows. On the
-    /// ground, keep it 3 cm above, or it flickers.
+    /// ground, keep it 4 cm above, or it flickers.
     ///
     /// It has room for 500 points; more take away the oldest.
     pub fn extend(&mut self, point: Vec3, up: Vec3) {
@@ -343,7 +346,9 @@ impl Context {
         Ok(Particles(self.handle(number)))
     }
 
-    /// Makes a trail, which has no points yet. All scripts together have 16.
+    /// Makes a trail, which has no points yet. All scripts together have 16. They
+    /// share one of ten places that the game has for bands on the ground, and it fails if the game
+    /// needs them itself.
     pub fn create_trail(&mut self, look: &TrailLook) -> Result<Trail> {
         let mut number = 0;
         // SAFETY: as above.
