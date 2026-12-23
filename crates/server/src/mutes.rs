@@ -102,8 +102,10 @@ pub fn unmute(script: ScriptId, player: PlayerId) -> Result<(), String> {
 }
 
 pub fn is_muted(player: PlayerId) -> bool {
-    // Also one who still loads, as a changed game can write then already
-    players::find(player).is_some_and(|player| MUTES.with_borrow(|mutes| mutes.is_muted(&player)))
+    // Also one who still loads, for the first time or after a restart, as a changed game can write
+    // then already
+    players::find_returning(player)
+        .is_some_and(|player| MUTES.with_borrow(|mutes| mutes.is_muted(&player)))
 }
 
 /// Ends what a script has muted.

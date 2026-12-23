@@ -13,6 +13,15 @@ const LENGTH: u32 = 30;
 /// The place of "Yes" among the answers
 const YES: usize = 0;
 
+/// The sessions that `start_session` can start
+const AGAIN: [SessionKind; 5] = [
+    SessionKind::PRACTICE,
+    SessionKind::QUALIFYING,
+    SessionKind::WARMUP,
+    SessionKind::PREFINAL,
+    SessionKind::FINAL,
+];
+
 struct Votes {
     /// The session that the poll is about
     session: SessionKind,
@@ -62,6 +71,9 @@ impl Script for Votes {
         let session = context
             .session()
             .ok_or_else(|| Error::new("No session runs"))?;
+        if !AGAIN.contains(&session.kind) {
+            return Err(Error::new("This session can't be started again"));
+        }
         let poll = Poll::new("Start this session once more?", LENGTH)
             .with("Yes")
             .with("No");
