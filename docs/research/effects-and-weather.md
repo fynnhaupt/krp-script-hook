@@ -247,7 +247,7 @@ Six pools, set up in `0x74270` from `effects\particles\<name>.cfg`. Each is 36,0
 | dust | `0x67BA60` | surfaces 4, 7, 10 and 11, wheel speed at least `min_speed` |
 | sand | `0x696120` | surface 5, same rule |
 | water | `0x6A7AE0` | hard surface, wetness ≥ 0.1, same rule |
-| sparks | `0x684740` | a vehicle touching concrete, armco or another vehicle, faster than `min_speed` (`0x55d70`; pairs in the 12 × 12 bytes at `0x6B0D00`, observed) |
+| sparks | `0x684740` | a vehicle touching concrete, armco or another vehicle, faster than `min_speed` (`0x55d70`; pairs in the 12 × 12 bytes at `0x6B0D00`, observed). It has room for 10 contacts, but engine call 417 gives it up to 20: with more than 10 the game crashes at `0x56073` (observed with five spawned karts in a heap). The hook lowers the 20 to 10; four karts in one place then did no harm (observed) |
 | exhaustsmoke | `0x68D440` | throttle, and engine speed below the engine's `exhaust/smoke/max_rpm`, most at `top_rpm` |
 
 Hard surfaces are 0–3, 6 and 8, as the 512 struct counts them.

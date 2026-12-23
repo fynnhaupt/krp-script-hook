@@ -16,6 +16,16 @@ const CHECKPOINTS: usize = 0x20A0;
 const MOST: i32 = 50;
 const STALL_SIZE: usize = 72;
 const CHECKPOINT_SIZE: usize = 40;
+/// In the event: the finish line, two splits and the speed trap
+const LINES: usize = 0x394;
+const LINE_SIZE: usize = 36;
+
+/// Both ends of a line across the track, the left one first. The game leaves their heights at 0.
+pub type Ends = [Vec3; 2];
+
+fn ends(line: &[u8]) -> Ends {
+    [vector(line, 0xC), vector(line, 0x18)]
+}
 
 /// A place for a kart that stands, in the pit or on the grid.
 pub struct Stall {
@@ -96,6 +106,29 @@ impl Side {
     pub unsafe fn grid(&self) -> impl Iterator<Item = Stall> {
         // SAFETY: guaranteed by the caller.
         unsafe { self.list::<STALL_SIZE>(GRID) }.map(|stall| Stall::decode(&stall))
+    }
+
+    /// The finish line, both splits and the speed trap. The client's event has only the first.
+    ///
+    /// # Safety
+    /// Only in a hooked game.
+    pub unsafe fn lines(&self) -> [Ends; 4] {
+        // SAFETY: static data.
+        [0, 1, 2, 3].map(|index| unsafe {
+            ends(&game::read::<[u8; LINE_SIZE]>(
+                self.event + LINES + LINE_SIZE * index,
+            ))
+        })
+    }
+
+    /// Where the checkpoints are, and their penalties in seconds. Only the server's event has them.
+    ///
+    /// # Safety
+    /// Only in a hooked game.
+    pub unsafe fn checkpoint_lines(&self) -> impl Iterator<Item = (Ends, f32)> {
+        // SAFETY: guaranteed by the caller.
+        unsafe { self.list::<CHECKPOINT_SIZE>(CHECKPOINTS) }
+            .map(|line| (ends(&line), float(&line, 0x24)))
     }
 
     /// The checkpoints, which only the server's event has.

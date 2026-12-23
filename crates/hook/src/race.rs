@@ -9,7 +9,7 @@ use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{SessionKind, SessionPlan, SessionState};
 
 use crate::vehicle::{self, Refusal};
-use crate::{game, places, state, time, weather};
+use crate::{entrants, game, places, state, time, weather};
 
 /// The event as the server and the client each have it.
 const SERVER: usize = results::SERVER.event;
@@ -82,6 +82,7 @@ fn rules(plan: &SessionPlan, length: usize, before: &Rules) -> Rules {
 
 /// Makes the event another one, in which no session has begun.
 fn write(kind: i32, rules: &Rules) {
+    entrants::clear();
     for event in [SERVER, CLIENT] {
         // SAFETY: static data. The game does the same when it opens an event, and starts the first
         // session on its next step.

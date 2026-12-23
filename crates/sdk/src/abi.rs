@@ -13,8 +13,8 @@ use crate::content::{
 };
 use crate::controller::{BoundInput, Controller, ControllerInput, ForceFeedback};
 use crate::data::{
-    Checkpoint, Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing,
-    Text, TrackInfo, TrackPosition, Vec3,
+    Checkpoint, Driver, Ground, Kart, KartState, Lap, Offence, Player, Pose, Segment, Session,
+    Standing, Text, TrackInfo, TrackPosition, Vec3,
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
 use crate::effects::{EffectLook, GameEffect, ParticleFile, ParticleLook, TrailLook};
@@ -43,7 +43,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 20,
+    minor: 21,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -736,6 +736,14 @@ pub struct Api {
     /// Sends a message to the script with this name in the same process.
     pub send_script_message_to:
         unsafe extern "C" fn(ScriptId, script: Str, name: Str, data: Bytes) -> Status,
+    /// Lets a spawned kart take part in the session.
+    pub enter_session: unsafe extern "C" fn(ScriptId, kart: i32, name: Str, number: i32) -> Status,
+    /// Takes it out again.
+    pub leave_session: unsafe extern "C" fn(ScriptId, kart: i32),
+    /// Gives a driver a time penalty, by race number.
+    pub give_penalty: unsafe extern "C" fn(ScriptId, number: i32, Offence, seconds: u32) -> Status,
+    /// Puts a driver to the last place, by race number.
+    pub drop_to_last: unsafe extern "C" fn(ScriptId, number: i32, Offence) -> Status,
 }
 
 impl std::fmt::Debug for Api {

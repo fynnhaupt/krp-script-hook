@@ -1,4 +1,4 @@
-use crate::data::{Conditions, Pose, SessionKind, Text, Vec3};
+use crate::data::{Conditions, Offence, Pose, SessionKind, Text, Vec3};
 use crate::{Color, Context, Result, abi};
 
 /// The weather, for [`Context::hold_weather`].
@@ -270,6 +270,34 @@ impl Context {
     pub fn end_session(&mut self) {
         // SAFETY: on the main thread.
         unsafe { (self.api.end_session)(self.script) };
+    }
+
+    /// Gives a driver a time penalty by race number: whole seconds, from 1 to 86,400, that count
+    /// into the race time, [`Standing::penalty`](crate::Standing::penalty). It works for the player
+    /// and for karts that [take part](crate::SpawnedKart::enter_session). The game shows it in the
+    /// chat, and [`Event::Penalty`](crate::Event::Penalty) tells of it. Can't be taken back.
+    ///
+    /// # Errors
+    ///
+    /// Works only in a race, while the player [is alone](Self::is_alone). Fails for a driver who
+    /// has finished or is out, and for one with five penalties already: the game would disqualify
+    /// for the sixth.
+    pub fn give_penalty(&mut self, number: i32, offence: Offence, seconds: u32) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.give_penalty)(self.script, number, offence, seconds) })
+    }
+
+    /// Puts a driver to the last place by race number. It counts only among drivers without a
+    /// completed lap; from then on the game goes by laps and times, so later use
+    /// [`give_penalty`](Self::give_penalty). Of several such drivers, the one dropped later is
+    /// behind. Can't be taken back.
+    ///
+    /// # Errors
+    ///
+    /// As for [`give_penalty`](Self::give_penalty), and for a driver who has completed a lap.
+    pub fn drop_to_last(&mut self, number: i32, offence: Offence) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.drop_to_last)(self.script, number, offence) })
     }
 
     /// Where the karts stand for the start of a race, the first place first. Only while the player

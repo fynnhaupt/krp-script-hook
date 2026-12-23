@@ -146,7 +146,7 @@ Limits:
 
 - The `mtrack` screen of a test session draws only the player's slot. The `mtrackm` screen of a race session (`0x125380`) poses the model at slot offset `0x0198` for every slot in use with a connected, simulated kart, and turns its sounds on. Observed: with a model loaded there the game drew and posed it by itself; a slot without a model did no harm and its kart was invisible.
 - **Recorder: accepts it.** `0x154DD0(out index, name, kart, bodywork, paint, int, intake, its paint, helmet, its paint, suit paint, suit font, race number, string, dash, dash paint)` adds a driver to the recording; write the index to `0x9ED0`, and a kart for looks to `0x9EBC`. The replay of the session and a saved file then showed both karts, the script's under its own name and number and at its recorded places (observed).
-- **Timing: ignores it.** The kart crossed the line several times and got no lap, no `RunLap` and no `RaceLap` (observed). Laps come from the server's entries (read); how to give one is in [result-exports.md](result-exports.md).
+- **Timing: ignores it.** The kart crossed the line several times and got no lap, no `RunLap` and no `RaceLap` (observed). Laps come from the server's entries (read); how a script's kart gets them is in [result-exports.md](result-exports.md#karts-of-scripts-in-a-session).
 - Online sessions with such a slot are not tried, so leave the slots alone there.
 - At the end of the session the game goes through the slots, see [Cleaning up](#cleaning-up). To take the kart out earlier, clear `0x0000` before 480.
 
