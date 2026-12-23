@@ -2,11 +2,46 @@
 //! of a client hold, and what the entries of the server hold. See `docs/research/vehicle.md`, "The
 //! 512 struct".
 
-use krp_script_hook_sdk::{BodyworkPart, KartState, Pose, Surface, Vec3, Wheel};
+use krp_script_hook_sdk::{BodyworkPart, KartState, KartValue, Pose, Surface, Vec3, Wheel};
 
 use crate::bytes;
+use crate::weather::check_range;
 
 pub const BLOCK_SIZE: usize = 5716;
+
+/// For what only has steps, such as on and off.
+pub fn check_whole(value: f32) -> Result<(), String> {
+    if value == value.round() {
+        Ok(())
+    } else {
+        Err(format!("{value} is not a whole number"))
+    }
+}
+
+/// Fails if no kart can be held at this amount, or if the value is one that is only set once.
+pub fn check_held(value: KartValue, amount: f32) -> Result<(), String> {
+    let range = match value {
+        KartValue::DRAG | KartValue::WHEEL_DRAG => 0.0..=100.0,
+        KartValue::LIFT => -100.0..=100.0,
+        KartValue::POWER | KartValue::FRONT_GRIP | KartValue::REAR_GRIP => 0.0..=20.0,
+        KartValue::REV_LIMIT => 0.0..=30_000.0,
+        KartValue::BALLAST => 0.0..=500.0,
+        KartValue::FINAL_DRIVE => 1.0..=50.0,
+        KartValue::CLUTCH_TORQUE => 0.0..=1000.0,
+        KartValue::FRONT_STIFFNESS => 0.1..=5.0,
+        KartValue::WALLS
+        | KartValue::KARTS
+        | KartValue::IGNITION
+        | KartValue::FROZEN
+        | KartValue::SLIPSTREAM => {
+            check_range(amount, 0.0..=1.0)?;
+            return check_whole(amount);
+        }
+        _ if KartValue::ALL.contains(&value) => return Err(format!("{value:?} can't be held")),
+        _ => return Err(format!("there is no {value:?}")),
+    };
+    check_range(amount, range)
+}
 
 /// The state of a vehicle as the game lays it out.
 pub struct Block(pub [u8; BLOCK_SIZE]);

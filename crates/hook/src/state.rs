@@ -48,8 +48,8 @@ const PLAYER_COUNT: usize = 100;
 /// The player at this computer.
 const ME: usize = 0x67ACE0;
 
-const TRACK_ID: usize = 0x67B900;
-const TRACK_LAYOUT: usize = 0x67B920;
+pub const TRACK_ID: usize = 0x67B900;
+pub const TRACK_LAYOUT: usize = 0x67B920;
 const READ_VEHICLE: c_int = 512;
 const READ_TYRES: c_int = 491;
 const CURRENT_SET: c_int = 0;

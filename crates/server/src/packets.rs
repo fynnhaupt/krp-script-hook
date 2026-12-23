@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use krp_script_hook_host::bytes::int;
 use krp_script_hook_host::{game, log, protect};
+use krp_script_hook_sdk::server::PlayerId;
+
+use crate::{admins, chat};
 
 /// The most that the handler of the game event for data takes.
 pub const MOST_DATA: usize = 1000;
@@ -148,6 +151,10 @@ unsafe extern "C" fn on_client_message(client: *mut c_int, reader: *mut Reader) 
             is_refused = !can_take(message);
             if is_refused {
                 note(*client);
+            }
+            is_refused |= chat::drops(PlayerId(*client), message);
+            if !is_refused {
+                admins::hear(PlayerId(*client), message);
             }
         }
     });

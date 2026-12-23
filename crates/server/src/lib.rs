@@ -11,16 +11,25 @@
 //!
 //! How this was found: `docs/research/dedicated-server.md`.
 
+mod acts;
+mod admins;
 mod bans;
 pub mod button;
 mod chat;
+pub mod commands;
 mod event;
 mod events;
+mod game_polls;
+mod grid;
 pub mod host;
+pub mod joining;
 pub mod messages;
+mod mutes;
+mod orders;
 mod packets;
 mod penalties;
 mod players;
+pub mod polls;
 mod programme;
 mod server;
 mod sessions;
@@ -275,7 +284,7 @@ unsafe extern "C" fn on_game_event(id: c_int, a: c_int, b: c_int) -> c_int {
             answer = messages::receive(a).then_some(0);
         }),
         PLAYER_CONNECTS => protect("a new player", || {
-            answer = bans::refuses(a).then_some(bans::REFUSED);
+            answer = joining::refuses(a);
         }),
         _ => protect("an event", || events::before(id, a, b)),
     }
@@ -377,6 +386,8 @@ fn frame() {
     };
     messages::frame();
     host::frame(elapsed);
+    // After the votes that came until now
+    polls::frame();
 }
 
 /// Comes with the first turn of the main loop, when the server has its settings and its event.

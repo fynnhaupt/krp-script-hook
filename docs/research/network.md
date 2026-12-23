@@ -99,7 +99,7 @@ The code of reason 1 is what game events 8 and 12 return on the server:
 | ---- | ------- | ---- | ------- |
 | 1 | error | 8 | pit lane full |
 | 2 | license already in use | 9 | internal error 2 |
-| 3 | license banned | 10 | wrong rating |
+| 3 | license banned (no text, see [Refusing somebody](#refusing-somebody)) | 10 | wrong rating |
 | 4 | internal error 1 | 11 | not on the whitelist |
 | 5 | kart unknown to the server | 12 | on the blacklist |
 | 6 | wrong category | 13 | all slots booked |
@@ -347,7 +347,34 @@ Server calls a script may meet: 767 starts a server, 771 stops it, 772 restarts 
 
 Runtime check (2026-12-23, `release14`, a dedicated server with `--private` and one guest on the same PC, `-clientport` 44611): after 808 with `1` the guest didn't get in again from the same port, but did from port 44612 with the same licence.
 
-So a ban that should hold needs the GUID: it is in the login data of 778 at offset 428, 9 bytes, while game event 8 runs, and a handler that returns `3` there ("license banned") refuses the client. With that, the same licence didn't get in from port 44613 either.
+So a ban that should hold needs the GUID: it is in the login data of 778 at offset 428, 9 bytes, while game event 8 runs, and a handler that returns a code there refuses the client. With that, the same licence didn't get in from port 44613 either.
+
+### Refusing somebody
+
+Game event 8 comes before the client loads anything, and what it returns other than `0` is the code of reason 1. It is raised in three places (read), and asks again each time:
+
+| From | When | `b` | On a refusal |
+| ---- | ---- | --- | ------------ |
+| `0x304340` | the first login | `0` | the client's record is cleared |
+| `0x304c90` | a client who is there already comes again | `1` | event 10, then the record is cleared |
+| `0x30a200` | he presses "Start" after an event restart (observed) | | packet `47` to him, and event 10 |
+
+What is known in there:
+
+- **The login data**, from engine call 778 with room for 656 bytes: the name at `0` (32 bytes), the GUID at `428` (9 bytes), the wish to only watch at `456`.
+- **The address.** 40 bytes that begin like Windows' `sockaddr`: the family (`2` for IPv4, `23` for IPv6), the port with the high byte first, then the IPv4 address at `+0x4` or the IPv6 address at `+0x8`; at `+0x20` an `int` for the type of the socket, `21` for the one inside the process. The client's record has it at `+0x8`, but at the first login only after event 8 (read). Until then `0x2e6420(socket, out 40 bytes)` gives the sender of the last packet that the socket read, and returns `1`. The server's socket is the `int` at `0x9954B0`; the one at `0x9954AC` is for a server in the player's own game. Observed: `127.0.0.1` at the first login and after a restart.
+
+What the player reads (observed for the five codes, in a game in English):
+
+| Code | Text on the `connection` screen |
+| ---- | ---- |
+| 3 | **none: "Connecting…" stays** until he gives up, though 828 has the code. The game asks for a text `CC_licensebanned` that its `ui/english.str` doesn't have |
+| 7 | Race Already Started |
+| 11 | Not Whitelisted |
+| 12 | Blacklisted, also after an event restart |
+| 13 | All slots booked |
+
+There is no way to send a text of one's own: the chat reaches a client only from [event 9](#server-events) on.
 
 Server calls for chat and rights, all used in the running game ([two-clients.md](two-clients.md#commands-for-checks)):
 
@@ -410,9 +437,65 @@ What the player types goes to `0x7dbf0` (see [engine-calls.md](engine-calls.md#c
 | `!black <player>` | disqualifies a player | poll |
 | `!yes`, `!no` | votes | |
 
-`<player>` is a name or `#` and a race number. Privilege levels: `0` none, `1` commands, `2` full admin. The admin password in place of the server's password gives level 2.
+`<player>` is a name or `#` and a race number. Privilege levels: `0` none, `1` commands, `2` full admin; nobody ever gets level 1 ([Orders of admins](#orders-of-admins)). The admin password in place of the server's password gives level 2.
 
 A poll lasts 15 s, and the next one can start 60 s after the last one started. Yes votes needed: 50 % for a session start and the track reset, 60 % for the others. Bans last until the server stops.
+
+### Polls
+
+The engine keeps one poll at a time, in static data of the server. It stays there after the end (read).
+
+| Address | Content |
+| ------- | ------- |
+| `0xE062A8` | polls are off |
+| `0xE062AC`, `0xE062B0` | runs; its number, counted from 1 |
+| `0xE062B4` | when it began, in the engine's time (`0x9A14BC`, ms) |
+| `0xE062B8` | client id of who began it |
+| `0xE062BC`, `0xE062C0` | kind (`1` ban, `2` kick, `10` command); the client id to remove, or the command |
+| `0xE062C4` | share of yes votes it needs, in percent |
+| `0xE062C8`, `0xE062CC` | size and data of the command |
+
+- **Start.** Packet `0x35` from a client. Game event 15 (`0xb2430`) decides, and only after a `0` the number goes up and the poll runs. The players get packet `0x36`, or the one who asked `0x37` if it was refused.
+- **Votes.** Packet `0x38`; the voter gets `0x39` back. They lie in the [client's record](#client-records).
+- **End.** `0x306430`, once per turn: 15,000 ms after the start it counts. It is approved with at least `percent * (yes + no) / 100 + 1` yes votes, in whole numbers. Then the engine bans or kicks the player, or raises game event 17 with client `-1`. A restart of the event (`0x309E90`) only clears "runs".
+- **A server script can't ask its own question with it.** The player's game writes the text itself, from the kind and the command (`0x7ee50`). For a command that it doesn't know it prints a buffer that nobody has filled.
+- **Stopping one** from outside: percent `100` and a start 15,000 ms ago. The engine then ends it as rejected and tells all players, as always.
+
+### Orders of admins
+
+What an admin's game sends, and what the server does with it in `0x30A200` (read). There is no question to the server's game events before it, so a hook can only watch.
+
+| Packet | Content after the id | Needs level | Does |
+| ------ | -------------------- | ----------- | ---- |
+| `0x30` | client id, ban | 1 | removes the client |
+| `0x32` | size, settings of the event | 2 | starts the event again at once, with `0x309E90` |
+| `0x34` | command, data | | game event 17 |
+
+| Command | Data | Does |
+| ------- | ---- | ---- |
+| 1 | `1` practice, `2` qualify, `3` warmup, `4` qualify heat, `5` second chance heat, `6` prefinal, `7` final | starts the session |
+| 2 | the grid | changes the grid |
+| 3 | race number | disqualifies |
+| 4 | | resets the track surface |
+
+The level lies in the [client's record](#client-records). The code sets only `0` and `2`, although it compares with `1` (read).
+
+- **Giving the right.** A login with the admin password sets level 2 (`0x304340`). Engine call 810 (`0x304190`) does it later: it sets the level, sends the lists for the admin's screens (`0x0C`) and then `0x0E` with the level.
+- **Taking it.** No engine call does. Writing `0` into the record and sending `0x0E` with `0` by `0x2FA800(delivery, data, size)` does: the client only stores what `0x0E` says, for call 831.
+- **Giving it again.** The client adds the lists of `0x0C` to those it has (`0x3007b0`) and empties them only at a restart of the event. So send only `0x0E` the second time, not 810.
+- **It survives a restart of the event**, which keeps the connection (observed, [Runtime check](#runtime-check-polls-and-admins-2026-12-23-release14)).
+- **While a player loads the event again**, the server already takes his orders and polls, although his [entry](server-scripting.md#players) is empty (observed).
+
+### Client records
+
+The server's connections: `0x9A26A0`, 4,568 bytes each, `0x9A22A0` of them (read).
+
+| Offset | Content |
+| ------ | ------- |
+| `+0x0`, `+0x8`, `+0x30` | client id, address, state (`4` in the session) |
+| `+0x4C` | level of the rights |
+| `+0x10E4`, `+0x10E8` | may vote in the poll; the vote: `1` no, `2` yes |
+| `+0x10F0` | state of the reliable delivery to this client |
 
 ## Data of a script
 
@@ -649,7 +732,7 @@ Observed:
 - **Packets.** Clock and ping came about every 2 s, session messages (`0x33`) and surface blocks (`0x2A`, `0x2B`) through the reliable delivery.
 - **Port.** `0x664248` was 54410. Another game on the PC held that port, and the session ran without a socket.
 
-Not covered: two or three drivers at once (see [two-drivers.md](two-drivers.md)), the other admin commands. A poll was checked [on a dedicated server](engine-calls.md#runtime-check-server-and-client-calls). Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
+Not covered: two or three drivers at once (see [two-drivers.md](two-drivers.md)), the other admin commands (checked [later](#runtime-check-polls-and-admins-2026-12-23-release14)). A poll was checked [on a dedicated server](engine-calls.md#runtime-check-server-and-client-calls). Joining over UDP, chat to and from the server, rights and leaving were checked with two games, see [two-clients.md](two-clients.md#runtime-check-2026-12-22-release14).
 
 ## Runtime check: data of a script (2026-12-22, `release14`)
 
@@ -713,6 +796,27 @@ A dedicated server with `--private` on `krptest` and one guest on the same PC. A
 A testing day took a name and a rule. A quick race with 4 minutes of qualifying and 3 laps kept a practice of 9 minutes in its settings and had none.
 
 What the rules then do: limited tyre sets take away the garage's button for a new set ([observed](server-scripting.md#programme-and-results-2026-12-23-release14)). For the others see [camera.md](camera.md) and [input.md](input.md).
+
+## Runtime check: polls and admins (2026-12-23, `release14`)
+
+A dedicated server with `--private` and test scripts, and one guest on the same PC, both bound to `127.0.0.1`. The guest's orders and most of his polls were made with engine calls 838, 839, 832 and 862 in his game, the others by writing the line. One license, so there was never a second voter or admin.
+
+| Check | Result |
+| ----- | ------ |
+| `!track reset` of a player without rights | the poll ran 15 s; one yes, approved, track reset ordered |
+| The same, then percent `100` and an earlier start | ended in the same turn; for a kick poll the guest read "Yes: 1 No: 0; Rejected" and stayed |
+| A poll to kick the guest himself, not stopped | approved with one yes; he left with reason 5 |
+| Another poll within 60 s | refused: "Wait before starting a new poll" |
+| Engine call 810 | call 831 in the guest's game gave `2` instead of `0`, call 850 gave 25 instead of 0 |
+| Level `0` in the record, and `0x0E` with `0` | 831 gave `0`; 839 no longer came to the server |
+| Level `2` and `0x0E` with `2` after that | 831 gave `2`, 850 still 25 |
+| Joining with the admin password | an admin when the scripts heard of him; the right could be taken and given back |
+| Orders 1 to 4, a kick, a ban, a restart | each was heard once. The session, the ban and the restart followed at once; what orders 2 and 3 did was not looked at |
+| Restart | the connection kept its id and level 2 |
+| Right after the restart, at the kart choice (client state `5`) | the server's entry was empty, and the record had state `2`, but the server took a poll, order 4 and a kick. Such a player's own vote doesn't count |
+| Restart with settings that were all zeros, so without a track | the server crashed (`0xC0000005`). With its own settings it did not |
+
+Not covered: more than one voter, a second admin, orders during a race, the admin's screens.
 
 ## Unknowns
 

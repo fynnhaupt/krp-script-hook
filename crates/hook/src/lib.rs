@@ -1,12 +1,19 @@
 //! The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts.
 
+mod acts;
+mod anchors;
+mod bindings;
 mod camera;
 mod chat;
 mod contacts;
+mod controllers;
+mod effects;
 pub mod events;
 mod flags;
 mod fonts;
+mod force_feedback;
 mod forces;
+mod garage;
 mod hidden;
 pub mod host;
 mod input;
@@ -21,6 +28,7 @@ mod mounts;
 mod objects;
 mod overlay;
 mod paint;
+mod particles;
 mod parts;
 mod permission;
 mod pit;
@@ -33,11 +41,13 @@ mod screenshot;
 mod session_message;
 mod settings;
 mod setup;
+mod setup_files;
 mod sounds;
 mod state;
 mod swap;
 mod time;
 mod track_objects;
+mod trails;
 mod vehicle;
 mod view;
 mod viewpoint;
@@ -106,6 +116,8 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
             protect("the karts", karts::pose);
             // First, as it looks at what the game itself hides
             protect("objects on karts", objects::follow);
+            protect("particles", particles::draw);
+            protect("trails", trails::draw);
             protect("hidden parts", hidden::hide);
             protect("the camera", camera::follow);
             protect("second pictures", insets::show);
@@ -118,6 +130,7 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
     camera::change(call);
     time::change(call);
     looks::change(call);
+    force_feedback::change(call);
     watch::change(call);
     if view::change(call) {
         return true;
@@ -166,17 +179,26 @@ fn frame() {
     // Nothing was shown since the last frame if the window is minimized
     screen::clear();
     scene::clear();
+    force_feedback::frame();
     let are_running = decide_about_scripts();
     messages::frame(are_running);
     for (script, hotkey) in input::frame() {
         host::hotkey(script, hotkey);
+    }
+    for (script, input) in controllers::frame() {
+        host::controller_hotkey(script, &input);
     }
     events::watch();
     vehicle::frame();
     karts::frame();
     objects::frame();
     lamps::frame();
+    let seconds = time::of_world(elapsed);
+    particles::frame(seconds);
+    trails::frame(seconds);
+    effects::frame();
     host::frame(elapsed);
+    acts::frame();
     camera::frame(elapsed);
     view::frame();
     looks::frame();
@@ -284,6 +306,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
     }
 
     replay::init(user_data_folder);
+    trails::init(&folder);
 
     let game = std::env::current_exe().map_err(|error| error.to_string())?;
     let game_folder = game.parent().unwrap_or(Path::new(""));

@@ -1,12 +1,12 @@
-//! A server script that greets every player and answers `/best` with the player's best lap in this
-//! session, so that only the player sees it.
+//! A server script that greets every player and answers the command `/best` with the player's best
+//! lap in this session. Only the player sees both.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example server_greeter`, and copy
 //! `target\release\examples\server_greeter.dll` to `scripts\server_greeter\server_greeter.dll` in
 //! the server's folder, the one with its `server.ini`.
 
 use krp_script_hook_sdk::Result;
-use krp_script_hook_sdk::server::{Context, Event, Script};
+use krp_script_hook_sdk::server::{Command, CommandCall, Context, Event, Script};
 use krp_script_hook_sdk::server_script;
 
 struct Greeter;
@@ -31,28 +31,25 @@ fn best_lap(context: &Context, number: i32) -> String {
 }
 
 impl Script for Greeter {
-    fn load(_context: &mut Context) -> Result<Self> {
+    fn load(context: &mut Context) -> Result<Self> {
+        context.register_command(&Command::new("best", "Tells your best lap in this session"))?;
         Ok(Self)
     }
 
     fn event(&mut self, context: &mut Context, event: &Event) {
-        let sent = match event {
-            Event::PlayerJoined(player) => {
-                // A message has at most 99 characters, and a name up to 31
-                let text = format!("Welcome, {}! Write /best for your best lap.", player.name);
-                context.send_chat_to(player.id, &text)
+        if let Event::PlayerJoined(player) = event {
+            // A message has at most 99 characters, and a name up to 31
+            let text = format!("Welcome, {}! Write /best for your best lap.", player.name);
+            // Such as when the player has left in the meantime
+            if let Err(error) = context.send_chat_to(player.id, &text) {
+                context.log().warning(error.to_string());
             }
-            // Not `!best`: the player's game keeps what starts with `!` for itself
-            Event::Chat(chat) if chat.text == "/best" => {
-                let answer = best_lap(context, chat.player.number);
-                context.send_chat_to(chat.player.id, &answer)
-            }
-            _ => Ok(()),
-        };
-        // Such as when the player has left in the meantime
-        if let Err(error) = sent {
-            context.log().warning(error.to_string());
         }
+    }
+
+    fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+        let answer = best_lap(context, call.player.number);
+        context.send_chat_to(call.player.id, &answer)
     }
 }
 

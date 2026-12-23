@@ -1,5 +1,6 @@
 use std::fmt;
 
+use super::poll::{Order, PollState};
 use super::programme::{Rules, StartKind};
 use crate::data::codes;
 use crate::{
@@ -40,6 +41,39 @@ pub struct Player {
     /// looks at the own kart in the pit, or watches. A spectator sees the same in both cases, so
     /// this is always `true` for one, as it is for everybody in the first moment after joining.
     pub may_watch: bool,
+}
+
+/// Somebody who wants to join the server; see [`Script::refuses`](super::Script::refuses).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Applicant {
+    /// Is the [`Player::id`] later, if nobody refuses.
+    pub id: PlayerId,
+    /// The name. A player can choose any.
+    pub name: Text<96>,
+    /// As in [`Player::guid`].
+    pub guid: Text<32>,
+    /// The network address without the port, such as `192.0.2.7` or `2001:db8::7`. Empty if the
+    /// server can't tell. Players of one household share one, and most get another one from time to
+    /// time.
+    pub address: Text<48>,
+    /// Wants only to watch.
+    pub is_spectator: bool,
+}
+
+codes! {
+    /// Why somebody may not join: one of the game's own reasons, which his game shows him. It has
+    /// no place for another text.
+    Refusal {
+        /// "Race Already Started".
+        RACE_STARTED = 7,
+        /// "Not Whitelisted": he isn't on the server's list of those who may join.
+        NOT_LISTED = 11,
+        /// "Blacklisted": he is on the server's list of those who may not, or banned.
+        BLACKLISTED = 12,
+        /// "All slots booked".
+        SLOTS_BOOKED = 13,
+    }
 }
 
 /// The server itself; see [`Context::server`](super::Context::server).
@@ -341,10 +375,6 @@ impl fmt::Display for HookVersion {
 #[repr(C, u32)]
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "scripts get a reference, and a box can't cross the C interface"
-)]
 pub enum Event {
     /// A player has finished loading and is there. Messages reach the player from now on.
     PlayerJoined(Player),
@@ -408,8 +438,8 @@ pub enum Event {
     /// one player writes to another.
     ///
     /// Text that starts with `!` never arrives, as the player's game takes it as a command for the
-    /// server. So let commands for a script start with something else, such as `/`. All others see
-    /// them too.
+    /// server. Neither does a [command](super#commands) nor anything else that starts with `/` while
+    /// a script has commands, nor what a [muted](super::Context::mute) player writes.
     Chat(ChatMessage),
     /// A player runs the [counterpart](super#messages) of this script from now on, so messages
     /// reach it. Comes after [`PlayerJoined`](Self::PlayerJoined), and only to this script.
@@ -434,11 +464,67 @@ pub enum Event {
         #[allow(missing_docs)]
         number: i32,
     },
+    /// The operator has typed a line into the server's window, or sent it through the remote admin.
+    ///
+    /// The game goes on to handle it as always: it writes a plain line to everybody and `@` and a name
+    /// to one player, and takes what starts with `!` as a command of its own. With `!` it
+    /// ignores what it doesn't know, so let a line that is only for scripts start with that.
+    OperatorLine(Text<300>),
+    /// A server script can [act on this player's game](super#acting-on-a-players-game) from now on:
+    /// it has a krp-script-hook that knows how. Comes a moment after
+    /// [`PlayerJoined`](Self::PlayerJoined), or never.
+    HookReady(Player),
+    /// Another script on this server has started, whichever of the two was first. Messages
+    /// can go to it, and all of its own come after this.
+    ScriptStarted {
+        /// Its name.
+        name: Text<768>,
+    },
+    /// Another script on this server has crashed, and is switched off. Its last messages came
+    /// before this. Doesn't come when all scripts stop together, as the server ends.
+    ScriptStopped {
+        /// Its name.
+        name: Text<768>,
+    },
+    /// The [poll](super#polls) of this script has ended: its time is up, or
+    /// [`Context::end_poll`](super::Context::end_poll) ended it. Comes only to this script. A poll
+    /// that was [cancelled](super::Context::cancel_poll) has none, but if its time ran out just before, this
+    /// still comes.
+    PollEnded(PollState),
+    /// A player has started one of the [game's own polls](super#polls).
+    GamePollStarted {
+        /// Who.
+        player: Player,
+        /// What happens if it is approved.
+        order: Order,
+    },
+    /// One of the [game's own polls](super#polls) has ended. Comes exactly once after each
+    /// [`GamePollStarted`](Self::GamePollStarted), unless the server ends before. If it is approved,
+    /// the game does what it is about at the same moment.
+    GamePollEnded {
+        /// What it was about, with the players as they were at its start.
+        order: Order,
+        /// Votes for it.
+        yes: u32,
+        /// Votes against it.
+        no: u32,
+        /// Enough were for it. Always `false` if the event started again during the poll or a script
+        /// [stopped](super::Context::stop_game_poll) it.
+        is_approved: bool,
+    },
+    /// An [admin](super#admins) orders something. The game does it at the same moment, without asking
+    /// the scripts, or ignores it if it isn't possible.
+    AdminOrder {
+        /// The admin.
+        player: Player,
+        /// What.
+        order: Order,
+    },
 }
 
 impl Event {
     /// How many there are in this version of the interface.
-    pub(crate) const COUNT: u32 = 16;
+    pub(crate) const COUNT: u32 = 24;
 }
 
 #[cfg(test)]

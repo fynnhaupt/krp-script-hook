@@ -1,6 +1,7 @@
 //! What the hook for players and the server hook share: loading and calling scripts, the way
 //! into the game, and reading and changing what both sides of it have.
 
+pub mod acts;
 pub mod ansi;
 pub mod bytes;
 pub mod channel;
@@ -15,6 +16,7 @@ pub mod outbox;
 pub mod places;
 pub mod results;
 pub mod scripts;
+pub mod talk;
 pub mod track;
 pub mod values;
 pub mod weather;

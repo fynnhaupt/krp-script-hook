@@ -11,6 +11,10 @@ name = "mascot"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "party"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "mirror"
 crate-type = ["cdylib"]
 
@@ -43,6 +47,10 @@ name = "free_camera"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "garage"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "ghost"
 crate-type = ["cdylib"]
 
@@ -60,6 +68,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "announcer"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "rough_ground"
 crate-type = ["cdylib"]
 
 [[example]]
@@ -83,11 +95,19 @@ name = "server_marshal"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "server_votes"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "server_track_limits"
 crate-type = ["cdylib"]
 
 [[example]]
 name = "server_showers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "server_ghost_start"
 crate-type = ["cdylib"]
 
 [[example]]

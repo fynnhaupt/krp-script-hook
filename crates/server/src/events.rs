@@ -14,7 +14,9 @@ use krp_script_hook_sdk::server::{ChatMessage, Event, LeaveReason, PlayerId};
 use krp_script_hook_sdk::{Disqualification, DriverState, Lap, Offence, SessionKind, SessionState};
 
 use crate::players::Gone;
-use crate::{chat, messages, players, sessions, setups, weather};
+use crate::{
+    admins, chat, commands, game_polls, messages, mutes, players, polls, sessions, setups, weather,
+};
 
 /// Game events; the first argument is mostly the client
 const EVENT_START: c_int = 5;
@@ -24,9 +26,13 @@ const PLAYER_GONE: c_int = 10;
 /// A spectator has become a driver
 const PLAYER_DRIVES: c_int = 13;
 const EVENT_END: c_int = 14;
+/// One of the game's own polls wants to start
+const POLL: c_int = 15;
 /// The setup of a kart has come; the first argument is the kart's number in the network
 const SETUP: c_int = 18;
 const CHAT: c_int = 16;
+/// The operator has typed a line
+const OPERATOR: c_int = 47;
 /// Of the end of an event: another one starts
 const ANOTHER: c_int = 1;
 
@@ -64,6 +70,7 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
     if !LISTENING.get() {
         return;
     }
+    game_polls::check(id == EVENT_END);
     match id {
         PLAYER_GONE => {
             // The game clears what it knows about the player
@@ -83,6 +90,7 @@ pub fn before(id: c_int, a: c_int, b: c_int) {
                 scripts::event_later(Event::Chat(ChatMessage { player, text }));
             }
         }
+        OPERATOR => scripts::event_later(Event::OperatorLine(chat::operator_line())),
         _ => {}
     }
 }
@@ -97,6 +105,12 @@ fn tell_left(gone: Gone, reason: LeaveReason) {
     }
     messages::leave(&player);
     setups::forget(player.id);
+    commands::leave(player.id);
+    mutes::leave(player.id);
+    admins::leave(player.id);
+    // At once, as the poll may end in this frame, and behind a vote that still waits for the next one
+    polls::leave(player.id);
+    scripts::later(move || polls::leave(player.id));
     scripts::event_later(Event::PlayerLeft { player, reason });
 }
 
@@ -115,8 +129,11 @@ pub fn after(id: c_int, a: c_int, result: c_int) {
         PLAYER_LOADED if result == 0 => {
             if let Some(player) = players::join(PlayerId(a)) {
                 scripts::event_later(Event::PlayerJoined(player));
+                polls::join(player.id);
             }
         }
+        // Otherwise it is refused
+        POLL if result == 0 => game_polls::begin(),
         PLAYER_DRIVES => {
             if let Some(player) = players::become_driver(PlayerId(a)) {
                 scripts::event_later(Event::BecameDriver(player));

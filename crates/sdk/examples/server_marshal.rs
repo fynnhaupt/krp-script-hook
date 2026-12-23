@@ -1,11 +1,13 @@
-//! A server script that lets marshals judge a race from the chat, and keeps bans for good: the
-//! game's own list of the banned is gone when the server ends.
+//! A server script that lets marshals judge a race and keep order from the chat, and keeps bans for
+//! good: the game's own list of the banned is gone when the server ends.
 //!
 //! | In the chat | Does |
 //! | --- | --- |
 //! | `/penalty 7 5` | Gives driver 7 a penalty of 5 seconds |
 //! | `/last 7` | Puts driver 7 to the last place, before he has completed a lap |
 //! | `/ban 7` | Bans driver 7 for good |
+//! | `/mute 7` | Nobody can read what driver 7 writes any more |
+//! | `/unmute 7` | Ends that |
 //!
 //! Who is a marshal is in `marshals.txt` in the script's folder: one GUID per line, as in the
 //! server's log. The banned are in `banned.txt` there, one GUID per line too.
@@ -18,7 +20,9 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use krp_script_hook_sdk::server::{ChatMessage, Context, Event, Player, Script};
+use krp_script_hook_sdk::server::{
+    Applicant, Argument, Command, CommandCall, Context, Player, Refusal, Script,
+};
 use krp_script_hook_sdk::{Error, Offence, Result, server_script};
 
 struct Marshal {
@@ -33,18 +37,25 @@ fn lines(file: &PathBuf) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
 }
 
+/// Who drives with this race number.
+fn driver(context: &Context, number: i32) -> Result<Player> {
+    context
+        .player_with_number(number)
+        .ok_or_else(|| Error::new("No driver has this race number"))
+}
+
 impl Marshal {
-    fn is_banned(&self, player: &Player) -> bool {
-        self.banned.iter().any(|guid| player.guid == guid.as_str())
+    fn is_marshal(&self, player: &Player) -> bool {
+        self.marshals
+            .iter()
+            .any(|guid| player.guid == guid.as_str())
     }
 
     fn ban(&mut self, context: &mut Context, number: i32) -> Result<()> {
-        let Some(player) = context.player_with_number(number) else {
-            return Err(Error::new("no driver has this race number"));
-        };
+        let player = driver(context, number)?;
         context.ban(player.id)?;
         if player.guid.is_empty() {
-            return Err(Error::new("banned only until the server ends: no GUID"));
+            return Err(Error::new("Banned only until the server ends: no GUID"));
         }
         self.banned.push(player.guid.to_string());
         OpenOptions::new()
@@ -52,43 +63,24 @@ impl Marshal {
             .append(true)
             .open(&self.banned_file)
             .and_then(|mut file| writeln!(file, "{}", player.guid))
-            .map_err(|error| Error::new(format!("banned only until the server ends: {error}")))
-    }
-
-    fn obey(&mut self, context: &mut Context, chat: &ChatMessage) {
-        let words: Vec<_> = chat.text.split_whitespace().collect();
-        let result = match words[..] {
-            ["/penalty", number, seconds] => match (number.parse(), seconds.parse()) {
-                (Ok(number), Ok(seconds)) => {
-                    context.give_penalty(number, Offence::CUTTING, seconds)
-                }
-                _ => Err(Error::new("write /penalty <number> <seconds>")),
-            },
-            ["/last", number] => match number.parse() {
-                Ok(number) => context.drop_to_last(number, Offence::JUMP_START),
-                Err(_) => Err(Error::new("write /last <number>")),
-            },
-            ["/ban", number] => match number.parse() {
-                Ok(number) => self.ban(context, number),
-                Err(_) => Err(Error::new("write /ban <number>")),
-            },
-            _ => return,
-        };
-        // A marshal can ban himself
-        if context.player(chat.player.id).is_none() {
-            return;
-        }
-        // The players' games show a penalty by themselves
-        let answer = result.map_or_else(|error| error.to_string(), |()| "Done.".to_owned());
-        let short: String = answer.chars().take(99).collect();
-        if let Err(error) = context.send_chat_to(chat.player.id, &short) {
-            context.log().warning(error.to_string());
-        }
+            .map_err(|error| Error::new(format!("Banned only until the server ends: {error}")))
     }
 }
 
 impl Script for Marshal {
     fn load(context: &mut Context) -> Result<Self> {
+        let driver = || Argument::number("driver");
+        for command in [
+            Command::new("penalty", "Gives a driver a time penalty, for marshals")
+                .with(driver())
+                .with(Argument::number("seconds")),
+            Command::new("last", "Puts a driver to the last place, for marshals").with(driver()),
+            Command::new("ban", "Bans a driver for good, for marshals").with(driver()),
+            Command::new("mute", "Keeps a driver quiet, for marshals").with(driver()),
+            Command::new("unmute", "Lets a driver write again, for marshals").with(driver()),
+        ] {
+            context.register_command(&command)?;
+        }
         let folder = context.folder();
         let banned_file = folder.join("banned.txt");
         Ok(Self {
@@ -98,23 +90,36 @@ impl Script for Marshal {
         })
     }
 
-    fn event(&mut self, context: &mut Context, event: &Event) {
-        match event {
-            Event::PlayerJoined(player) if self.is_banned(player) => {
-                if let Err(error) = context.ban(player.id) {
-                    context.log().warning(error.to_string());
-                }
-            }
-            Event::Chat(chat)
-                if self
-                    .marshals
-                    .iter()
-                    .any(|guid| chat.player.guid == guid.as_str()) =>
-            {
-                self.obey(context, chat);
-            }
-            _ => {}
+    fn refuses(&mut self, _context: &Context, applicant: &Applicant) -> Option<Refusal> {
+        let is_banned = self
+            .banned
+            .iter()
+            .any(|guid| applicant.guid == guid.as_str());
+        is_banned.then_some(Refusal::BLACKLISTED)
+    }
+
+    fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+        if !self.is_marshal(&call.player) {
+            return Err(Error::new("Only for marshals"));
         }
+        let number = call.number("driver")?;
+        match call.name.as_str() {
+            "penalty" => {
+                let seconds = u32::try_from(call.number("seconds")?)
+                    .map_err(|_| Error::new("A penalty can't take time away"))?;
+                context.give_penalty(number, Offence::CUTTING, seconds)?;
+            }
+            "last" => context.drop_to_last(number, Offence::JUMP_START)?,
+            "ban" => self.ban(context, number)?,
+            "mute" => context.mute(driver(context, number)?.id)?,
+            "unmute" => context.unmute(driver(context, number)?.id)?,
+            _ => return Ok(()),
+        }
+        // A marshal can ban himself
+        if context.player(call.player.id).is_none() {
+            return Ok(());
+        }
+        context.send_chat_to(call.player.id, "Done.")
     }
 }
 

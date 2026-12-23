@@ -12,8 +12,9 @@
 //! the other side can't know. The first version had only the packets up to [`Packet::Message`], and
 //! a player's hook with it doesn't say so.
 
-use krp_script_hook_sdk::server::HookVersion;
+use krp_script_hook_sdk::server::{HookVersion, Tone};
 
+use crate::acts::{self, Act, Thing};
 use crate::bytes;
 use crate::weather::Record;
 
@@ -22,7 +23,7 @@ use crate::weather::Record;
 pub const KIND: i32 = 0x4B52;
 
 /// The version of the channel, which goes up when a packet is added.
-pub const VERSION: i32 = 3;
+pub const VERSION: i32 = 4;
 /// That of a hook that says nothing about it.
 pub const FIRST_VERSION: i32 = 1;
 
@@ -34,6 +35,12 @@ pub fn knows_state_and_parts(version: i32) -> bool {
 /// Whether the other side knows the [weather](Packet::Weather) of a server.
 pub fn knows_weather(version: i32) -> bool {
     version >= 3
+}
+
+/// Whether the other side knows what a server [holds](Packet::Hold) and [plays](Packet::Tone) in a
+/// player's game.
+pub fn knows_acts(version: i32) -> bool {
+    version >= 4
 }
 
 /// Whether the server lets its players run scripts. Sent to each of them before they have loaded.
@@ -141,6 +148,15 @@ pub enum Packet {
     /// The weather of the running session is this from now on. Only from the server, and whether or not
     /// it lets its players run scripts.
     Weather(Record),
+    /// The server holds this in the player's game from now on, or in another way than before. Only
+    /// from the server, and whether or not it lets its players run scripts.
+    Hold(Act),
+    /// It doesn't hold this any more. As above.
+    Release(Thing),
+    /// The player hears this, from the script with this number. As above.
+    Tone(u32, Tone),
+    /// The tones of this script end, as it doesn't run any more. As above.
+    Silence(u32),
 }
 
 impl Packet {
@@ -153,6 +169,10 @@ impl Packet {
     const START: i32 = 8;
     const PART: i32 = 9;
     const WEATHER: i32 = 10;
+    const HOLD: i32 = 11;
+    const RELEASE: i32 = 12;
+    const TONE: i32 = 13;
+    const SILENCE: i32 = 14;
 
     /// The packet with a small message, or a small value under its key.
     pub fn small(kind: Kind, script: String, name: String, data: Vec<u8>) -> Self {
@@ -223,6 +243,23 @@ impl Packet {
                 content.extend(record.encode());
                 Self::WEATHER
             }
+            Self::Hold(act) => {
+                act.encode(&mut content)?;
+                Self::HOLD
+            }
+            Self::Release(thing) => {
+                thing.encode(&mut content);
+                Self::RELEASE
+            }
+            Self::Tone(script, tone) => {
+                content.extend(script.to_le_bytes());
+                acts::encode_tone(tone, &mut content)?;
+                Self::TONE
+            }
+            Self::Silence(script) => {
+                content.extend(script.to_le_bytes());
+                Self::SILENCE
+            }
         };
         Ok((number, content))
     }
@@ -283,6 +320,13 @@ impl Packet {
             Self::WEATHER => {
                 Self::Weather(Record::decode(rest.split_off(..Record::SIZE)?.as_array()?)?)
             }
+            Self::HOLD => Self::Hold(Act::decode(rest)?),
+            Self::RELEASE => Self::Release(Thing::decode(rest)?),
+            Self::TONE => {
+                let script = u32::from_le_bytes(*rest.split_off(..4)?.as_array()?);
+                Self::Tone(script, acts::decode_tone(rest)?)
+            }
+            Self::SILENCE => Self::Silence(u32::from_le_bytes(*rest.split_off(..4)?.as_array()?)),
             _ => return None,
         };
         rest.is_empty().then_some(packet)
@@ -304,10 +348,15 @@ impl Packet {
 /// The packet of a message, or `None` if it has to go in parts. Fails if a script can't send it.
 pub fn message(script: &str, name: &str, data: &[u8]) -> Result<Option<Packet>, String> {
     put_script(&mut vec![], script)?;
-    put_name(&mut vec![], "message's name", name)?;
-    check_size(data.len(), MOST_MESSAGE)?;
+    check_message(name, data.len())?;
     let is_small = data.len() <= MOST_DATA;
     Ok(is_small.then(|| Packet::small(Kind::Message, script.into(), name.into(), data.into())))
+}
+
+/// Fails if no script may send a message with this name and so many bytes.
+pub fn check_message(name: &str, size: usize) -> Result<(), String> {
+    put_name(&mut vec![], "message's name", name)?;
+    check_size(size, MOST_MESSAGE)
 }
 
 /// Fails if a script can't have a value under this key.
@@ -318,6 +367,11 @@ pub fn check_key(script: &str, key: &str) -> Result<(), String> {
     }
     put_script(&mut vec![], script)?;
     put_name(&mut vec![], "key", key)
+}
+
+/// Fails if a script can't give a text on the screen this name.
+pub fn check_text_name(name: &str) -> Result<(), String> {
+    put_name(&mut vec![], "text's name", name)
 }
 
 fn check_size(size: usize, most: usize) -> Result<(), String> {
@@ -375,12 +429,12 @@ fn put_script(content: &mut Vec<u8>, script: &str) -> Result<(), String> {
 }
 
 /// A text of less than 256 bytes, with its size in front.
-fn put_text(content: &mut Vec<u8>, text: &str) {
+pub(crate) fn put_text(content: &mut Vec<u8>, text: &str) {
     content.push(text.len() as u8);
     content.extend(text.as_bytes());
 }
 
-fn take_text(rest: &mut &[u8], most: usize) -> Option<String> {
+pub(crate) fn take_text(rest: &mut &[u8], most: usize) -> Option<String> {
     let size = usize::from(*rest.split_off_first()?);
     let text = rest.split_off(..size).filter(|_| size <= most)?;
     String::from_utf8(text.to_vec()).ok()
@@ -388,9 +442,15 @@ fn take_text(rest: &mut &[u8], most: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use krp_script_hook_sdk::{Conditions, Weather};
+    use krp_script_hook_sdk::{Conditions, HudPart, KartValue, Weather};
 
     use super::*;
+
+    const TONE: Tone = Tone {
+        frequency: 256.0,
+        seconds: 0.5,
+        volume: 1.0,
+    };
 
     fn message(name: &str, data: &[u8]) -> Packet {
         Packet::Message {
@@ -425,6 +485,15 @@ mod tests {
         let record = Record::from(&Weather::new(Conditions::RAIN));
         let weather = Packet::Weather(record).to_server().unwrap();
         assert_eq!(weather, [&[10, 0, 0, 0][..], &record.encode()].concat());
+        let hold = Packet::Hold(Act::HideHud(HudPart::NAMES));
+        assert_eq!(hold.to_server().unwrap(), [11, 0, 0, 0, 2, 1, 0, 0, 0]);
+        let release = Packet::Release(Thing::KartValue(KartValue::POWER));
+        assert_eq!(release.to_server().unwrap(), [12, 0, 0, 0, 1, 102, 0, 0, 0]);
+        let tone = Packet::Tone(3, TONE).to_server().unwrap();
+        assert_eq!(
+            tone,
+            b"\x0D\0\0\0\x03\0\0\0\0\0\x80\x43\0\0\0\x3F\0\0\x80\x3F"
+        );
     }
 
     #[test]
@@ -439,7 +508,7 @@ mod tests {
 
     #[test]
     fn the_version_of_the_server_comes_with_the_permission() {
-        assert_eq!(Permission::version(&Permission::Allowed.encode()), 3);
+        assert_eq!(Permission::version(&Permission::Allowed.encode()), 4);
         assert_eq!(Permission::version(&[1, 0, 0, 0, 1, 0, 0, 0]), 1);
         assert_eq!(Permission::version(&[9, 0]), 1);
     }
@@ -484,6 +553,10 @@ mod tests {
             Packet::Part { data: vec![7; 960] },
             Packet::Part { data: vec![7] },
             Packet::Weather(Record::from(&Weather::new(Conditions::RAIN))),
+            Packet::Hold(Act::KartValue(KartValue::POWER, 0.5)),
+            Packet::Release(Thing::Text(7)),
+            Packet::Tone(3, TONE),
+            Packet::Silence(3),
         ] {
             let sent = packet.to_server().unwrap();
             assert_eq!(Packet::from_player(&sent), Some(packet));
@@ -550,8 +623,11 @@ mod tests {
             &[&[10, 0, 0, 0][..], &rain[..23]].concat(),
             &[&[10, 0, 0, 0][..], &rain, &[0]].concat(),
             &[&[10, 0, 0, 0][..], &rain[..12], &[0; 4], &rain[16..]].concat(),
+            // Something held with more behind it, and a tone of no length
+            &[11, 0, 0, 0, 2, 1, 0, 0, 0, 0],
+            &[&[13, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0x80, 0x43][..], &[0; 8]].concat(),
             // A number that doesn't exist, one that is negative, and a text that isn't UTF-8
-            &[11, 0, 0, 0, 1, b's'],
+            &[15, 0, 0, 0, 1, b's'],
             &[0xFF, 0xFF, 0xFF, 0xFF, 1, b's'],
             &[2, 0, 0, 0, 2, 0xC3, 0x28],
             &[0xFF; 1000],
@@ -562,8 +638,8 @@ mod tests {
 
     #[test]
     fn a_permission_has_its_place_in_the_packet() {
-        assert_eq!(Permission::Allowed.encode(), [3, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(Permission::Forbidden.encode(), [3, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(Permission::Allowed.encode(), [4, 0, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(Permission::Forbidden.encode(), [4, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

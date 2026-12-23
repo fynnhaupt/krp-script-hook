@@ -63,6 +63,17 @@ pub fn line(text: &str, most: usize) -> Result<CString, String> {
     Ok(line)
 }
 
+/// As much of a text from its start as fits into this many bytes for the game.
+pub fn cut(text: &str, most: usize) -> String {
+    let mut size = 0;
+    text.chars()
+        .take_while(|character| {
+            size += encode(character.encode_utf8(&mut [0; 4])).as_bytes().len();
+            size <= most
+        })
+        .collect()
+}
+
 /// A path for the game, which finds only files whose names its code page has. Windows may know
 /// another one by a short name.
 pub fn path(path: &Path) -> Option<CString> {
@@ -127,6 +138,16 @@ mod tests {
         assert_eq!(line(&"x".repeat(99), 99).unwrap().as_bytes().len(), 99);
         assert!(line(&"x".repeat(100), 99).is_err());
         assert!(line("two\nlines", 99).is_err());
+    }
+
+    #[test]
+    fn a_text_is_cut_to_what_fits() {
+        assert_eq!(cut("Kart 7", 6), "Kart 7");
+        assert_eq!(cut("Kart 7", 4), "Kart");
+        // Becomes a question mark or some bytes, depending on the PC
+        let long = cut(&"\u{4e00}".repeat(100), 99);
+        assert!((24..=99).contains(&long.chars().count()));
+        assert!(line(&long, 99).is_ok());
     }
 
     #[test]
