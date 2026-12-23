@@ -63,8 +63,12 @@ What scripts draw over the finished picture, in units of which the screen is 108
 _Avoid_: HUD (that is the game's own)
 
 **Hotkey**:
-A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered it. Not a control, which the player binds in the game.
+A key, with Ctrl, Shift or Alt if wanted, that calls the script that registered it. An input of a controller can be one too, as a controller hotkey. Not a control, which the player binds in the game.
 _Avoid_: shortcut, key binding
+
+**Controller**:
+A wheel, pad, joystick or set of pedals that the game reads, by DirectInput or through one of its input plugins. Its axes, sliders, buttons, hats and dials are its inputs.
+_Avoid_: gamepad, joystick (for all of them), device
 
 **Hold**:
 What a script does with something that has one owner at a time, such as a driving control or gravity: it stays as the script sets it, other scripts are refused, and it goes back when the script releases it or stops. Forces and torques on a kart are held too, but have no single owner: those of all scripts add up.

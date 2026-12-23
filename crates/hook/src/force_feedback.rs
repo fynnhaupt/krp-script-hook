@@ -24,6 +24,7 @@ const IS_ON: usize = 0x94;
 const LIMIT: usize = 0x9C;
 const STATE: usize = 0xA8;
 const RUNNING: i32 = 2;
+/// To the left if positive, unlike the steering and what scripts see.
 const FORCE: usize = 0xB0;
 
 /// A third of what a motor can do at the usual strength.
@@ -119,7 +120,8 @@ pub fn change(call: &mut EngineCall) {
     }
     // SAFETY: the game passes two numbers.
     let [first, second] = unsafe { game.read_unaligned() };
-    SENT.set([first + force, second]);
+    // The game's force points to the left if positive
+    SENT.set([first - force, second]);
     call.set_pointer(1, SENT.with(Cell::as_ptr) as usize);
 }
 
@@ -131,7 +133,7 @@ pub fn read() -> Option<ForceFeedback> {
         && (number(bindings::DEVICE), number(bindings::KIND)) == (bindings::JOYSTICK, 0)
         && controllers::has_effect(number(bindings::DEVICE_INDEX), number(bindings::INPUTS));
     (has_wheel && HAS_FORCE.get()).then(|| ForceFeedback {
-        force: float(&record, FORCE),
+        force: -float(&record, FORCE),
         limit: float(&record, LIMIT).abs(),
     })
 }
