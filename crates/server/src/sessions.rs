@@ -131,27 +131,29 @@ pub fn laps(number: i32) -> Vec<Lap> {
         .unwrap_or_default()
 }
 
-/// The game's own function doesn't check whether the driver is out already.
-fn check_disqualify(
+/// `deed` is what can only be done in a race.
+fn check_race(
     event: EventKind,
     session: SessionKind,
     is_here: bool,
-    state: DriverState,
-) -> Result<(), &'static str> {
+    deed: &str,
+) -> Result<(), String> {
     if event != EventKind::RACE {
-        Err("a testing day has no races, and only in a race can a driver be disqualified")
+        Err(format!(
+            "a testing day has no races, and only in a race can a driver {deed}"
+        ))
     } else if !session.is_race() {
-        Err("a driver can only be disqualified in a race, and none runs")
+        Err(format!("a driver can only {deed} in a race, and none runs"))
     } else if !is_here {
-        Err("no driver has this race number")
-    } else if state == DriverState::DISQUALIFIED {
-        Err("this driver is disqualified already")
+        Err("no driver has this race number".into())
     } else {
         Ok(())
     }
 }
 
-pub fn disqualify(number: i32) -> Result<(), String> {
+/// The race that runs, and whether this driver is still in it. An error if that isn't a driver in a
+/// race.
+pub fn in_race(number: i32, deed: &str) -> Result<(Current, DriverState), String> {
     let Some(now) = current() else {
         return Err("there is no server".into());
     };
@@ -159,8 +161,19 @@ pub fn disqualify(number: i32) -> Result<(), String> {
         && drivers()
             .iter()
             .any(|driver| driver.number == number && driver.is_connected);
-    let state = with_karts().map_or(DriverState::RACING, |now| now.driver_state(number).0);
-    check_disqualify(event_kind(), now.kind(), is_here, state)?;
+    check_race(event_kind(), now.kind(), is_here, deed)?;
+    if !now.is_in_use {
+        return Err("this race has no drivers yet".into());
+    }
+    Ok((now, now.driver_state(number).0))
+}
+
+/// The game's own function doesn't check whether the driver is out already.
+pub fn disqualify(number: i32) -> Result<(), String> {
+    let (_, state) = in_race(number, "be disqualified")?;
+    if state == DriverState::DISQUALIFIED {
+        return Err("this driver is disqualified already".into());
+    }
     // SAFETY: the function has this signature and takes any race number.
     let failed = unsafe {
         let disqualify: unsafe extern "C" fn(c_int) -> c_int =
@@ -263,33 +276,23 @@ mod tests {
     }
 
     #[test]
-    fn disqualifies_only_in_a_race_and_only_once() {
-        let check = |event, session, is_here, state| {
-            check_disqualify(event, session, is_here, state).map_err(str::to_owned)
-        };
-        let (race, racing) = (EventKind::RACE, DriverState::RACING);
-        assert!(check(race, SessionKind::FINAL, true, racing).is_ok());
-        assert!(check(race, SessionKind::FINAL, true, DriverState::RETIRED).is_ok());
-        for (event, session, is_here, state, reason) in [
+    fn only_a_driver_in_a_race_can_be_judged() {
+        let race = EventKind::RACE;
+        let check =
+            |event, session, is_here| check_race(event, session, is_here, "be disqualified");
+        assert!(check(race, SessionKind::FINAL, true).is_ok());
+        for (event, session, is_here, reason) in [
             (
                 EventKind::TESTING,
                 SessionKind::TESTING,
                 true,
-                racing,
                 "testing day",
             ),
-            (race, SessionKind::PRACTICE, true, racing, "none runs"),
-            (race, SessionKind::WAITING, true, racing, "none runs"),
-            (race, SessionKind::FINAL, false, racing, "no driver"),
-            (
-                race,
-                SessionKind::FINAL,
-                true,
-                DriverState::DISQUALIFIED,
-                "already",
-            ),
+            (race, SessionKind::PRACTICE, true, "none runs"),
+            (race, SessionKind::WAITING, true, "none runs"),
+            (race, SessionKind::FINAL, false, "no driver"),
         ] {
-            let error = check(event, session, is_here, state).unwrap_err();
+            let error = check(event, session, is_here).unwrap_err();
             assert!(error.contains(reason), "{error}");
         }
     }

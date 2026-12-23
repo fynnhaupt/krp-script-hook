@@ -66,6 +66,10 @@ crate-type = ["cdylib"]
 name = "server_track_rotation"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "server_marshal"
+crate-type = ["cdylib"]
+
 [dependencies]
 
 [lints]

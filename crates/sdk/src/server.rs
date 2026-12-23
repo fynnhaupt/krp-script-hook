@@ -117,7 +117,7 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 
 use crate::context::{ask, check, fill, text};
-use crate::{Lap, Log, Result, Session, SessionKind, Standing, TrackInfo};
+use crate::{Lap, Log, Offence, Result, Session, SessionKind, Standing, TrackInfo};
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use data::*;
@@ -251,6 +251,39 @@ impl Context {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.kick)(self.script, player) })
     }
+
+    /// Removes a player from the server, who can't come back until the server has ended. A restart
+    /// of the event doesn't end the ban, and nothing else lifts it.
+    ///
+    /// For a ban that lasts, keep the [`guid`](Player::guid) in a file in the
+    /// [script's folder](Self::folder), and ban whom [`Event::PlayerJoined`] tells of with one from
+    /// it.
+    pub fn ban(&mut self, player: PlayerId) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.ban)(self.script, player) })
+    }
+
+    /// Whether a player is away, as the game counts it: no input for 300 seconds. A race doesn't
+    /// wait for such a driver.
+    pub fn is_away(&self, player: PlayerId) -> bool {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.is_away)(self.script, player) }
+    }
+}
+
+/// # The server
+impl Context {
+    /// The server itself: its name and places.
+    pub fn server(&self) -> Option<ServerInfo> {
+        self.ask(self.api.server)
+    }
+
+    /// Ends the server, as its button "Quit" does: a moment later all players are disconnected, and
+    /// every script gets [`Script::unload`]. Nothing starts it again by itself.
+    pub fn close_server(&mut self) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.close_server)(self.script) })
+    }
 }
 
 /// # Messages
@@ -335,6 +368,33 @@ impl Context {
     pub fn disqualify(&mut self, number: i32) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.disqualify)(self.script, number) })
+    }
+
+    /// Gives a driver a time penalty by race number: whole seconds, from 1 to 86,400, that count
+    /// into the race time, [`Standing::penalty`]. The players read it with the offence, and
+    /// [`Event::Penalty`] tells of it. Can't be taken back.
+    ///
+    /// # Errors
+    ///
+    /// Outside a race, for a driver who is out of it, and for one with five penalties already: the
+    /// game would disqualify for the sixth, which [`disqualify`](Self::disqualify) does openly.
+    pub fn give_penalty(&mut self, number: i32, offence: Offence, seconds: u32) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.give_penalty)(self.script, number, offence, seconds) })
+    }
+
+    /// Puts a driver to the last place by race number, as the game does for being too slow in the
+    /// rolling start. It counts only among drivers without a completed lap; from then on the game
+    /// goes by laps and times. So it is for offences at the start: later, use
+    /// [`give_penalty`](Self::give_penalty). Of several such drivers, the one dropped later is
+    /// behind. Can't be taken back.
+    ///
+    /// # Errors
+    ///
+    /// As for [`give_penalty`](Self::give_penalty), and for a driver who has completed a lap.
+    pub fn drop_to_last(&mut self, number: i32, offence: Offence) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.drop_to_last)(self.script, number, offence) })
     }
 
     /// Ends the session that runs, and starts this one 5 seconds later: practice, qualifying,
