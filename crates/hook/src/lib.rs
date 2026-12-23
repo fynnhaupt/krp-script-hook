@@ -1,8 +1,10 @@
 //! The DLL that Kart Racing Pro loads: it hooks into the game and loads the scripts.
 
+mod anchors;
 mod camera;
 mod chat;
 mod contacts;
+mod effects;
 pub mod events;
 mod flags;
 mod fonts;
@@ -20,6 +22,7 @@ mod mounts;
 mod objects;
 mod overlay;
 mod paint;
+mod particles;
 mod parts;
 mod permission;
 mod pit;
@@ -36,6 +39,7 @@ mod sounds;
 mod state;
 mod swap;
 mod time;
+mod trails;
 mod vehicle;
 mod view;
 mod watch;
@@ -103,6 +107,8 @@ fn on_engine_call(call: &mut EngineCall) -> bool {
             protect("the karts", karts::pose);
             // First, as it looks at what the game itself hides
             protect("objects on karts", objects::follow);
+            protect("particles", particles::draw);
+            protect("trails", trails::draw);
             protect("hidden parts", hidden::hide);
             IS_WORLD_DRAWN.set(true);
         }
@@ -155,6 +161,10 @@ fn frame() {
     karts::frame();
     objects::frame();
     lamps::frame();
+    let seconds = particles::world_time(elapsed);
+    particles::frame(seconds);
+    trails::frame(seconds);
+    effects::frame();
     host::frame(elapsed);
     camera::frame(elapsed);
     view::frame();
@@ -263,6 +273,7 @@ fn start(user_data_folder: &Path) -> Result<(), String> {
     }
 
     replay::init(user_data_folder);
+    trails::init(&folder);
 
     let game = std::env::current_exe().map_err(|error| error.to_string())?;
     let game_folder = game.parent().unwrap_or(Path::new(""));

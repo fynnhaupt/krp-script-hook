@@ -1,4 +1,4 @@
-//! The places on a kart that objects of scripts can be fixed to. They are read from the kart's
+//! The places on a kart that objects and particles of scripts can be fixed to. They are read from the kart's
 //! models after the game has posed them and before the engine draws them, so what is there never
 //! lags behind. The models are from `docs/research/kart-models.md`.
 
@@ -7,6 +7,7 @@ use std::ffi::c_int;
 use krp_script_hook_sdk::{Mount, Pose, Vec3};
 
 use crate::objects::{self, Matrix};
+use crate::vehicle::Refusal;
 use crate::{game, karts, looks, state};
 
 /// Works out where a part of a model is, with what the model hangs on and its animation.
@@ -24,7 +25,7 @@ const HELMET: usize = 0x874;
 // In a model
 const FLAGS: usize = 272;
 const IS_HIDDEN: u32 = 0x100;
-const MATRIX: usize = 284;
+pub const MATRIX: usize = 284;
 /// The view that doesn't show it, from engine call 94
 const HIDDEN_VIEW: usize = 6400;
 
@@ -36,7 +37,7 @@ pub struct Place {
     pub hidden_view: c_int,
 }
 
-fn pose([x, y, z, _]: Matrix) -> Pose {
+pub fn pose([x, y, z, _]: Matrix) -> Pose {
     let column = |index: usize| Vec3::new(x[index], y[index], z[index]);
     Pose {
         right: column(0),
@@ -64,6 +65,17 @@ pub fn is_there(kart: i32) -> bool {
     } else {
         state::is_there(kart)
     }
+}
+
+/// Refuses to fix something to a mount that there is none of.
+pub fn check(kart: i32, mount: Mount) -> Result<(), Refusal> {
+    if !Mount::ALL.contains(&mount) {
+        return Err(Refusal::Failed(format!("there is no {mount:?}")));
+    }
+    if !is_there(kart) {
+        return Err(Refusal::Failed(format!("there is no kart {kart}")));
+    }
+    Ok(())
 }
 
 /// Where a mount is, unless the kart doesn't show it.

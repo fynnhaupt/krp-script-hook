@@ -7,10 +7,11 @@ mod dash;
 mod stream;
 
 use krp_script_hook_sdk::{
-    Aid, Align, Camera, Color, Conditions, Context, Control, Event, Focus, Font, GameSound, Ghost,
-    GhostPose, Hotkey, HudPart, Image, KartControls, KartLook, KartPart, KartValue, Key, Lamp,
-    LampLight, Light, Mount, Playback, PlayingSound, Pose, Result, Script, SessionKind,
-    SessionPlan, SetupChange, SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Vec3,
+    Aid, Align, Camera, Color, Conditions, Context, Control, EffectLook, Event, Focus, Font,
+    GameEffect, GameSound, Ghost, GhostPose, Hotkey, HudPart, Image, KartControls, KartLook,
+    KartPart, KartValue, Key, Lamp, LampLight, Light, Mount, ParticleImage, ParticleLook,
+    Particles, Playback, PlayingSound, Pose, Result, Script, SessionKind, SessionPlan, SetupChange,
+    SetupItem, Sound, SoundGroup, SpawnedKart, Telemetry, TimeSpan, Trail, TrailLook, Vec3,
     ViewValue, Weather, WorldObject, WorldValue, script,
 };
 
@@ -35,6 +36,8 @@ struct TestScript {
 struct World {
     objects: Vec<WorldObject>,
     lamps: Vec<Lamp>,
+    particles: Vec<Particles>,
+    trails: Vec<Trail>,
     karts: Vec<SpawnedKart>,
     ghosts: Vec<Ghost>,
     /// Where to draw every kind of shape
@@ -528,6 +531,7 @@ fn change_world(world: &mut World, context: &mut Context, arguments: &[String]) 
             Ok(())
         }
         "object" => return change_object(world, context, &arguments[1..]),
+        "effect" => return change_effect(world, context, &arguments[1..]),
         "free" => {
             *world = World::default();
             Ok(())
@@ -630,6 +634,161 @@ fn lamp(numbers: &[f32]) -> Option<LampLight> {
             number(7).unwrap_or_default(),
         ),
         angle: number(8).unwrap_or_default(),
+    })
+}
+
+/// Particles, trails and the game's own effects: a word for the function, then names and numbers.
+fn change_effect(world: &mut World, context: &mut Context, arguments: &[String]) -> Option<String> {
+    let [function, rest @ ..] = arguments else {
+        return None;
+    };
+    let name = rest.first().map(String::as_str).unwrap_or_default();
+    let numbers: Vec<f32> = rest.iter().filter_map(|text| text.parse().ok()).collect();
+    let number = |index: usize| numbers.get(index).copied();
+    let vector = |first: usize| {
+        Some(Vec3::new(
+            number(first)?,
+            number(first + 1)?,
+            number(first + 2)?,
+        ))
+    };
+    let color = |first: usize| {
+        let color = Color::rgb(number(first)?, number(first + 1)?, number(first + 2)?);
+        Some(color.alpha(number(first + 3)?))
+    };
+    let ready = |name: &str| {
+        Some(match name {
+            "smoke" => (ParticleImage::SMOKE, ParticleLook::SMOKE),
+            "exhaust" => (ParticleImage::EXHAUST, ParticleLook::SMOKE),
+            "dust" => (ParticleImage::DUST, ParticleLook::DUST),
+            "sparks" => (ParticleImage::GLOWING, ParticleLook::SPARKS),
+            "confetti" => (ParticleImage::PLAIN, ParticleLook::CONFETTI),
+            _ => return None,
+        })
+    };
+    let result = match function.as_str() {
+        // new <kind> x y z [red green blue alpha]
+        "new" => {
+            let (image, mut look) = ready(name)?;
+            if let Some(color) = color(3) {
+                look.start_color = color;
+                look.end_color = color.alpha(look.end_color.alpha);
+            }
+            context
+                .create_particles(image, &look, &Pose::upright(vector(0)?, 0.0))
+                .map(|new| world.particles.push(new))
+        }
+        // file <path> x y z frames
+        "file" => {
+            let image = ParticleImage {
+                path: name,
+                frames: number(3)? as u32,
+                glows: false,
+            };
+            context
+                .create_particles(image, &ParticleLook::DUST, &Pose::upright(vector(0)?, 0.0))
+                .map(|new| world.particles.push(new))
+        }
+        // full count size x y z distance: sources with 1,000 particles each, beside each other
+        "full" => {
+            let look = ParticleLook {
+                rate: 250.0,
+                life: 4.0,
+                start_size: number(1)?,
+                end_size: number(1)?,
+                area: Vec3::new(4.0, 2.0, 4.0),
+                ..ParticleLook::SMOKE
+            };
+            for index in 0..number(0)? as u32 {
+                let at = vector(2)? + Vec3::new(index as f32 * number(5)?, 0.0, 0.0);
+                match context.create_particles(ParticleImage::SMOKE, &look, &Pose::upright(at, 0.0))
+                {
+                    Ok(new) => world.particles.push(new),
+                    Err(error) => return Some(format!("ERROR {error}")),
+                }
+            }
+            Ok(())
+        }
+        // look <kind> number rate size gravity
+        "look" => {
+            let (_, look) = ready(name)?;
+            let look = ParticleLook {
+                rate: number(1)?,
+                end_size: number(2)?,
+                gravity: number(3)?,
+                ..look
+            };
+            world.particles.get_mut(number(0)? as usize)?.set(&look)
+        }
+        "burst" => {
+            let count = number(1)? as u32;
+            world.particles.get_mut(number(0)? as usize)?.burst(count);
+            Ok(())
+        }
+        "place" => {
+            let pose = Pose::upright(vector(1)?, 0.0);
+            world.particles.get_mut(number(0)? as usize)?.place(&pose);
+            Ok(())
+        }
+        // attach number kart mount x y z
+        "attach" => world.particles.get_mut(number(0)? as usize)?.attach(
+            number(1)? as i32,
+            Mount(number(2)? as i32),
+            &Pose::upright(vector(3)?, 0.0),
+        ),
+        // on number object x y z
+        "on" => {
+            let object = world.objects.get(number(1)? as usize)?;
+            let pose = Pose::upright(vector(2)?, 0.0);
+            let source = world.particles.get_mut(number(0)? as usize)?;
+            source.attach_to(object, &pose)
+        }
+        "drop" => {
+            let _ = world.particles.remove(number(0)? as usize);
+            Ok(())
+        }
+        // trail width life red green blue alpha
+        "trail" => context
+            .create_trail(&TrailLook {
+                width: number(0)?,
+                life: number(1)?,
+                color: color(2)?,
+            })
+            .map(|new| world.trails.push(new)),
+        // follow number kart mount x y z
+        "follow" => world.trails.get_mut(number(0)? as usize)?.attach(
+            number(1)? as i32,
+            Mount(number(2)? as i32),
+            &Pose::upright(vector(3)?, 0.0),
+        ),
+        "extend" => {
+            let trail = world.trails.get_mut(number(0)? as usize)?;
+            trail.extend(vector(1)?, Vec3::new(0.0, 1.0, 0.0));
+            Ok(())
+        }
+        "end" => {
+            world.trails.get_mut(number(0)? as usize)?.end();
+            Ok(())
+        }
+        // hold effect amount size life red green blue alpha
+        "hold" => context.hold_effect(
+            GameEffect(number(0)? as i32),
+            &EffectLook {
+                amount: number(1)?,
+                size: number(2)?,
+                life: number(3)?,
+                color: color(4)?,
+            },
+        ),
+        "release" => {
+            context.release_effect(GameEffect(number(0)? as i32));
+            Ok(())
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => "ok".to_owned(),
+        Err(error) => format!("ERROR {error}"),
     })
 }
 
