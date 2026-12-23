@@ -211,7 +211,7 @@ pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
 }
 
 /// For what only has steps, such as on and off.
-fn check_whole(value: f32) -> Result {
+pub fn check_whole(value: f32) -> Result {
     if value == value.round() {
         Ok(())
     } else {

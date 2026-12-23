@@ -98,6 +98,7 @@ pub mod runtime;
 pub mod server;
 mod session;
 mod sound;
+mod view;
 mod world;
 
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
@@ -111,6 +112,7 @@ pub use panel::{Panel, Ui};
 pub use replay::*;
 pub use session::*;
 pub use sound::*;
+pub use view::*;
 pub use world::*;
 
 /// A script. Register it with [`script!`].

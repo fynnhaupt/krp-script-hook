@@ -327,3 +327,35 @@ fn a_server_script_is_told_apart() {
         "ERROR misplaced is a script for a dedicated server"
     ));
 }
+
+#[test]
+fn a_part_of_the_hud_belongs_to_one_script_until_that_is_gone() {
+    let game = Game::new("hud");
+    game.install("painter", &built("test_script"));
+    game.install("rival", &built("test_script"));
+    host::start_all();
+    game.command("painter", "view hud 0 0\nview hold 1 80");
+    assert_eq!(logged("painter"), ["hud 0 0: ok", "hold 1 80: ok"]);
+    for line in ["view hud 0 1", "view hold 1 90"] {
+        game.command("rival", line);
+        let answer = logged("rival").pop().unwrap();
+        assert!(answer.contains("painter"), "{answer}");
+    }
+    game.command("painter", "panic");
+    game.command("rival", "view hud 0 1\nview hold 1 90");
+    let lines = logged("rival");
+    assert_eq!(lines[2..], ["hud 0 1: ok", "hold 1 90: ok"]);
+}
+
+#[test]
+fn without_the_game_nothing_can_be_hidden_watched_or_photographed() {
+    let game = Game::new("no-view");
+    game.install("blind", &built("test_script"));
+    host::start_all();
+    for line in ["view hide 2 0", "view watch 0 0 0", "view shot pictures"] {
+        game.command("blind", line);
+        let answer = logged("blind").pop().unwrap();
+        assert!(answer.contains("ERROR"), "{answer}");
+    }
+    assert!(!game.scripts.join("blind/pictures").exists());
+}

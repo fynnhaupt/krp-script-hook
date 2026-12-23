@@ -10,16 +10,17 @@ use krp_script_hook_host::scripts::{
 use krp_script_hook_sdk::abi::{self, Api, Bytes, Call, Level, ScriptId, Status, Str};
 use krp_script_hook_sdk::{
     Aid, Button, Camera, ChatLine, Color, Control, Driver, Event, Focus, Font, GameSound,
-    GhostPose, Ground, Hotkey, ImageInfo, Kart, KartControls, KartLook, KartState, KartValue, Key,
-    Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit, Replay, Segment, Session,
-    SessionPlan, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup, Standing, Telemetry,
-    Text, TimeSpan, TrackInfo, TrackPosition, Vec3, Weather, WorldShape, WorldValue, server,
+    GhostPose, Ground, Hotkey, HudPart, ImageInfo, Kart, KartControls, KartLook, KartPart,
+    KartState, KartValue, Key, Lap, Light, Mouse, ObjectShape, Playback, Player, Pose, RayHit,
+    Replay, Segment, Session, SessionPlan, SetupChange, SetupChoices, SetupItem, Shape, SoundGroup,
+    Standing, Telemetry, Text, TimeSpan, TrackInfo, TrackPosition, Vec3, ViewValue, Weather,
+    WorldShape, WorldValue, server,
 };
 
 use crate::vehicle::{self, Refusal};
 use crate::{
-    camera, chat, input, karts, log, looks, messages, objects, race, replay, scene, screen, setup,
-    sounds, state, time, weather,
+    camera, chat, hidden, input, karts, log, looks, messages, objects, race, replay, scene, screen,
+    screenshot, setup, sounds, state, time, view, watch, weather,
 };
 pub use krp_script_hook_host::scripts::{frame, has_scripts, running, start_all, stop_all};
 
@@ -138,6 +139,15 @@ static API: Api = Api {
     hold_paints: api_hold_paints,
     release_paints: api_release_paints,
     send_message: api_send_message,
+    hold_hud: api_hold_hud,
+    release_hud: api_release_hud,
+    hold_view_value: api_hold_view_value,
+    release_view_value: api_release_view_value,
+    hold_hidden: api_hold_hidden,
+    release_hidden: api_release_hidden,
+    take_screenshot: api_take_screenshot,
+    hold_watch_point: api_hold_watch_point,
+    release_watch_point: api_release_watch_point,
 };
 
 static KIND: Kind = Kind {
@@ -172,6 +182,9 @@ fn forget(id: ScriptId) {
     looks::remove(id);
     weather::release_light(id);
     weather::release_weather(id);
+    view::remove(id);
+    hidden::remove(id);
+    watch::release(id);
 }
 
 /// Tells every script what happened.
@@ -737,6 +750,43 @@ unsafe extern "C" fn api_release_paints(id: ScriptId, kart: i32) {
 
 unsafe extern "C" fn api_restore_sound(id: ScriptId, kart: i32, what: GameSound, sample: i32) {
     ask((), || sounds::restore(id, kart, what, sample));
+}
+
+unsafe extern "C" fn api_hold_hud(id: ScriptId, part: HudPart, is_shown: bool) -> Status {
+    attempt(id, || view::hold_hud(id, part, is_shown))
+}
+
+unsafe extern "C" fn api_release_hud(id: ScriptId, part: HudPart) {
+    ask((), || view::release_hud(id, part));
+}
+
+unsafe extern "C" fn api_hold_view_value(id: ScriptId, value: ViewValue, amount: f32) -> Status {
+    attempt(id, || view::hold_value(id, value, amount))
+}
+
+unsafe extern "C" fn api_release_view_value(id: ScriptId, value: ViewValue) {
+    ask((), || view::release_value(id, value));
+}
+
+unsafe extern "C" fn api_hold_hidden(id: ScriptId, kart: i32, part: KartPart) -> Status {
+    attempt(id, || hidden::hold(id, kart, part))
+}
+
+unsafe extern "C" fn api_release_hidden(id: ScriptId, kart: i32, part: KartPart) {
+    ask((), || hidden::release(id, kart, part));
+}
+
+unsafe extern "C" fn api_take_screenshot(id: ScriptId, folder: Str) -> Status {
+    // SAFETY: the script passes a valid text.
+    attempt(id, || screenshot::take(&unsafe { in_folder(id, folder) }))
+}
+
+unsafe extern "C" fn api_hold_watch_point(id: ScriptId, point: Vec3) -> Status {
+    attempt(id, || watch::hold(id, point))
+}
+
+unsafe extern "C" fn api_release_watch_point(id: ScriptId) {
+    ask((), || watch::release(id));
 }
 
 /// Makes something and gives the script its number.
