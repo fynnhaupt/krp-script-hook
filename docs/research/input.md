@@ -496,7 +496,7 @@ There is no other steering aid in the game module. The engine limits the steerin
 - The field `0x24AD8` holds more than these: the engine itself sets `1` and `2` for the hand that shifts up and down, `9` for the front brake and `10` for covering the airbox (`0x1d5a80`; for the last, see [engine-and-drivetrain.md](engine-and-drivetrain.md#hand-over-the-air-box)). While one of them runs, no gesture starts.
 - Tucking, and the gestures `5`, `6` and `8`, keep the head from turning.
 - The amount comes from the look angle of the camera (`0x66C884`, degrees): half at 60°, full at 150°.
-- Put into the game's own 511 by a script, all six started (`0x24AD8` showed the action), and `3` ended with it. For a spawned kart, to which the game sends nothing, one call of 511 is enough (observed, 2026-12-23).
+- Put into the game's own 511 by a script, all six started (`0x24AD8` showed the action), and `3` ended with it. For a spawned kart, to which the game sends nothing, one call of 511 is enough: `3` stayed for the 6 s it was watched, the others ended by themselves after 1 to 2.5 s (observed, 2026-12-23).
 - Observed: while a key bound to `CTRL_RAISEARM` was held, `0x24AD8` was `3`; after it was let go, it went back to `0`.
 
 ## Force feedback

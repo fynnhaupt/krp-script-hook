@@ -1,5 +1,5 @@
-//! Places on the track that push the kart: F9 lays a boost strip where the kart stands, along its
-//! direction, F10 a soft area that brakes it, and F11 clears them all.
+//! Places on the track that push the kart: F4 lays a boost strip where the kart stands, along its
+//! direction, F5 a soft area that brakes it, and F6 clears them all.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example boosts`, and copy
 //! `target\release\examples\boosts.dll` to `scripts\boosts\boosts.dll` in the game's folder.
@@ -73,7 +73,7 @@ impl Boosts {
 
 impl Script for Boosts {
     fn load(context: &mut Context) -> Result<Self> {
-        for key in [Key::F9, Key::F10, Key::F11] {
+        for key in [Key::F4, Key::F5, Key::F6] {
             context.register_hotkey(key)?;
         }
         Ok(Self {
@@ -83,7 +83,7 @@ impl Script for Boosts {
     }
 
     fn hotkey(&mut self, context: &mut Context, hotkey: Hotkey) {
-        if hotkey.key == Key::F11 {
+        if hotkey.key == Key::F6 {
             self.areas.clear();
         } else if let Some(state) = context
             .player_kart()
@@ -91,7 +91,7 @@ impl Script for Boosts {
         {
             self.areas.push(Area {
                 pose: state.pose,
-                is_boost: hotkey.key == Key::F9,
+                is_boost: hotkey.key == Key::F4,
             });
         }
     }
