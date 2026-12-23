@@ -11,8 +11,9 @@ use crate::{Color, Pose, Result, Vec3};
 /// What the particles of one [source](Context::create_particles) look like and how they fly. Start
 /// from one of the ready ones, such as [`SMOKE`](Self::SMOKE), and change what you want.
 ///
-/// A source has room for 1,000 particles at a time, so [`rate`](Self::rate) times
-/// [`life`](Self::life) may be at most that.
+/// A source has room for 1,000 particles at a time, and for fewer large ones, as all of them
+/// together cover at most 2,000 square metres: 320 of 2.5 metres, or 5 of 20. A streak counts with
+/// its length. [`rate`](Self::rate) times [`life`](Self::life) may be at most what there is room for.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleLook {
@@ -324,8 +325,7 @@ impl Context {
     /// Karts, walls and the ground hide particles but don't stop them.
     ///
     /// All scripts together have 64 sources. What costs time is not the number of particles but the
-    /// part of the picture they cover: a hundred large ones right in front of the camera cost more
-    /// than thousands of small ones.
+    /// part of the picture they cover, one over the other.
     pub fn create_particles(
         &mut self,
         image: ParticleImage,

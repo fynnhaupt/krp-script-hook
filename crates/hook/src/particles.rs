@@ -27,6 +27,9 @@ const MOST_SOURCES: usize = 64;
 /// In each source, as many as the game has of a kind.
 const MOST_PARTICLES: usize = 1_000;
 const LARGEST: f32 = 20.0;
+/// How much all particles of a source may cover at a time, in square metres. What costs time is
+/// drawing one over the other: 64,000 of 20 m each left 9 frames per second of 165.
+const MOST_AREA: f32 = 2_000.0;
 /// How much of the life and the speed is up to chance.
 const VARIATION: f32 = 0.2;
 /// The longest step, for a game that stood still.
@@ -99,6 +102,15 @@ pub fn check_color(color: Color) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// How many particles of this look a source has room for.
+fn room(look: &ParticleLook) -> usize {
+    let size = look.start_size.max(look.end_size);
+    let speed = look.velocity.length() + look.gravity.abs() * look.life;
+    let area = size * (size + speed * look.streak);
+    // Without a size it is infinite, which becomes the largest number
+    MOST_PARTICLES.min((MOST_AREA / area) as usize)
+}
+
 fn check(look: &ParticleLook) -> Result<(), Refusal> {
     vehicle::check_range(look.rate, 0.0..=MOST_PARTICLES as f32)?;
     vehicle::check_range(look.life, 0.05..=60.0)?;
@@ -116,9 +128,11 @@ fn check(look: &ParticleLook) -> Result<(), Refusal> {
     vehicle::check_range(look.gravity, -100.0..=100.0)?;
     vehicle::check_range(look.drag, 0.0..=100.0)?;
     vehicle::check_range(look.streak, 0.0..=1.0)?;
-    if look.rate * look.life > MOST_PARTICLES as f32 {
+    let room = room(look);
+    if look.rate * look.life > room as f32 {
         return Err(Refusal::Failed(format!(
-            "{} particles per second for {} seconds are more than {MOST_PARTICLES}",
+            "{} particles per second for {} seconds are more than the {room} that a source has \
+             room for in their size",
             look.rate, look.life
         )));
     }
@@ -229,7 +243,7 @@ impl Source {
     }
 
     fn add(&mut self, pose: &Pose, from: Vec3, age: f32) {
-        if self.particles.len() >= MOST_PARTICLES {
+        if self.particles.len() >= room(&self.look) {
             return;
         }
         let look = &self.look;
@@ -358,6 +372,7 @@ pub fn set(script: ScriptId, number: u32, look: &ParticleLook) -> Result<(), Ref
     check(look)?;
     let drawer = change(script, number, |source| {
         source.look = *look;
+        source.particles.truncate(room(look));
         source.drawer
     })?;
     set_streak(drawer, look.streak);
@@ -475,6 +490,8 @@ mod tests {
     const STILL: ParticleLook = ParticleLook {
         rate: 100.0,
         life: 1.0,
+        start_size: 0.5,
+        end_size: 0.5,
         velocity: Vec3::new(0.0, 0.0, 0.0),
         area: Vec3::new(0.0, 0.0, 0.0),
         gravity: 0.0,
@@ -538,6 +555,29 @@ mod tests {
         source.burst = MOST_PARTICLES;
         source.step(0.01, at(0.0));
         assert_eq!(source.particles.len(), MOST_PARTICLES);
+    }
+
+    #[test]
+    fn large_ones_have_less_room() {
+        let sized = |end_size: f32| ParticleLook { end_size, ..STILL };
+        assert_eq!(room(&sized(0.0)), MOST_PARTICLES);
+        assert_eq!(room(&sized(1.0)), MOST_PARTICLES);
+        assert_eq!(room(&sized(10.0)), 20);
+        assert_eq!(room(&sized(20.0)), 5);
+        let streaks = ParticleLook {
+            streak: 1.0,
+            velocity: Vec3::new(0.0, 199.0, 0.0),
+            ..sized(1.0)
+        };
+        assert_eq!(room(&streaks), 10);
+        assert!(check(&sized(10.0)).is_err(), "100 would be there");
+        let mut source = source(ParticleLook {
+            rate: 0.0,
+            ..sized(10.0)
+        });
+        source.burst = 30;
+        source.step(0.0, at(0.0));
+        assert_eq!(source.particles.len(), 20);
     }
 
     #[test]

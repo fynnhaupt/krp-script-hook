@@ -695,13 +695,15 @@ fn change_effect(world: &mut World, context: &mut Context, arguments: &[String])
                 .create_particles(image, &ParticleLook::DUST, &Pose::upright(vector(0)?, 0.0))
                 .map(|new| world.particles.push(new))
         }
-        // full count size x y z distance: sources with 1,000 particles each, beside each other
+        // full count size x y z distance: sources with as many particles as there is room for
         "full" => {
+            let size = number(1)?;
+            let most = (2_000.0 / (size * size)).min(1_000.0).floor();
             let look = ParticleLook {
-                rate: 250.0,
+                rate: most / 4.0,
                 life: 4.0,
-                start_size: number(1)?,
-                end_size: number(1)?,
+                start_size: size,
+                end_size: size,
                 area: Vec3::new(4.0, 2.0, 4.0),
                 ..ParticleLook::SMOKE
             };

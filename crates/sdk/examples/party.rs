@@ -1,4 +1,4 @@
-//! F9 lets it rain confetti over the kart, puts a coloured trail behind it and turns the smoke of all
+//! K lets it rain confetti over the kart, puts a coloured trail behind it and turns the smoke of all
 //! tyres pink, and ends that again. Every valid lap throws up sparks where the kart is.
 //!
 //! Build it with `cargo build --release -p krp-script-hook-sdk --example party`, and copy
@@ -78,7 +78,7 @@ fn celebrate(context: &mut Context, kart: i32) -> Result<Option<Particles>> {
 
 impl Script for Party {
     fn load(context: &mut Context) -> Result<Self> {
-        context.register_hotkey(Key::F9)?;
+        context.register_hotkey(Key::K)?;
         Ok(Self::default())
     }
 
