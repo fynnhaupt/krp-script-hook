@@ -11,6 +11,10 @@ name = "mascot"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "party"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "hello"
 crate-type = ["cdylib"]
 
@@ -63,6 +67,10 @@ name = "announcer"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "rough_ground"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "server_announcer"
 crate-type = ["cdylib"]
 
@@ -88,6 +96,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "server_showers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "server_ghost_start"
 crate-type = ["cdylib"]
 
 [[example]]

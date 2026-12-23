@@ -11,10 +11,11 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_int;
 
 pub use krp_script_hook_host::scripts::Refusal;
-use krp_script_hook_host::weather;
+use krp_script_hook_host::{kart, weather};
 use krp_script_hook_sdk::abi::ScriptId;
 use krp_script_hook_sdk::{Aid, Control, KartValue, Pose, TorquePoint, Vec3, WorldValue};
 
+use crate::acts::SERVER;
 use crate::game::{self, EngineCall};
 use crate::{forces, karts, state};
 
@@ -259,11 +260,7 @@ pub fn check_range(value: f32, range: std::ops::RangeInclusive<f32>) -> Result {
 
 /// For what only has steps, such as on and off.
 pub fn check_whole(value: f32) -> Result {
-    if value == value.round() {
-        Ok(())
-    } else {
-        Err(Refusal::Failed(format!("{value} is not a whole number")))
-    }
+    Ok(kart::check_whole(value)?)
 }
 
 pub fn check_vector(vector: Vec3, most: f32) -> Result {
@@ -356,6 +353,11 @@ fn aid_call(aid: Aid) -> Option<u32> {
     })
 }
 
+/// Whether this script keeps something from another one. The server gives way to scripts.
+fn keeps(owner: ScriptId, script: ScriptId) -> bool {
+    owner != script && owner != SERVER
+}
+
 /// Sets what a script holds, unless another one holds it.
 pub fn hold<K: PartialEq, V>(
     list: &mut Vec<(ScriptId, K, V)>,
@@ -364,8 +366,8 @@ pub fn hold<K: PartialEq, V>(
     value: V,
 ) -> Result {
     match list.iter_mut().find(|(_, held, _)| *held == what) {
-        Some((owner, ..)) if *owner != script => return Err(Refusal::Taken(*owner)),
-        Some(held) => held.2 = value,
+        Some((owner, ..)) if keeps(*owner, script) => return Err(Refusal::Taken(*owner)),
+        Some(held) => (held.0, held.2) = (script, value),
         None => list.push((script, what, value)),
     }
     Ok(())
@@ -1213,7 +1215,7 @@ impl Field {
 fn hold_what(script: ScriptId, what: What, amount: f32) -> Result {
     HELD.with_borrow_mut(|held| {
         let index = match held.iter().position(|held| held.what == what) {
-            Some(index) if held[index].script != script => {
+            Some(index) if keeps(held[index].script, script) => {
                 return Err(Refusal::Taken(held[index].script));
             }
             Some(index) => index,
@@ -1228,6 +1230,7 @@ fn hold_what(script: ScriptId, what: What, amount: f32) -> Result {
                 held.len() - 1
             }
         };
+        held[index].script = script;
         held[index].amount = amount;
         held[index].apply();
         watch_ignition(held);
@@ -1250,43 +1253,29 @@ fn release_all(keep: impl Fn(&Held) -> bool) {
 
 fn hold_value(script: ScriptId, kart: i32, value: KartValue, amount: f32) -> Result {
     let vehicle = find(kart)?;
+    kart::check_held(value, amount)?;
     match value {
-        KartValue::DRAG => check_range(amount, 0.0..=100.0)?,
-        KartValue::LIFT => check_range(amount, -100.0..=100.0)?,
-        KartValue::POWER | KartValue::FRONT_GRIP | KartValue::REAR_GRIP => {
-            check_range(amount, 0.0..=20.0)?;
+        KartValue::REV_LIMIT if vehicle.read::<i32>(TORQUE_POINTS) <= 0 => {
+            return Err("the kart has no engine to limit".into());
         }
-        KartValue::REV_LIMIT => {
-            check_range(amount, 0.0..=30_000.0)?;
-            if vehicle.read::<i32>(TORQUE_POINTS) <= 0 {
-                return Err("the kart has no engine to limit".into());
-            }
+        KartValue::CLUTCH_TORQUE if vehicle.read::<i32>(HAS_CLUTCH) == 0 => {
+            return Err("the kart has no clutch".into());
         }
-        KartValue::BALLAST => check_range(amount, 0.0..=500.0)?,
-        KartValue::FINAL_DRIVE => check_range(amount, 1.0..=50.0)?,
-        KartValue::CLUTCH_TORQUE => {
-            check_range(amount, 0.0..=1000.0)?;
-            if vehicle.read::<i32>(HAS_CLUTCH) == 0 {
-                return Err("the kart has no clutch".into());
-            }
-        }
-        KartValue::FRONT_STIFFNESS => check_range(amount, 0.1..=5.0)?,
-        KartValue::WHEEL_DRAG => check_range(amount, 0.0..=100.0)?,
-        KartValue::WALLS
-        | KartValue::KARTS
-        | KartValue::IGNITION
-        | KartValue::FROZEN
-        | KartValue::SLIPSTREAM => {
-            check_range(amount, 0.0..=1.0)?;
-            check_whole(amount)?;
-        }
-        _ => return Err(Refusal::Failed(format!("there is no {value:?}"))),
+        _ => {}
     }
     hold_what(script, What::Kart(kart, value), amount)
 }
 
 pub fn release_value(script: ScriptId, kart: i32, value: KartValue) {
     release_all(|held| (held.script, held.what) != (script, What::Kart(kart, value)));
+}
+
+/// The same for all karts, as the player can have had another race number before.
+pub fn release_everywhere(script: ScriptId, value: KartValue) {
+    let is_own = |held: &Held| {
+        held.script == script && matches!(held.what, What::Kart(_, held) if held == value)
+    };
+    release_all(|held| !is_own(held));
 }
 
 pub fn world_value(value: WorldValue) -> Option<f32> {
@@ -1403,6 +1392,17 @@ mod tests {
             ));
         }
         assert!(hold_control(1, Control::CHAT, 1.0).is_err());
+    }
+
+    #[test]
+    fn the_server_gives_way_to_scripts() {
+        let mut held = vec![];
+        assert_eq!(hold(&mut held, SERVER, "power", 0.5), Ok(()));
+        assert_eq!(hold(&mut held, 1, "power", 1.0), Ok(()));
+        assert_eq!(held, [(1, "power", 1.0)]);
+        let taken = Err(Refusal::Taken(1));
+        assert_eq!(hold(&mut held, SERVER, "power", 0.5), taken);
+        assert_eq!(hold(&mut held, 2, "power", 0.5), taken);
     }
 
     #[test]

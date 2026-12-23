@@ -11,11 +11,13 @@ use crate::change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldV
 use crate::content::{
     InstalledBodywork, InstalledHelmet, InstalledKart, InstalledPaint, InstalledTrack,
 };
+use crate::controller::{BoundInput, Controller, ControllerInput, ForceFeedback};
 use crate::data::{
     Checkpoint, Driver, Ground, Kart, KartState, Lap, Player, Pose, Segment, Session, Standing,
     Text, TrackInfo, TrackPosition, Vec3,
 };
 use crate::draw::{Color, Font, ImageInfo, Shape};
+use crate::effects::{EffectLook, GameEffect, ParticleFile, ParticleLook, TrailLook};
 use crate::event::{EventRules, Flags, PitLight, StartLights};
 use crate::garage::{SavedSetup, TyreSet};
 use crate::input::{Button, Control, Focus, Hotkey, Key, Mouse};
@@ -41,7 +43,7 @@ pub struct Version {
 /// The version of the interface in this crate.
 pub const VERSION: Version = Version {
     major: 0,
-    minor: 17,
+    minor: 19,
 };
 
 /// In place of a kart's number: no kart in particular.
@@ -176,6 +178,15 @@ pub enum Call {
     /// The script's counterpart has sent a message, with a [`Message`], or on a server with a
     /// [`server::abi::Message`](crate::server::abi::Message).
     Message = 5,
+    /// A player has written a command of the server script, with a
+    /// [`server::abi::CommandCall`](crate::server::abi::CommandCall).
+    Command = 6,
+    /// Somebody wants to join the server, with a
+    /// [`server::abi::Question`](crate::server::abi::Question). Only for server scripts.
+    Applicant = 7,
+    /// An input that the script has registered as a hotkey was pressed, with a
+    /// [`ControllerInput`].
+    ControllerHotkey = 8,
 }
 
 /// The data of [`Call::Message`] for a script of a player.
@@ -213,6 +224,8 @@ pub type SetKart<T> = unsafe extern "C" fn(ScriptId, kart: i32, T) -> Status;
 
 /// Writes one thing, or returns [`NOTHING`].
 pub type Ask<T> = unsafe extern "C" fn(ScriptId, out: *mut T) -> Status;
+/// Asks something about an input of a controller.
+pub type AskInput<T> = unsafe extern "C" fn(ScriptId, *const ControllerInput) -> T;
 /// Writes at most `room` things and returns how many there are.
 pub type List<T> = unsafe extern "C" fn(ScriptId, out: *mut T, room: usize) -> usize;
 
@@ -618,6 +631,67 @@ pub struct Api {
     pub drive_out: unsafe extern "C" fn(ScriptId) -> Status,
     /// Takes the player's kart into the pit.
     pub go_to_pit: unsafe extern "C" fn(ScriptId) -> Status,
+    /// The controllers.
+    pub controllers: List<Controller>,
+    /// The value of an input.
+    pub controller_value: AskInput<f32>,
+    /// An input as a button.
+    pub controller_button: AskInput<Button>,
+    /// The inputs that went down since the last frame.
+    pub pressed_inputs: List<ControllerInput>,
+    /// Copies the name of an input. As `last_error`.
+    pub input_name: unsafe extern "C" fn(
+        ScriptId,
+        *const ControllerInput,
+        buffer: *mut c_char,
+        size: usize,
+    ) -> usize,
+    /// What a driving control is bound to.
+    pub control_inputs:
+        unsafe extern "C" fn(ScriptId, Control, out: *mut BoundInput, room: usize) -> usize,
+    /// Registers an input as a hotkey.
+    pub register_controller_hotkey: AskInput<Status>,
+    /// Gives an input back.
+    pub release_controller_hotkey: AskInput<()>,
+    /// Adds to the force on the player's wheel, for this frame.
+    pub add_force_feedback: unsafe extern "C" fn(ScriptId, force: f32) -> Status,
+    /// The force on the player's wheel.
+    pub force_feedback: Ask<ForceFeedback>,
+    /// Makes a source of particles and gives its number, which is never `0`. `free_object` frees it.
+    pub create_particles: unsafe extern "C" fn(
+        ScriptId,
+        *const ParticleFile,
+        *const ParticleLook,
+        *const Pose,
+        out: *mut u32,
+    ) -> Status,
+    /// Changes a source of particles.
+    pub set_particles: unsafe extern "C" fn(ScriptId, source: u32, *const ParticleLook) -> Status,
+    /// Makes some particles at once.
+    pub burst_particles: unsafe extern "C" fn(ScriptId, source: u32, count: u32),
+    /// Moves a source, and takes it off what it is on.
+    pub place_particles: unsafe extern "C" fn(ScriptId, source: u32, *const Pose),
+    /// Fixes a source to a kart.
+    pub attach_particles:
+        unsafe extern "C" fn(ScriptId, source: u32, kart: i32, Mount, *const Pose) -> Status,
+    /// Fixes a source to an object.
+    pub attach_particles_to:
+        unsafe extern "C" fn(ScriptId, source: u32, object: u32, *const Pose) -> Status,
+    /// Makes a trail and gives its number, which is never `0`. `free_object` frees it.
+    pub create_trail: unsafe extern "C" fn(ScriptId, *const TrailLook, out: *mut u32) -> Status,
+    /// Changes a trail.
+    pub set_trail: unsafe extern "C" fn(ScriptId, trail: u32, *const TrailLook) -> Status,
+    /// Adds a point to a trail, with the side that shows.
+    pub extend_trail: unsafe extern "C" fn(ScriptId, trail: u32, point: Vec3, up: Vec3),
+    /// Lets a kart draw a trail.
+    pub attach_trail:
+        unsafe extern "C" fn(ScriptId, trail: u32, kart: i32, Mount, *const Pose) -> Status,
+    /// Ends the piece of a trail, and takes it off its kart.
+    pub end_trail: unsafe extern "C" fn(ScriptId, trail: u32),
+    /// Changes how particles of the game look.
+    pub hold_effect: unsafe extern "C" fn(ScriptId, GameEffect, *const EffectLook) -> Status,
+    /// Gives them back.
+    pub release_effect: unsafe extern "C" fn(ScriptId, GameEffect),
     /// The player's setups for the kart and the track.
     pub saved_setups: List<SavedSetup>,
     /// Puts a saved setup on the player's kart, or with an empty name the kart's own.

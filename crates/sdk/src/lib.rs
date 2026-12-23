@@ -52,6 +52,10 @@
 //! A script that starts during an event gets [`Event::Opened`] first, then the session and the
 //! drivers, as if it had been there from the beginning.
 //!
+//! Without any script of the player, a server script can hold values of the player's kart and parts of
+//! the HUD too; see [there](server#acting-on-a-players-game). Scripts here go first: they get what the
+//! server holds, and the server has it again after their release.
+//!
 //! # Messages to and from the server
 //!
 //! If the server runs a script of the same name, the two are counterparts and can send each other
@@ -90,8 +94,10 @@ pub mod abi;
 mod change;
 mod content;
 mod context;
+mod controller;
 mod data;
 mod draw;
+mod effects;
 mod error;
 mod event;
 mod garage;
@@ -113,8 +119,10 @@ mod world;
 pub use change::{Aid, KartValue, SetupChange, SetupChoices, SetupItem, WorldValue};
 pub use content::*;
 pub use context::Context;
+pub use controller::*;
 pub use data::*;
 pub use draw::*;
+pub use effects::*;
 pub use error::{Error, Result};
 pub use event::*;
 pub use garage::*;
@@ -146,6 +154,11 @@ pub trait Script: Sized + 'static {
     /// A hotkey from [`Context::register_hotkey`] was pressed.
     fn hotkey(&mut self, context: &mut Context, hotkey: Hotkey) {
         let _ = (context, hotkey);
+    }
+
+    /// An input from [`Context::register_controller_hotkey`] was pressed.
+    fn controller_hotkey(&mut self, context: &mut Context, input: &ControllerInput) {
+        let _ = (context, input);
     }
 
     /// Something happened in the game. Runs before the [`frame`](Self::frame) that shows it.

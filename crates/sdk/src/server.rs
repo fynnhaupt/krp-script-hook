@@ -52,6 +52,54 @@
 //! }
 //! ```
 //!
+//! # Commands
+//!
+//! A script registers a command with [`Context::register_command`], and a player writes it into the
+//! chat, with `/` in front:
+//!
+//! ```
+//! # use krp_script_hook_sdk::{Error, Offence, Result};
+//! use krp_script_hook_sdk::server::{Argument, Command, CommandCall, Context, Script};
+//! # struct Judge;
+//!
+//! impl Script for Judge {
+//!     fn load(context: &mut Context) -> Result<Self> {
+//!         let penalty = Command::new("penalty", "Gives a driver a time penalty")
+//!             .with(Argument::number("driver"))
+//!             .with(Argument::number("seconds"));
+//!         context.register_command(&penalty)?;
+//!         Ok(Self)
+//!     }
+//!
+//!     fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+//!         if call.player.guid != "0123456789ABCDEF" {
+//!             return Err(Error::new("only for marshals"));
+//!         }
+//!         let seconds = call.number("seconds")?.unsigned_abs();
+//!         context.give_penalty(call.number("driver")?, Offence::CUTTING, seconds)?;
+//!         context.send_chat_to(call.player.id, "Done.")
+//!     }
+//! }
+//! ```
+//!
+//! - Nobody else sees a command, no script gets it as an [`Event::Chat`], and it isn't in the
+//!   server's chat log. The player reads the own line as always.
+//! - The server checks the arguments. If one is missing, too many or not a number, the script isn't
+//!   called, and the player reads `Write /penalty <driver> <seconds>`. The error that
+//!   [`Script::command`] returns goes to the player too.
+//! - `/help` lists the commands of all scripts, and `/help penalty` tells how one is used.
+//! - As long as any script has a command, all other text that starts with `/` is answered with "There is no
+//!   command" and not shown to the others. So a command with a typing error stays secret too. While no
+//!   script has one, it is chat like all else.
+//! - Everybody can write every command and sees it in the list. Who may use it is up to the script:
+//!   check [`Player::guid`], not the name, which a player chooses.
+//! - The arguments come from a player, so a changed game can send any text in them. The server keeps to
+//!   what fits in a line of the chat, and takes out control characters.
+//! - Each player can write five commands at once, and then one per second. What is more is dropped, and
+//!   the player is told so.
+//! - A server with `disable` in the section `[chat]` of its `server.ini` gets no commands: the players'
+//!   games don't send them.
+//!
 //! # Messages
 //!
 //! A server script and the script of the same name in a player's game are counterparts, and can send
@@ -150,6 +198,55 @@
 //!   leaves, and a restart of the event counts as that too.
 //! - Players can't change the state. Let them send a message instead.
 //!
+//! # Acting on a player's game
+//!
+//! A server script can also do some things in the game of a player who has krp-script-hook, without a
+//! counterpart there, for one player or for all: show a text with [`Context::show_text`], play a tone
+//! with [`Context::play_tone`], hold a value of the player's own kart with
+//! [`Context::hold_kart_value`], and hide a part of the game's HUD with [`Context::hide_hud`].
+//!
+//! ```
+//! # use krp_script_hook_sdk::Result;
+//! use krp_script_hook_sdk::KartValue;
+//! use krp_script_hook_sdk::server::{Context, Event, ScreenText, Script};
+//! # struct Handicap;
+//!
+//! impl Script for Handicap {
+//!     fn load(context: &mut Context) -> Result<Self> {
+//!         // For all, also for those who join later
+//!         context.show_text(None, "title", &ScreenText::new("Handicap race"))?;
+//! #       Ok(Self)
+//!     }
+//!
+//!     fn event(&mut self, context: &mut Context, event: &Event) {
+//!         if let Event::HookReady(player) = event
+//!             && player.name == *"Max"
+//!             && let Err(error) = context.hold_kart_value(Some(player.id), KartValue::POWER, 0.9)
+//!         {
+//!             context.log().warning(error.to_string());
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! - It works also where [the scripts of players are off](crate#on-a-server).
+//! - [`Event::HookReady`] tells that a player can be reached, a moment after
+//!   [`Event::PlayerJoined`], and [`Context::can_act_on`] asks for it. Without krp-script-hook, or
+//!   with a version from before this, a player never can. For a fair race, look at who can't before
+//!   changing the karts of the others.
+//! - What is held for all stays until the script releases it or stops, also when
+//!   [the event starts again](Context::restart_event). What is held for one player ends too when the
+//!   player leaves, and a restart of the event counts as that. The player's own settings are back
+//!   then, and when the connection ends. If the server is killed or its network fails, the player's
+//!   game doesn't notice, and all of it stays until the player leaves.
+//! - **The player's own scripts go first.** A kart value or a part of the HUD that one of them holds
+//!   stays with it, and this script isn't told. As soon as that one lets go, the server's counts. So
+//!   where it matters, [forbid scripts of players](crate#on-a-server), and even then a changed
+//!   hook can leave out everything: it is no protection against cheating.
+//! - Only the newest state counts: if something changes faster than it can be sent, at most 4 KiB per
+//!   second to each player, the player doesn't see all steps.
+//! - The player's hook checks everything again, and the player's log says what the server does.
+//!
 //! # Players with other versions
 //!
 //! A player's krp-script-hook can be older or newer than the server's krp-server. What both know goes
@@ -162,6 +259,8 @@
 //! everybody on it.
 
 pub mod abi;
+mod acting;
+mod command;
 mod data;
 mod programme;
 #[doc(hidden)]
@@ -178,6 +277,8 @@ use crate::{
 use abi::{Api, Bytes, ScriptId, Status, Str};
 
 pub use crate::Checkpoint;
+pub use acting::{ScreenText, Tone};
+pub use command::*;
 pub use data::*;
 pub use programme::*;
 
@@ -204,12 +305,57 @@ pub trait Script: Sized + 'static {
         let _ = (context, event);
     }
 
+    /// Somebody wants to join: whether this script refuses that, and why. Without this function it
+    /// refuses nobody.
+    ///
+    /// ```
+    /// # use krp_script_hook_sdk::Result;
+    /// use krp_script_hook_sdk::server::{Applicant, Context, Refusal, Script};
+    /// # struct Guests { list: Vec<String> }
+    ///
+    /// impl Script for Guests {
+    /// #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self { list: vec![] }) }
+    ///     fn refuses(&mut self, _context: &Context, applicant: &Applicant) -> Option<Refusal> {
+    ///         let is_guest = self.list.iter().any(|guid| applicant.guid == guid.as_str());
+    ///         (!is_guest).then_some(Refusal::NOT_LISTED)
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// Runs before the player loads anything, and at once: the player's game waits for the answer. So
+    /// be quick, and do nothing here but answer, which is why the context can only be asked. The first
+    /// script that refuses decides, and the others aren't asked. If one crashes here, it is switched
+    /// off and refuses nobody any more.
+    ///
+    /// Who isn't refused can still fail at the game's own checks, so the player is only there with
+    /// [`Event::PlayerJoined`]. After a [restart of the event](Context::restart_event) all players
+    /// join again, and are asked about again.
+    ///
+    /// A spectator who [becomes a driver](Event::BecameDriver) later isn't asked about again.
+    ///
+    /// Go by the [`guid`](Applicant::guid) where you can: the game checks the licence, but a name is
+    /// free to choose.
+    fn refuses(&mut self, context: &Context, applicant: &Applicant) -> Option<Refusal> {
+        let _ = (context, applicant);
+        None
+    }
+
     /// The [counterpart](self#messages) of this script in a player's game has sent a message. Runs
     /// before the next [`frame`](Self::frame), in order with the [events](Self::event).
     ///
     /// The data can be anything, as a player's hook can be changed: check it.
     fn message(&mut self, context: &mut Context, player: &Player, name: &str, data: &[u8]) {
         let _ = (context, player, name, data);
+    }
+
+    /// A player has written a [command](self#commands) of this script, with arguments that fit it.
+    /// Runs before the next [`frame`](Self::frame), in order with the [events](Self::event).
+    ///
+    /// The player reads the error, cut to a line of the chat, and nobody else does. After a success the
+    /// player reads nothing but what the script writes itself.
+    fn command(&mut self, context: &mut Context, call: &CommandCall) -> Result<()> {
+        let _ = (context, call);
+        Ok(())
     }
 
     /// The script ends, as the server closes. Isn't called after a crash.
@@ -324,6 +470,68 @@ impl Context {
         self.check(unsafe { (self.api.send_chat_to)(self.script, player, Str::new(text)) })
     }
 
+    /// Lets players write a [command](self#commands), which [`Script::command`] then gets. Upper and lower
+    /// case don't count in its name. If this script has registered the name before, the new command
+    /// takes the place of the old one. All commands of a script go when it stops.
+    ///
+    /// # Errors
+    ///
+    /// The first script that registers a name keeps it; for others this fails with
+    /// [`Error::Taken`](crate::Error::Taken). The scripts start in the order of their names. `help` belongs to
+    /// krp-server itself.
+    ///
+    /// It also fails for what players can't write or read:
+    ///
+    /// - The names of the command and its arguments have 1 to 20 characters: letters from `a` to `z`
+    ///   in either case, digits, `-` and `_`. The arguments have different names, and there are at most 8 of them.
+    /// - Nothing can follow a [text](Argument::text), and only optional arguments can follow an
+    ///   [optional](Argument::optional) one.
+    /// - The line that tells how to write the command and the help text must each fit into a line, as
+    ///   for [`send_chat`](Self::send_chat).
+    pub fn register_command(&mut self, command: &Command) -> Result<()> {
+        let arguments: Vec<_> = command
+            .arguments
+            .iter()
+            .map(|argument| abi::Argument {
+                name: Str::new(&argument.name),
+                kind: argument.kind,
+                is_optional: argument.is_optional,
+            })
+            .collect();
+        let command = abi::Command {
+            name: Str::new(&command.name),
+            help: Str::new(&command.help),
+            arguments: arguments.as_ptr(),
+            argument_count: arguments.len(),
+        };
+        // SAFETY: on the main thread, and the command lives until the call returns.
+        self.check(unsafe { (self.api.register_command)(self.script, &raw const command) })
+    }
+
+    /// Keeps a player quiet: nobody gets what he writes, neither to all nor to one player, and scripts
+    /// get no [`Event::Chat`] for it. He is told that he is muted when he tries. His
+    /// [commands](self#commands) still work.
+    ///
+    /// It goes by the licence, so it holds when he leaves and comes back: a script can end it only while
+    /// he is there. It ends with [`unmute`](Self::unmute), or
+    /// when this script or the server stops. If several scripts have muted him, each has to end it.
+    pub fn mute(&mut self, player: PlayerId) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.mute)(self.script, player) })
+    }
+
+    /// Lets a player write again whom this script has [muted](Self::mute). Does nothing if it hasn't.
+    pub fn unmute(&mut self, player: PlayerId) -> Result<()> {
+        // SAFETY: on the main thread.
+        self.check(unsafe { (self.api.unmute)(self.script, player) })
+    }
+
+    /// Whether any script has [muted](Self::mute) a player.
+    pub fn is_muted(&self, player: PlayerId) -> bool {
+        // SAFETY: on the main thread.
+        unsafe { (self.api.is_muted)(self.script, player) }
+    }
+
     /// Removes a player from the server, who may come back.
     pub fn kick(&mut self, player: PlayerId) -> Result<()> {
         // SAFETY: on the main thread.
@@ -334,8 +542,7 @@ impl Context {
     /// of the event doesn't end the ban, and nothing else lifts it.
     ///
     /// For a ban that lasts, keep the [`guid`](Player::guid) in a file in the
-    /// [script's folder](Self::folder), and ban whom [`Event::PlayerJoined`] tells of with one from
-    /// it.
+    /// [script's folder](Self::folder), and [refuse](Script::refuses) whoever comes with one from it.
     pub fn ban(&mut self, player: PlayerId) -> Result<()> {
         // SAFETY: on the main thread.
         self.check(unsafe { (self.api.ban)(self.script, player) })
@@ -513,6 +720,42 @@ impl Context {
     /// place. Who had left before the race isn't in it. Empty in other sessions.
     pub fn starting_grid(&self) -> Vec<i32> {
         self.list(self.api.starting_grid)
+    }
+
+    /// Changes the starting grid of the race that has begun: the drivers with these race numbers get
+    /// the first places, in this order. All others follow in the order they had, so an empty list
+    /// changes nothing. The players' games get the new grid at once.
+    ///
+    /// Call it as soon as the race begins, with its [`PRE_START`](crate::SessionState::PRE_START):
+    ///
+    /// ```
+    /// # use krp_script_hook_sdk::Result;
+    /// use krp_script_hook_sdk::SessionState;
+    /// use krp_script_hook_sdk::server::{Context, Event, Script};
+    /// # struct Reversed;
+    ///
+    /// impl Script for Reversed {
+    /// #   fn load(_context: &mut Context) -> Result<Self> { Ok(Self) }
+    ///     fn event(&mut self, context: &mut Context, event: &Event) {
+    ///         if let Event::SessionState(SessionState::PRE_START) = event {
+    ///             let mut grid = context.starting_grid();
+    ///             grid.reverse();
+    ///             if let Err(error) = context.set_grid(&grid) {
+    ///                 context.log().warning(error.to_string());
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Outside a race, and once the start has begun. Also as soon as one driver is on the track: the
+    /// game disqualifies whoever isn't on his place for 5 seconds. And for a number that isn't on the
+    /// [grid](Self::starting_grid) or is there twice. The grid is as before then.
+    pub fn set_grid(&mut self, first: &[i32]) -> Result<()> {
+        // SAFETY: on the main thread, and the list lives until the call returns.
+        self.check(unsafe { (self.api.set_grid)(self.script, first.as_ptr(), first.len()) })
     }
 
     /// The penalties that a driver has got in the race that runs, by race number, the oldest first.

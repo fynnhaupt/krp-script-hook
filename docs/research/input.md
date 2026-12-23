@@ -91,14 +91,16 @@ Its settings are in `global.ini`, section `[core]`:
 | `0x18` | instance name |
 | `0x5C` | product name |
 | `0x9C` | display name; a second device of the same name gets ` (2)` and so on |
+| `0xDC` | name from the [controller profile](#controller-profiles), which 734 returns; empty without one |
 | `0x120`, `0x170`, `0x1C0`, `0x210`, `0x260`, `0x2B0` | axis blocks X, Y, Z, Rx, Ry, Rz (80 bytes each) |
 | `0x308`, `0x358` | the two slider blocks |
 | `0x3A8` | number of axes |
-| `0x3AC` | type of each axis (8 `int`): `0` X … `5` Rz, `6` and `7` the sliders |
+| `0x3AC` | type of each axis (8 `int`): `0` X … `5` Rz, `6` and `7` the sliders. The axis number of a binding is an index into this table |
 | `0x3CC` | the device has force feedback |
 | `0x3D0` | `IDirectInputDevice8*` |
-| `0x3D8` | the state, an 80-byte `DIJOYSTATE`: 8 axes, 4 POV hats at `0x3F8`, 32 buttons at `0x408` |
+| `0x3D8` | the state, an 80-byte `DIJOYSTATE`: 8 axes by type, 4 POV hats at `0x3F8` (hundredths of a degree, low word `0xFFFF` if centered), 32 buttons at `0x408` (bit 7 if down) |
 | `0x428` | the state when 732 last started to listen for an input |
+| `0x478`, `0x4CC` | names of the hats and buttons from the controller profile, 20 bytes each; `0x4C8` has a flag for each hat |
 
 An axis block:
 
@@ -111,8 +113,12 @@ An axis block:
 | `0x1C`, `0x20` | smallest and largest value seen while calibrating |
 | `0x28` | the axis has a force feedback motor |
 | `0x30` | its force feedback effect |
+| `0x38` | its name from the controller profile (24 bytes) |
 
 An axis is normalised from the center to each end separately: (value − center) ÷ (maximum − center) above it, ÷ (center − minimum) below it (`0x2f3af0`).
+
+- **Reading fails while the window is in the background.** The engine then asks for the device again and keeps the last state (`0x2f88c0`), so a button that was down stays down. A device that has never been read has a state of zeros, in which every hat points up.
+- The engine normalises all eight axis blocks, also those of axes that the device lacks. Each needs a pointer to a calibration: a made-up record without them crashed the game at `0x2f3af4` (observed).
 
 `joysticks.cfg` in the game folder switches off inputs of a device, by its product name: a masked axis stays at the center, a masked hat centered, a masked button up. The shipped file masks two buttons of `Wireless Controller`.
 
@@ -242,6 +248,10 @@ A binding names its device by id. The engine turns that into an index when the b
 - **The scan inside 687 does not trigger this.** Observed: `CTRL_STEER` was bound by a file to a controller that did not exist yet. After 687 the controller was there, but the control's index stayed `-1` and its value `0`. When a later scan found a second controller, the index became `0` and the value reached 494.
 - So after 687, bind with 735, or load the file again with 737. A `.dli` can also report `0` controllers during 687 and its controller from the next scan on, 2 s later (derived).
 - Device not there: the binding stays, with index `-1`. Device there but without that input: the binding is cleared (`0x2efe00`).
+
+A GUID in `controls.txt` has uppercase digits and no braces: `81CA5840-F8CA-11F1-8003-444553540000`.
+
+A scan that finds a new `.dli` controller also connects the bindings of a joystick whose record appeared meanwhile (observed with a made-up one).
 
 ### Letting the player pick an input
 
@@ -560,6 +570,10 @@ The settings, in the corner with force 29.6: 100 % sent 0.99, 150 % exactly 1 (c
 
 A second check read the force itself (`0xB0` of the control) in every frame of a new game, without the recorder. It gave 29.5 in the first corner, 35–40 in the second, at most 3.3 on the straight, 0.4 at the wall head-on and 25 at an angle.
 
+### The direction
+
+**The force of 730 points to the left if it is positive**, while the control turns to the right with positive numbers. Observed: in a corner to the right at 6 m/s with the control at `0.2` it was `22`, against the steering, and in the same corner to the left `-22`. Which way a motor then turns is up to the wheel and the setting "Reverse".
+
 ### Life of the effect
 
 | When | Calls |
@@ -569,6 +583,8 @@ A second check read the force itself (`0xB0` of the control) in every frame of a
 | Pause menu opens, in a session without other players (`0x11fcd0`), or the instant replay (`0x123cd0`) | 729 |
 | Pause menu closes | 728 |
 | The track screen closes | 727, and 754 with `0` |
+
+729 and 727 send a `0` before they stop the effect (observed). A pause by other means, such as a script that holds the simulation, only stops the calls of 730, and the engine keeps up the last force until somebody sends a `0` (derived).
 
 ### Rumble
 
@@ -627,7 +643,19 @@ A second, independent check with another test `.dli` (a new game, same setup) re
 - After 741 with max force `30`, the torque was `-18.93` and the force in the control `18.93`.
 - The bindings of [Stored bindings](#stored-bindings), and a slider and a hat on `CTRL_STEER`.
 
-Not covered: everything that needs a real device. That is DirectInput joysticks, calibration, the rev lights, a mouse and head tracking. The force was recorded [later](#what-a-wheel-would-get), VR checked with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14).
+### Runtime check of wheels and pads (2026-12-23, `release14`)
+
+With the hook's functions for controllers, kart `c_kf1`, on the test track. A test `.dli` showed a pad, and added a made-up record behind the last DirectInput joystick, with an `IDirectInputDevice8` of its own that takes its state from a file and logs what an effect gets. So no wheel, no driver, and no force to a real device. One real device was connected, a DualShock 4 as a DirectInput joystick without a motor; it was only read. For the checks with the window in the background and for the last ones in the foreground, a stand-in answered `GetForegroundWindow` within the game's process, as other programs were in use.
+
+- Axes, sliders, buttons, hats and dials of both kinds came out at the places above, and the engine's own `CTRL_STEER` had the same value.
+- The bindings of the player gave the right inputs: two-way axes, sliders, buttons, hats and keys.
+- A pad that went away and came back kept its id.
+- A force added in 730 reached the motor divided by the max force: 5 of 30 gave `0.167`.
+- With linearity `-0.4` a force of 9.45 of 30 reached the motor as `0.50`, as |f|^(1 + linearity) says. The linearity is at `0xA4` of the control, as a `float`.
+- With the window in the background the game went on sending its own force, which a real device refuses (derived).
+- Pause menu: `0`, stop. Back to the pit: `0`, stop, release. After a script had crashed, the next send, 13 ms later, was the game's own force again.
+
+Not covered: everything that needs a real device. That is the force on a wheel, calibration, the rev lights, a mouse and head tracking. The force was recorded [later](#what-a-wheel-would-get), VR checked with a [simulated headset](rendering.md#runtime-check-of-vr-2026-12-22-release14).
 
 ## Unknowns
 

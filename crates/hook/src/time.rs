@@ -13,8 +13,8 @@ use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect}
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 use crate::game::{self, EngineCall};
-use crate::state;
 use crate::vehicle::{self, Refusal};
+use crate::{replay, state};
 
 const TICK: usize = 0x2FB2B0;
 /// `mov rax, address` and `jmp rax`. The function's first call comes after them, so when a script
@@ -54,6 +54,19 @@ fn scale(milliseconds: u32, speed: f32, rest: f64) -> (u32, f64) {
 /// How fast time goes, `1` being the game's own.
 pub fn speed() -> f32 {
     TIME.get().map_or(1.0, |time| time.speed)
+}
+
+/// How much further the world is after so many seconds.
+pub fn of_world(elapsed: f32) -> f32 {
+    let speed = if let Some(replay) = replay::replay() {
+        // What scripts move, such as particles, can't go backwards
+        replay.speed.max(0.0)
+    } else if state::is_paused() {
+        0.0
+    } else {
+        speed()
+    };
+    elapsed * speed
 }
 
 unsafe extern "C" fn tick(milliseconds: u32) -> i64 {
