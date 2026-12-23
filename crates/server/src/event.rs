@@ -258,7 +258,7 @@ mod tests {
     use super::*;
 
     fn record(id: &str, layout: &str) -> Installed {
-        let mut record = vec![0; RECORD_SIZE];
+        let mut record = [0; 1204];
         for (offset, text) in [
             (0, id),
             (32, "Name"),
